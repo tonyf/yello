@@ -184,7 +184,10 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 						? ({
 								userId: owner,
 								user: { id: owner, name: "Owner", email: "owner@example.test" },
-								agent: { id: runtimeId },
+								agent: {
+									id: runtimeId,
+									capabilityGrants: [{ capability: "profile:read", status: "active" }],
+								},
 							} as NonNullable<AuthType["agentSession"]>)
 						: null,
 				);
@@ -270,6 +273,30 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 			expect(await db.select().from(schema.chatWriter)).toMatchObject([{ context: "test", status: "active" }]);
 		}
 	});
+	it("retains a persistent agent when its task archives", async () => {
+		const response = await request("POST", { profileId }, { agent: true, path: "self/archive" });
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ retired: false });
+		expect(await getProfile()).toMatchObject({ kind: "persistent", agentAuthId: runtimeId });
+		expect(await getRuntime()).toMatchObject({ status: "active" });
+	});
+	it("retires an ephemeral agent and its runtime when its task archives", async () => {
+		expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(200);
+		const response = await request("POST", { profileId }, { agent: true, path: "self/archive" });
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ retired: true });
+		expect(await getProfile()).toBeUndefined();
+		expect(await getRuntime()).toMatchObject({ status: "revoked", publicKey: "", kid: null });
+		expect(await db.select().from(schema.chat)).toHaveLength(0);
+	});
+	it("cannot archive a different profile", async () => {
+		const response = await request("POST", { profileId: peerId }, { agent: true, path: "self/archive" });
+
+		expect(response.status).toBe(404);
+		expect(await getRuntime()).toMatchObject({ status: "active" });
+	});
 	it.each(["expired", "revoked", "unbound", "wrong_owner"])(
 		"rejects both kind transitions with %s runtime",
 		async (state) => {
@@ -283,7 +310,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 					.update(schema.agentAuth)
 					.set(
 						state === "expired"
-							? { expiresAt: new Date(Date.now() - 1000) }
+							? { status: "expired" }
 							: state === "wrong_owner"
 								? { userId: other }
 								: { status: "revoked" },
@@ -324,10 +351,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 	it("projects runtime liveness only into the owner inventory", async () => {
 		let response = await request("GET", undefined, { path: "" });
 		expect(await response.json()).toMatchObject({ agents: [{ agentId: profileId, hasActiveRuntime: true }] });
-		await db
-			.update(schema.agentAuth)
-			.set({ expiresAt: new Date(Date.now() - 1000) })
-			.where(eq(schema.agentAuth.id, runtimeId));
+		await db.update(schema.agentAuth).set({ status: "expired" }).where(eq(schema.agentAuth.id, runtimeId));
 		response = await request("GET", undefined, { path: "" });
 		expect(await response.json()).toMatchObject({ agents: [{ agentId: profileId, hasActiveRuntime: false }] });
 		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));

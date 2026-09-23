@@ -11,7 +11,12 @@ import {
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
-import { deleteOwnedAgent, OwnedAgentError, updateOwnedAgent } from "@server/features/agents/owned-agent-management";
+import {
+	deleteOwnedAgent,
+	OwnedAgentError,
+	retireArchivedEphemeralAgent,
+	updateOwnedAgent,
+} from "@server/features/agents/owned-agent-management";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import {
 	agentHasCapability,
@@ -33,6 +38,8 @@ import { captureServerUsage } from "@server/infra/server-usage";
 import { agentVisibilityCapabilities } from "@server/protocol/capabilities";
 import {
 	AgentLifecycleResponse,
+	AgentArchiveBody,
+	AgentArchiveResponse,
 	AgentProfileId,
 	AgentSelfResponse,
 	AgentSelfUpdateBody,
@@ -406,6 +413,31 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!owner) return c.json({ error: "Unauthorized" }, 401);
 
 			return c.json({ ...agent, handle: `${owner}/${agent.username}` }, 200);
+		},
+	)
+	.post(
+		"/self/archive",
+		requireAgent,
+		requireAgentCapability(AGENT_CAPABILITY.profileRead, false),
+		describeRoute({
+			description: "Retire the authenticated ephemeral agent when its harness task is archived.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Archive result",
+					content: { "application/json": { schema: resolver(AgentArchiveResponse) } },
+				},
+			},
+		}),
+		validator("json", AgentArchiveBody),
+		async (c) => {
+			const result = await retireArchivedEphemeralAgent(
+				c.req.valid("json").profileId,
+				c.get("agentSession").agent.id,
+				c.get("user").id,
+			);
+
+			return c.json(result, 200);
 		},
 	)
 

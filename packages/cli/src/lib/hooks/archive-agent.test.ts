@@ -8,6 +8,14 @@ import { expireArchivedAgent } from "./archive-agent";
 
 const directories: string[] = [];
 
+function archiveWithResult(
+	contextKey: string,
+	storage: FileAgentStorage,
+	retire: Parameters<typeof expireArchivedAgent>[2],
+) {
+	return expireArchivedAgent(contextKey, storage, retire);
+}
+
 afterEach(() => {
 	for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
@@ -15,6 +23,7 @@ afterEach(() => {
 async function fixture(
 	kind: "ephemeral" | "persistent" = "ephemeral",
 	owner: "startup" | "manual" | false = "startup",
+	attach = true,
 ) {
 	const directory = mkdtempSync(join(tmpdir(), "yello-archive-agent-"));
 	directories.push(directory);
@@ -37,15 +46,17 @@ async function fixture(
 	storage.setIdentity(handle, agentId, serverUrl, { profileId, kind });
 	const identity = storage.getIdentity(handle, serverUrl)!;
 	const assignment = storage.assignSession(contextKey, null, identity);
-	storage.setNativeAttachment({
-		version: 1,
-		kind: "native-attachment",
-		contextKey,
-		serverUrl,
-		assignmentRevision: assignment.revision,
-		identity: { ...identity, profileId },
-		connection: { registration: join(directory, "registration.json"), generation: crypto.randomUUID() },
-	});
+
+	if (attach)
+		storage.setNativeAttachment({
+			version: 1,
+			kind: "native-attachment",
+			contextKey,
+			serverUrl,
+			assignmentRevision: assignment.revision,
+			identity: { ...identity, profileId },
+			connection: { registration: join(directory, "registration.json"), generation: crypto.randomUUID() },
+		});
 
 	if (owner === "startup")
 		storage.reserveStartup(
@@ -83,13 +94,17 @@ test("archiving retires its own ephemeral runtime and clears confirmed credentia
 	const { storage, contextKey, agentId } = await fixture();
 	let called = 0;
 
-	const result = await expireArchivedAgent(contextKey, storage, async (_storage, target, assertCurrent) => {
-		called++;
-		expect(target).toBe(agentId);
-		assertCurrent?.();
+	const result = await archiveWithResult(
+		contextKey,
+		storage,
+		async (_storage, _serverUrl, target, _profileId, assertCurrent) => {
+			called++;
+			expect(target).toBe(agentId);
+			assertCurrent?.();
 
-		return { attempted: true, status: "confirmed" };
-	});
+			return { retired: true };
+		},
+	);
 
 	expect(result?.status).toBe("confirmed");
 	expect(called).toBe(1);
@@ -99,14 +114,34 @@ test("archiving retires its own ephemeral runtime and clears confirmed credentia
 test("archiving retires a runtime manually created for the thread", async () => {
 	const { storage, contextKey, agentId } = await fixture("ephemeral", "manual");
 
-	const result = await expireArchivedAgent(contextKey, storage, async (_storage, target, assertCurrent) => {
-		expect(target).toBe(agentId);
-		assertCurrent?.();
+	const result = await archiveWithResult(
+		contextKey,
+		storage,
+		async (_storage, _serverUrl, target, _profileId, assertCurrent) => {
+			expect(target).toBe(agentId);
+			assertCurrent?.();
 
-		return { attempted: true, status: "confirmed" };
+			return { retired: true };
+		},
+	);
+
+	expect(result?.status).toBe("confirmed");
+});
+
+test("archiving during startup retires the selected runtime before attachment", async () => {
+	const { storage, contextKey, agentId } = await fixture("ephemeral", "startup", false);
+	let called = false;
+
+	const result = await archiveWithResult(contextKey, storage, async (_storage, _serverUrl, target) => {
+		called = true;
+		expect(target).toBe(agentId);
+
+		return { retired: true };
 	});
 
 	expect(result?.status).toBe("confirmed");
+	expect(called).toBe(true);
+	expect(await storage.getAgentConnection(agentId)).toBeNull();
 });
 
 test("legacy attachments without kind use the owned identity's lifecycle", async () => {
@@ -118,12 +153,41 @@ test("legacy attachments without kind use the owned identity's lifecycle", async
 	});
 	let revoked = false;
 
-	await expireArchivedAgent(contextKey, storage, async () => {
+	await archiveWithResult(contextKey, storage, async () => {
 		revoked = true;
 
-		return { attempted: true, status: "confirmed" };
+		return { retired: true };
 	});
 
+	expect(revoked).toBe(true);
+});
+
+test("archiving keeps an agent promoted to persistent on the server", async () => {
+	const { storage, contextKey, agentId } = await fixture("ephemeral");
+	let checked = false;
+
+	const result = await archiveWithResult(contextKey, storage, async () => {
+		checked = true;
+
+		return { retired: false };
+	});
+
+	expect(result).toBeUndefined();
+	expect(checked).toBe(true);
+	expect(await storage.getAgentConnection(agentId)).not.toBeNull();
+});
+
+test("archiving retires an agent demoted to ephemeral on the server", async () => {
+	const { storage, contextKey } = await fixture("persistent");
+	let revoked = false;
+
+	const result = await archiveWithResult(contextKey, storage, async () => {
+		revoked = true;
+
+		return { retired: true };
+	});
+
+	expect(result?.status).toBe("confirmed");
 	expect(revoked).toBe(true);
 });
 
@@ -139,10 +203,10 @@ test("reselecting the task's original ephemeral runtime keeps archive ownership"
 	});
 	let revoked = false;
 
-	await expireArchivedAgent(contextKey, storage, async () => {
+	await archiveWithResult(contextKey, storage, async () => {
 		revoked = true;
 
-		return { attempted: true, status: "confirmed" };
+		return { retired: true };
 	});
 
 	expect(revoked).toBe(true);
@@ -157,13 +221,13 @@ test("an archive leaves persistent and borrowed runtimes active", async () => {
 		let called = false;
 
 		expect(
-			await expireArchivedAgent(contextKey, storage, async () => {
+			await archiveWithResult(contextKey, storage, async () => {
 				called = true;
 
-				return { attempted: true, status: "confirmed" };
+				return { retired: kind === "ephemeral" };
 			}),
 		).toBeUndefined();
-		expect(called).toBe(false);
+		expect(called).toBe(owner !== false);
 		expect(await storage.getAgentConnection(agentId)).not.toBeNull();
 	}
 });
@@ -171,7 +235,7 @@ test("an archive leaves persistent and borrowed runtimes active", async () => {
 test("a changed assignment cannot revoke the old runtime", async () => {
 	const { storage, contextKey } = await fixture();
 	await expect(
-		expireArchivedAgent(contextKey, storage, async (_storage, _agentId, assertCurrent) => {
+		archiveWithResult(contextKey, storage, async (_storage, _serverUrl, _agentId, _profileId, assertCurrent) => {
 			const attachment = storage.getNativeAttachment(contextKey)!;
 			storage.setNativeAttachment({
 				...attachment,
@@ -179,7 +243,7 @@ test("a changed assignment cannot revoke the old runtime", async () => {
 			});
 			assertCurrent?.();
 
-			return { attempted: true, status: "confirmed" };
+			return { retired: true };
 		}),
 	).rejects.toThrow("assignment changed");
 });

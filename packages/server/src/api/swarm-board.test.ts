@@ -811,7 +811,7 @@ it("publishes only the exact agent notification recipients, including agent ackn
 	});
 });
 
-it.each(["runtime", "runtime expiry", "grant", "grant expiry", "host", "host expiry", "binding"])(
+it.each(["runtime", "expired runtime", "grant", "grant expiry", "host", "host expiry", "binding"])(
 	"agent event authorization rechecks stored %s state",
 	async (change) => {
 		const path = `/swarms/${group}/notifications/events`;
@@ -824,10 +824,10 @@ it.each(["runtime", "runtime expiry", "grant", "grant expiry", "host", "host exp
 				.set({ status: "revoked" })
 				.where(eq(s.agentAuth.id, runtimeId(coordinator)));
 
-		if (change === "runtime expiry")
+		if (change === "expired runtime")
 			await db
 				.update(s.agentAuth)
-				.set({ expiresAt: expired })
+				.set({ status: "expired" })
 				.where(eq(s.agentAuth.id, runtimeId(coordinator)));
 
 		if (change === "grant")

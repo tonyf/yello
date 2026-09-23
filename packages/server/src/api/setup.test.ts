@@ -173,16 +173,13 @@ it.each(["persistent", "ephemeral"] as const)(
 		for (const state of [
 			{ status: "pending", expiresAt: null },
 			{ status: "revoked", expiresAt: null },
-			{ status: "active", expiresAt: new Date(Date.now() - 60_000) },
+			{ status: "expired", expiresAt: null },
 		]) {
 			await db.update(s.agentAuth).set(state).where(eq(s.agentAuth.id, runtime.id));
 			expect(await (await request()).json()).toEqual(profileOnly);
 		}
 
-		await db
-			.update(s.agentAuth)
-			.set({ status: "active", expiresAt: new Date(Date.now() + 60_000) })
-			.where(eq(s.agentAuth.id, runtime.id));
+		await db.update(s.agentAuth).set({ status: "active", expiresAt: null }).where(eq(s.agentAuth.id, runtime.id));
 		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true, hasPublicAgent: true });
 		await db.update(s.agentProfile).set({ agentAuthId: null }).where(eq(s.agentProfile.id, profile.id));
 		expect(await (await request()).json()).toEqual(profileOnly);

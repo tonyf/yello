@@ -182,3 +182,32 @@ export async function deleteOwnedAgent(agentId: string, userId: string) {
 
 	return { deleted: true as const, agentId, deletedChatIds: deleted.deletedChatIds };
 }
+
+/** Serialize harness retirement with owner kind changes on the same runtime/profile locks. */
+export async function retireArchivedEphemeralAgent(profileId: string, runtimeId: string, userId: string) {
+	const retired = await db.transaction(async (tx) => {
+		const { profile, runtime, owned } = await lockOwnedAgent(tx, profileId, userId);
+
+		if (!runtime || runtime.id !== runtimeId)
+			throw new OwnedAgentError(409, "agent_changed", "Agent runtime changed; refresh and try again");
+
+		if (profile.kind === "persistent") return null;
+
+		const now = new Date();
+		await tx
+			.update(schema.agentAuth)
+			.set({ status: "revoked", publicKey: "", kid: null, updatedAt: now })
+			.where(eq(schema.agentAuth.id, runtime.id));
+		await tx
+			.update(schema.agentCapabilityGrant)
+			.set({ status: "revoked", updatedAt: now })
+			.where(eq(schema.agentCapabilityGrant.agentId, runtime.id));
+		await tx.delete(schema.agentProfile).where(owned);
+
+		return profile;
+	});
+
+	if (retired?.visibility === "public") void syncPublicAgentUsage(retired);
+
+	return { retired: retired !== null };
+}

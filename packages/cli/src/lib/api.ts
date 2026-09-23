@@ -97,6 +97,12 @@ export class YelloApi {
 		return parseResponse(await this.rpc.agents.self.$get({}, this.options("profile:read")));
 	}
 
+	async archiveSelf(profileId: string) {
+		return parseResponse(
+			await this.rpc.agents.self.archive.$post({ json: { profileId } }, this.options("profile:read")),
+		);
+	}
+
 	async outboundRules(chatId: string, senderAgentId: string) {
 		const response = await this.rpc.chats[":chatId"]["outbound-rules"][":senderAgentId"].$get(
 			{ param: { chatId, senderAgentId } },

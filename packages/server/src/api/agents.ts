@@ -10,6 +10,7 @@ import {
 	denyEphemeralAgentRuntime,
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
+import { validArchiveHostProof } from "@server/features/agents/archive-host-proof";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
 import {
 	deleteOwnedAgent,
@@ -431,10 +432,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		validator("json", AgentArchiveBody),
 		async (c) => {
+			const hostId = await validArchiveHostProof(
+				c.req.header("x-yello-host-proof"),
+				c.get("agentSession").agent.id,
+				c.get("user").id,
+			);
+
+			if (!hostId) return c.json({ error: "Host authorization required" }, 403);
+
 			const result = await retireArchivedEphemeralAgent(
 				c.req.valid("json").profileId,
 				c.get("agentSession").agent.id,
 				c.get("user").id,
+				hostId,
 			);
 
 			return c.json(result, 200);

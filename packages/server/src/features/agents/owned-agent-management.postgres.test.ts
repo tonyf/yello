@@ -1,4 +1,6 @@
+import { generateKeypair, signHostJWT } from "@auth/agent";
 import type { AuthType } from "@server/features/auth/middleware";
+import { getWebUrl } from "@server/infra/portless";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +46,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 	let api: (typeof import("@server/api/agents"))["default"];
 	let management: typeof import("./owned-agent-management");
 	let lifecycle: typeof import("./agent-profile-lifecycle");
+	let hostKeypair: Awaited<ReturnType<typeof generateKeypair>>;
 	const owner = "10000000-0000-4000-8000-000000000001";
 	const other = "10000000-0000-4000-8000-000000000002";
 	const profileId = "20000000-0000-4000-8000-000000000001";
@@ -57,6 +60,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 	const hostId = "owner-management-test-host";
 
 	beforeAll(async () => {
+		hostKeypair = await generateKeypair();
 		process.env.DATABASE_URL = testDatabaseUrl;
 		({ db, dbPool } = await import("@server/db"));
 		schema = await import("@server/db/schema");
@@ -88,9 +92,14 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 			})),
 		);
 		await db.insert(schema.member).values({ userId: owner, organizationId, createdAt: now });
-		await db
-			.insert(schema.agentHost)
-			.values({ id: hostId, userId: owner, status: "active", createdAt: now, updatedAt: now });
+		await db.insert(schema.agentHost).values({
+			id: hostId,
+			userId: owner,
+			status: "active",
+			publicKey: JSON.stringify(hostKeypair.publicKey),
+			createdAt: now,
+			updatedAt: now,
+		});
 		await db.insert(schema.agentAuth).values(
 			[runtimeId, siblingId].map((id) => ({
 				id,
@@ -166,12 +175,21 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		await dbPool.close();
 	});
 
-	function request(
+	async function request(
 		method: string,
 		body?: unknown,
-		options: { userId?: string | null; agent?: boolean; path?: string } = {},
+		options: { userId?: string | null; agent?: boolean; path?: string; hostProof?: boolean } = {},
 	) {
 		const userId = options.userId === undefined ? owner : options.userId;
+
+		const proof =
+			options.agent && options.path === "self/archive" && options.hostProof !== false
+				? await signHostJWT({
+						hostKeypair,
+						issuer: hostId,
+						audience: `${(process.env.BETTER_AUTH_URL || getWebUrl()).replace(/\/+$/, "")}/api/auth`,
+					})
+				: undefined;
 
 		return new Hono<{ Variables: AuthType }>()
 			.use("*", async (c, next) => {
@@ -197,7 +215,10 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 			.route("/api/agents", api)
 			.request(`/api/agents${options.path === "" ? "" : `/${options.path ?? profileId}`}`, {
 				method,
-				headers: { "content-type": "application/json" },
+				headers: {
+					"content-type": "application/json",
+					...(proof ? { "x-yello-host-proof": proof } : {}),
+				},
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
 			});
 	}
@@ -279,6 +300,14 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ retired: false });
 		expect(await getProfile()).toMatchObject({ kind: "persistent", agentAuthId: runtimeId });
+		expect(await getRuntime()).toMatchObject({ status: "active" });
+	});
+	it("rejects an agent read token without host authorization", async () => {
+		expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(200);
+		const response = await request("POST", { profileId }, { agent: true, path: "self/archive", hostProof: false });
+
+		expect(response.status).toBe(403);
+		expect(await getProfile()).toMatchObject({ kind: "ephemeral", agentAuthId: runtimeId });
 		expect(await getRuntime()).toMatchObject({ status: "active" });
 	});
 	it("retires an ephemeral agent and its runtime when its task archives", async () => {

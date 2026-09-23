@@ -1,3 +1,4 @@
+import { signHostJWT } from "@auth/agent";
 import type { RemoteRevocation } from "@/lib/agent-revocation";
 import { FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
 import { YelloApi } from "@/lib/api";
@@ -10,10 +11,24 @@ async function retireRemote(
 	profileId: string,
 	assertCurrent: () => void,
 ) {
+	const connection = await storage.getAgentConnection(agentId);
+	const host = await storage.getHostIdentity();
+
+	if (!connection || !host) throw new Error("Saved host authorization is unavailable for archive retirement.");
+
+	const hostProof = await signHostJWT({
+		hostKeypair: host.keypair,
+		issuer: connection.hostId,
+		audience: connection.issuer,
+	});
+
 	const auth = createAgentAuthClient(storage, {}, serverUrl);
 
 	try {
-		return await new YelloApi(serverUrl, auth, agentId, globalThis.fetch, assertCurrent).archiveSelf(profileId);
+		return await new YelloApi(serverUrl, auth, agentId, globalThis.fetch, assertCurrent).archiveSelf(
+			profileId,
+			hostProof,
+		);
 	} finally {
 		auth.destroy();
 	}
@@ -27,11 +42,15 @@ export async function expireArchivedAgent(
 ): Promise<RemoteRevocation | undefined> {
 	const attachment = storage.getNativeAttachment(contextKey);
 	const startup = storage.getStartup(contextKey);
+	const assignment = storage.getAssignment(contextKey);
 
-	if (!attachment && !startup?.identity) return;
-	const identity = attachment?.identity ?? startup?.identity;
-	const serverUrl = attachment?.serverUrl ?? startup?.serverUrl;
-	const revision = attachment?.assignmentRevision ?? startup?.assignmentRevision;
+	const selected =
+		assignment && !assignment.cleared ? storage.getIdentity(assignment.handle, assignment.serverUrl) : null;
+
+	if (!attachment && !startup?.identity && !selected) return;
+	const identity = attachment?.identity ?? selected ?? startup?.identity;
+	const serverUrl = attachment?.serverUrl ?? assignment?.serverUrl ?? startup?.serverUrl;
+	const revision = attachment?.assignmentRevision ?? assignment?.revision ?? startup?.assignmentRevision;
 
 	if (!identity?.profileId || !serverUrl || !revision)
 		throw new Error("The archived thread's agent identity was not ready for revocation.");

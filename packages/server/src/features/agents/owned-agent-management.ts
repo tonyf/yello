@@ -184,11 +184,16 @@ export async function deleteOwnedAgent(agentId: string, userId: string) {
 }
 
 /** Serialize harness retirement with owner kind changes on the same runtime/profile locks. */
-export async function retireArchivedEphemeralAgent(profileId: string, runtimeId: string, userId: string) {
+export async function retireArchivedEphemeralAgent(
+	profileId: string,
+	runtimeId: string,
+	userId: string,
+	hostId: string,
+) {
 	const retired = await db.transaction(async (tx) => {
 		const { profile, runtime, owned } = await lockOwnedAgent(tx, profileId, userId);
 
-		if (!runtime || runtime.id !== runtimeId)
+		if (!runtime || runtime.id !== runtimeId || runtime.hostId !== hostId)
 			throw new OwnedAgentError(409, "agent_changed", "Agent runtime changed; refresh and try again");
 
 		if (profile.kind === "persistent") return null;

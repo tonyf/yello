@@ -144,6 +144,21 @@ test("archiving during startup retires the selected runtime before attachment", 
 	expect(await storage.getAgentConnection(agentId)).toBeNull();
 });
 
+test("archiving before attachment retires a runtime manually created for the thread", async () => {
+	const { storage, contextKey, agentId } = await fixture("ephemeral", "manual", false);
+	let called = false;
+
+	const result = await archiveWithResult(contextKey, storage, async () => {
+		called = true;
+
+		return { retired: true };
+	});
+
+	expect(result?.status).toBe("confirmed");
+	expect(called).toBe(true);
+	expect(await storage.getAgentConnection(agentId)).toBeNull();
+});
+
 test("legacy attachments without kind use the owned identity's lifecycle", async () => {
 	const { storage, contextKey } = await fixture();
 	const attachment = storage.getNativeAttachment(contextKey)!;

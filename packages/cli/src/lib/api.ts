@@ -97,9 +97,12 @@ export class YelloApi {
 		return parseResponse(await this.rpc.agents.self.$get({}, this.options("profile:read")));
 	}
 
-	async archiveSelf(profileId: string) {
+	async archiveSelf(profileId: string, hostProof: string) {
 		return parseResponse(
-			await this.rpc.agents.self.archive.$post({ json: { profileId } }, this.options("profile:read")),
+			await this.rpc.agents.self.archive.$post(
+				{ json: { profileId } },
+				{ headers: { ...this.options("profile:read").headers, "x-yello-host-proof": hostProof } },
+			),
 		);
 	}
 

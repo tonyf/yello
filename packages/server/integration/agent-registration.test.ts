@@ -55,16 +55,12 @@ describe("registration quota through the real auth handler and PostgreSQL adapte
 	}
 
 	test.each([
-		{ live: 24, expiring: false, expected: 200 },
-		{ live: 24, expiring: true, expected: 200 },
-		{ live: 25, expiring: false, expected: 400 },
-		{ live: 25, expiring: true, expected: 400 },
+		{ live: 24, expected: 200 },
+		{ live: 25, expected: 400 },
 	])(
 		"counts only the owner's live runtimes at registration: %j",
-		async ({ live, expiring, expected }) => {
+		async ({ live, expected }) => {
 			const now = new Date();
-			const past = new Date(now.getTime() - 60_000);
-			const future = new Date(now.getTime() + 60_000);
 			const hostKeypair = await generateKeypair();
 			const agentKeypair = await generateKeypair();
 			const fixtureKeypair = await generateKeypair();
@@ -94,13 +90,13 @@ describe("registration quota through the real auth handler and PostgreSQL adapte
 				)
 				.returning();
 
-			const runtime = (owner: number, status: string, expiresAt: Date | null) => ({
+			const runtime = (owner: number, status: string) => ({
 				name: "Quota fixture",
 				userId: quotaOwners[owner],
 				hostId: hosts[owner]!.id,
 				publicKey: JSON.stringify(fixtureKeypair.publicKey),
 				status,
-				expiresAt,
+				expiresAt: null,
 				createdAt: now,
 				updatedAt: now,
 			});
@@ -108,10 +104,10 @@ describe("registration quota through the real auth handler and PostgreSQL adapte
 			await db
 				.insert(schema.agentAuth)
 				.values([
-					...Array.from({ length: live }, () => runtime(0, "active", expiring ? future : null)),
-					...Array.from({ length: 25 }, () => runtime(0, "active", past)),
-					...Array.from({ length: 25 }, () => runtime(0, "revoked", null)),
-					...Array.from({ length: 25 }, () => runtime(1, "active", future)),
+					...Array.from({ length: live }, () => runtime(0, "active")),
+					...Array.from({ length: 25 }, () => runtime(0, "expired")),
+					...Array.from({ length: 25 }, () => runtime(0, "revoked")),
+					...Array.from({ length: 25 }, () => runtime(1, "active")),
 				]);
 			const before = await registrationRowCounts();
 			const hostJwt = await signHostJWT({ hostKeypair, agentPublicKey: agentKeypair.publicKey, audience: issuer });

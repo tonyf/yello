@@ -21,6 +21,7 @@ export async function hookSessionEnd(context: SessionContext, signal: AbortSigna
 			generation: registration.generation,
 			contextKey: registration.contextKey,
 			serverUrl: registration.serverUrl,
+			sessionEnd: true,
 		}),
 		signal,
 	});

@@ -139,4 +139,8 @@ export const AgentSelfResponse = AgentLifecycleResponse.extend({
 	handle: z.string(),
 });
 
+export const AgentArchiveBody = z.strictObject({ profileId: z.uuid() });
+
+export const AgentArchiveResponse = z.strictObject({ retired: z.boolean() });
+
 export type AgentLifecycleResponse = z.infer<typeof AgentLifecycleResponse>;

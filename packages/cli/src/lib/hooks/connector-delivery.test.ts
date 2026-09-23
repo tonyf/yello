@@ -201,6 +201,39 @@ async function fixture() {
 	return { directory, delivery, record, state, requests, updates, adapter, storage, registration, binding };
 }
 
+test("SessionEnd leaves a window for an archive event; an explicit close stops immediately", async () => {
+	const f = await fixture();
+	let stopped = 0;
+	let sessionEnded = 0;
+
+	const handler = connectorHandler(f.registration, f.binding, {
+		closed: () => false,
+		initialized: async () => true,
+		stop: () => stopped++,
+		sessionEnd: () => sessionEnded++,
+		bind: () => {},
+	});
+
+	const close = (sessionEnd?: boolean) =>
+		handler(
+			new Request("http://localhost/close", {
+				method: "POST",
+				headers: { authorization: `Bearer ${f.registration.token}` },
+				body: JSON.stringify({
+					generation: f.registration.generation,
+					contextKey: f.registration.contextKey,
+					serverUrl: f.registration.serverUrl,
+					sessionEnd,
+				}),
+			}),
+		);
+
+	expect((await close(true)).status).toBe(204);
+	expect([sessionEnded, stopped]).toEqual([1, 0]);
+	expect((await close()).status).toBe(204);
+	expect([sessionEnded, stopped]).toEqual([1, 1]);
+});
+
 async function codexProfileFixture(kind: "ephemeral" | "persistent" = "ephemeral") {
 	const f = await fixture();
 	f.state.kind = kind;

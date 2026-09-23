@@ -141,11 +141,11 @@ describe("reactivation preserves approved grants", () => {
 			.sort();
 	}
 
-	/** Expire the runtime, then make one request so transparent reactivation runs. */
+	/** Mark a legacy runtime expired, then request so transparent reactivation runs. */
 	async function expireThenRequest(agentId: string, agentKeypair: Keypair, capability: string) {
 		await db
 			.update(schema.agentAuth)
-			.set({ expiresAt: new Date(Date.now() - 60_000) })
+			.set({ status: "expired", expiresAt: new Date(Date.now() - 60_000) })
 			.where(eq(schema.agentAuth.id, agentId));
 
 		const agentJwt = await signAgentJWT({
@@ -168,7 +168,7 @@ describe("reactivation preserves approved grants", () => {
 	/**
 	 * Expire the runtime, then call the explicit host-JWT reactivation route.
 	 * That route returns early on an active runtime, so the status moves too;
-	 * the transparent path only needs the timestamp.
+	 * the transparent path accepts the expired status too.
 	 */
 	async function expireThenReactivate(agentId: string) {
 		await db

@@ -38,6 +38,7 @@ export function createSystemRoutes(dependencies: SystemRouteDependencies = produ
 		.get("/api/ready", async (c) => {
 			try {
 				await dependencies.checkDatabase();
+				c.header("X-Yello-Agent-Archive", "1");
 
 				return c.json({ ready: true, checks: { database: "ok" } } as const);
 			} catch (error) {

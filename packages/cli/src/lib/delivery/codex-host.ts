@@ -22,7 +22,7 @@ export function requireCodexEndpoint(endpoint: CodexEndpoint) {
 export function codexPushAdapter(
 	threadId: string,
 	endpoint: CodexEndpoint,
-	ended?: () => void,
+	ended?: (reason: "thread/archived" | "thread/closed") => void,
 	disconnected?: (failure: DeliveryFailure) => void,
 ): CodexPushAdapter {
 	if (endpoint.nativeSocket && endpoint.desktopSocket)
@@ -31,7 +31,12 @@ export function codexPushAdapter(
 	if (endpoint.nativeSocket) return CodexAdapter.forSocket(threadId, endpoint.nativeSocket, ended, disconnected);
 
 	if (endpoint.desktopSocket)
-		return CodexDesktopAdapter.forSocket(threadId, endpoint.desktopSocket, ended, disconnected);
+		return CodexDesktopAdapter.forSocket(
+			threadId,
+			endpoint.desktopSocket,
+			() => ended?.("thread/archived"),
+			disconnected,
+		);
 
 	throw new CliError(CODEX_DELIVERY_UNAVAILABLE.message, CODEX_DELIVERY_UNAVAILABLE.code);
 }

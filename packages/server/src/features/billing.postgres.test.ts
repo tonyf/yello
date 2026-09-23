@@ -130,7 +130,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		return p;
 	}
 
-	async function runtime(status = "active", expiresAt: Date | null = null) {
+	async function runtime(status = "active") {
 		const [r] = await db
 			.insert(schema.agentAuth)
 			.values({
@@ -139,7 +139,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 				userId: owner,
 				hostId: host,
 				status,
-				expiresAt,
+				expiresAt: null,
 				publicKey: "test",
 				createdAt: new Date(),
 				updatedAt: new Date(),
@@ -269,7 +269,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		await profile();
 		await profile({ visibility: "organization", organizationId: org });
 
-		for (const r of [await runtime(), await runtime("revoked"), await runtime("active", new Date(Date.now() - 1000))])
+		for (const r of [await runtime(), await runtime("revoked"), await runtime("expired")])
 			await profile({ visibility: "public", kind: "ephemeral", agentAuthId: r.id });
 		await profile({ visibility: "public", kind: "ephemeral" });
 		await profile({ visibility: "public", userId: other });
@@ -336,8 +336,8 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		await expect(billing.syncPublicAgentUsage(scope)).resolves.toBeUndefined();
 	});
 
-	async function approvedDevice(expiresAt: Date | null = null) {
-		const r = await runtime("active", expiresAt);
+	async function approvedDevice() {
+		const r = await runtime();
 		const userCode = "ABCD-1234";
 		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(userCode));
 		await db.insert(schema.approvalRequest).values({
@@ -385,36 +385,6 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		provider.check.mockClear();
 		expect((await request("/agents/ephemeral", "POST", { ...device, isPublic: true })).status).toBe(200);
 		expect(provider.check).not.toHaveBeenCalled();
-	});
-
-	it("rejects runtime expiry during the entitlement request before inserting an ephemeral profile", async () => {
-		const device = await approvedDevice(new Date(Date.now() + 100));
-		provider.check.mockImplementation(async ({ customerId }) => {
-			await new Promise((resolve) => setTimeout(resolve, 150));
-
-			return { customerId, allowed: true, balance: { featureId: "agents", granted: 1, unlimited: false } };
-		});
-		expect((await request("/agents/ephemeral", "POST", { ...device, isPublic: true })).status).toBe(409);
-		expect(await billing.countPublicAgents(scope)).toBe(0);
-		expect(await db.query.agentProfile.findFirst({ where: { agentAuthId: { eq: device.agentId } } })).toBeUndefined();
-	});
-
-	it("rejects kind conversion when runtime expiry passes during publication entitlement lookup", async () => {
-		const r = await runtime("active", new Date(Date.now() + 100));
-		const p = await profile({ kind: "ephemeral", agentAuthId: r.id });
-		provider.check.mockImplementation(async ({ customerId }) => {
-			await new Promise((resolve) => setTimeout(resolve, 150));
-
-			return { customerId, allowed: true, balance: { featureId: "agents", granted: 1, unlimited: false } };
-		});
-		expect((await request(`/agents/${p.id}`, "PATCH", { kind: "persistent", visibility: "public" })).status).toBe(
-			409,
-		);
-		expect(await billing.countPublicAgents(scope)).toBe(0);
-		expect(await db.query.agentProfile.findFirst({ where: { id: { eq: p.id } } })).toMatchObject({
-			kind: "ephemeral",
-			visibility: "private",
-		});
 	});
 
 	it("rechecks revocation that wins the runtime lock after the SDK lookup", async () => {

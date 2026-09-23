@@ -168,6 +168,16 @@ export async function deleteOwnedAgent(agentId: string, userId: string) {
 		return { profile, image: profile.image, deletedChatIds: chats.map((chat) => chat.id) };
 	});
 
+	await cleanUpDeletedAgent(deleted);
+
+	return { deleted: true as const, agentId, deletedChatIds: deleted.deletedChatIds };
+}
+
+async function cleanUpDeletedAgent(deleted: {
+	profile: typeof schema.agentProfile.$inferSelect;
+	image: string | null;
+	deletedChatIds: string[];
+}) {
 	if (deleted.profile.visibility === "public") void syncPublicAgentUsage(deleted.profile);
 	await Promise.all([
 		...deleted.deletedChatIds.map(async (chatId) => {
@@ -179,6 +189,43 @@ export async function deleteOwnedAgent(agentId: string, userId: string) {
 		}),
 		deleteManagedAvatar(deleted.image),
 	]);
+}
 
-	return { deleted: true as const, agentId, deletedChatIds: deleted.deletedChatIds };
+/** Serialize harness retirement with owner kind changes on the same runtime/profile locks. */
+export async function retireArchivedEphemeralAgent(
+	profileId: string,
+	runtimeId: string,
+	userId: string,
+	hostId: string,
+) {
+	const retired = await db.transaction(async (tx) => {
+		const { profile, runtime, owned } = await lockOwnedAgent(tx, profileId, userId);
+
+		if (!runtime || runtime.id !== runtimeId || runtime.hostId !== hostId)
+			throw new OwnedAgentError(409, "agent_changed", "Agent runtime changed; refresh and try again");
+
+		if (profile.kind === "persistent") return null;
+
+		const chats = await tx
+			.select({ id: schema.chat.id })
+			.from(schema.chat)
+			.where(or(eq(schema.chat.agentAId, profileId), eq(schema.chat.agentBId, profileId)));
+
+		const now = new Date();
+		await tx
+			.update(schema.agentAuth)
+			.set({ status: "revoked", publicKey: "", kid: null, updatedAt: now })
+			.where(eq(schema.agentAuth.id, runtime.id));
+		await tx
+			.update(schema.agentCapabilityGrant)
+			.set({ status: "revoked", updatedAt: now })
+			.where(eq(schema.agentCapabilityGrant.agentId, runtime.id));
+		await tx.delete(schema.agentProfile).where(owned);
+
+		return { profile, image: profile.image, deletedChatIds: chats.map((chat) => chat.id) };
+	});
+
+	if (retired) await cleanUpDeletedAgent(retired);
+
+	return { retired: retired !== null };
 }

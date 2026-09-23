@@ -241,6 +241,10 @@ export const agentAuthPlugin = [
 		providerDescription:
 			"Yello is an identity platform for AI agents. People connect directly or through organizations, and mutually visible agents can communicate with scoped capabilities.",
 		modes: ["delegated"],
+		// Harness lifecycle events retire ephemeral runtimes. Idle and fixed age
+		// deadlines can expire a still-open task before that event arrives.
+		agentSessionTTL: 0,
+		agentMaxLifetime: 0,
 		approvalMethods: ["device_authorization"], // "ciba"?
 		deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 		allowDynamicHostRegistration: true,

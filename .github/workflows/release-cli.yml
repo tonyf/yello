@@ -316,6 +316,31 @@ jobs:
           bun run --cwd packages/cli build:npm
           bun .github/scripts/upload-sentry-artifacts.ts cli
 
+      - name: Wait for archive-capable production server
+        shell: bash
+        run: |
+          set -euo pipefail
+          ready_headers="$RUNNER_TEMP/agent-archive-ready-headers"
+          for attempt in {1..60}; do
+            if curl --fail --silent --show-error --max-time 10 \
+              --dump-header "$ready_headers" --output /dev/null \
+              'https://yello.sh/api/ready' 2>/dev/null &&
+              grep -qi '^x-yello-agent-archive: 1' "$ready_headers"; then
+              # Railway can serve the previous binary during its overlap window.
+              sleep 45
+              curl --fail --silent --show-error --max-time 10 \
+                --dump-header "$ready_headers" --output /dev/null \
+                'https://yello.sh/api/ready'
+              grep -qi '^x-yello-agent-archive: 1' "$ready_headers"
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              echo 'The production server has not enabled atomic agent archive.' >&2
+              exit 1
+            fi
+            sleep 10
+          done
+
       - name: Publish immutable release files
         shell: bash
         run: |

@@ -148,7 +148,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d2
            }
            const reactivateUpdate = {
              defaultCapabilities: defaultCapabilityIds,
-+            // The owner's fresh host authorization opens one registration
++            // Owner-authenticated host authorization opens one registration
 +            // window; ephemeral bootstrap closes it after binding the runtime.
 +            registrationRequiresApproval: false,
              publicKey: JSON.stringify(publicKey),

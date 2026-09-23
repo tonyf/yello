@@ -325,8 +325,6 @@ html:has([data-app-theme="workspace"]) {
 
 .yello-wordmark-e { display: inline-block; width: 0.5777em; height: 1em; margin-right: -0.06em; vertical-align: -0.26em; }
 
-/* Landing page: warm paper, generous typography, and small moments of yellow.
- * Local tokens follow the shared app theme preference. */
 /* Shared Markdown uses the application's semantic colors in both themes. */
 .prose {
   --tw-prose-body: var(--foreground);

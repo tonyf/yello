@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
+import { MARKETING_SHELL_PATHS } from "./shell";
 import type { AppEnv } from "./types";
 
 export const WEB_DIST_ROOT = fileURLToPath(new URL("../../../web/dist/", import.meta.url));
@@ -31,16 +32,14 @@ export function createWebRoutes(root = WEB_DIST_ROOT, marketingRoot = MARKETING_
 		onFound: (_path, c) => c.header("Cache-Control", "no-cache"),
 	});
 
-	return (
-		new Hono<AppEnv>({ strict: false })
-			// Static files from either bundle (hashed /assets/* names never collide).
-			.use("*", serveStatic<AppEnv>({ root: marketingRoot, onFound: cacheHeaders }))
-			.use("*", serveStatic<AppEnv>({ root, onFound: cacheHeaders }))
-			.get("/", marketingShell)
-			.get("/legal/terms", marketingShell)
-			.get("/legal/privacy", marketingShell)
-			.get("*", appShell)
-	);
+	const routes = new Hono<AppEnv>({ strict: false })
+		// Static files from either bundle (hashed /assets/* names never collide).
+		.use("*", serveStatic<AppEnv>({ root: marketingRoot, onFound: cacheHeaders }))
+		.use("*", serveStatic<AppEnv>({ root, onFound: cacheHeaders }));
+
+	for (const path of MARKETING_SHELL_PATHS) routes.get(path, marketingShell);
+
+	return routes.get("*", appShell);
 }
 
 export const webRoutes = createWebRoutes();

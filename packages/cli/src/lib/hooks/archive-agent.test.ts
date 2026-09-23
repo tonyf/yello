@@ -109,6 +109,45 @@ test("archiving retires a runtime manually created for the thread", async () => 
 	expect(result?.status).toBe("confirmed");
 });
 
+test("legacy attachments without kind use the owned identity's lifecycle", async () => {
+	const { storage, contextKey } = await fixture();
+	const attachment = storage.getNativeAttachment(contextKey)!;
+	storage.setNativeAttachment({
+		...attachment,
+		identity: { ...attachment.identity, kind: undefined },
+	});
+	let revoked = false;
+
+	await expireArchivedAgent(contextKey, storage, async () => {
+		revoked = true;
+
+		return { attempted: true, status: "confirmed" };
+	});
+
+	expect(revoked).toBe(true);
+});
+
+test("reselecting the task's original ephemeral runtime keeps archive ownership", async () => {
+	const { storage, contextKey, serverUrl } = await fixture();
+	const original = storage.getNativeAttachment(contextKey)!;
+	const cleared = storage.clearAssignment(contextKey, original.assignmentRevision);
+	const identity = storage.getIdentity(original.identity.handle, serverUrl)!;
+	const assignment = storage.assignSession(contextKey, cleared.revision, identity);
+	storage.setNativeAttachment({
+		...original,
+		assignmentRevision: assignment.revision,
+	});
+	let revoked = false;
+
+	await expireArchivedAgent(contextKey, storage, async () => {
+		revoked = true;
+
+		return { attempted: true, status: "confirmed" };
+	});
+
+	expect(revoked).toBe(true);
+});
+
 test("an archive leaves persistent and borrowed runtimes active", async () => {
 	for (const [kind, owner] of [
 		["persistent", "startup"],

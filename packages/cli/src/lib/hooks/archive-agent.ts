@@ -9,7 +9,10 @@ export async function expireArchivedAgent(
 ): Promise<RemoteRevocation | undefined> {
 	const attachment = storage.getNativeAttachment(contextKey);
 
-	if (!attachment || attachment.identity.kind !== "ephemeral") return;
+	if (!attachment) return;
+	const identity = storage.getIdentity(attachment.identity.handle, attachment.serverUrl);
+
+	if (attachment.identity.kind === "persistent" || identity?.kind === "persistent") return;
 	const { agentId } = attachment.identity;
 	const provisioningKey = storage.findProvisioningForRuntime(agentId, attachment.serverUrl);
 	const startup = storage.getStartup(contextKey);
@@ -17,7 +20,6 @@ export async function expireArchivedAgent(
 	const startedHere =
 		startup?.serverUrl === attachment.serverUrl &&
 		startup.identity?.agentId === agentId &&
-		startup.assignmentRevision === attachment.assignmentRevision &&
 		provisioningKey === resolveSessionKey(startup.attemptId).key;
 
 	if (!startedHere && provisioningKey !== contextKey) return;

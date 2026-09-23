@@ -220,6 +220,8 @@ class NativeConnector {
 		}
 
 		this.binding.publish(record);
+		clearTimeout(this.sessionEndTimer);
+		this.sessionEndTimer = undefined;
 		this.everBound = true;
 		this.delivery.bind(record);
 	};

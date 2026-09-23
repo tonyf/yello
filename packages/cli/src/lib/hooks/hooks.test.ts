@@ -340,6 +340,49 @@ test("Codex connection accepts a busy thread, remains live, and never submits in
 	]);
 });
 
+test("a Codex resume cancels the delayed SessionEnd close", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory });
+	const storage = new FileAgentStorage();
+	const record = await selected(storage, startup("codex:one"));
+	const native = fakeCodexServer();
+	const path = join(directory, "registration.json");
+
+	const running = runConnector({
+		via: "codex",
+		contextKey: record.contextKey,
+		serverUrl: record.serverUrl,
+		registration: path,
+		nativeSocket: native.path,
+	});
+
+	const registration = await waitFile(path);
+	cleanup.push(async () => {
+		await closeRegistration(registration).catch(() => {});
+		await running;
+		native.close();
+	});
+	const attachment = attach(storage, record, path, registration.generation);
+	expect((await registrationRequest(registration, "bind", record.contextKey, attachment)).state).toBe("ready");
+
+	const close = await fetch("http://localhost/close", {
+		unix: registration.socket,
+		method: "POST",
+		headers: { authorization: `Bearer ${registration.token}`, "content-type": "application/json" },
+		body: JSON.stringify({
+			generation: registration.generation,
+			contextKey: record.contextKey,
+			serverUrl: record.serverUrl,
+			sessionEnd: true,
+		}),
+	});
+
+	expect(close.status).toBe(204);
+	expect((await registrationRequest(registration, "bind", record.contextKey, attachment)).state).toBe("ready");
+	await Bun.sleep(5100);
+	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
+});
+
 test("unselected direct bindings do not suppress native startup", () => {
 	const storage = new FileAgentStorage(join(fixture(), "state.json"));
 	storage.setSession("codex:one", "unused-runtime", "https://old.example");

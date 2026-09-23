@@ -10,13 +10,7 @@ export async function validArchiveHostProof(token: string | undefined, runtimeId
 
 	const host = runtime?.hostId ? await db.query.agentHost.findFirst({ where: { id: { eq: runtime.hostId } } }) : null;
 
-	if (
-		!host?.publicKey ||
-		host.userId !== userId ||
-		host.status !== "active" ||
-		(host.expiresAt !== null && host.expiresAt <= new Date())
-	)
-		return null;
+	if (!host?.publicKey || host.userId !== userId || host.status !== "active") return null;
 
 	try {
 		const header = decodeProtectedHeader(token);

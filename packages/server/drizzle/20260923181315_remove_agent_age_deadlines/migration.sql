@@ -24,8 +24,9 @@ SET "expires_at" = NULL,
 WHERE "status" = 'active'
 	AND "expires_at" > CURRENT_TIMESTAMP;
 
--- Agent Auth also stores the sliding session deadline on the host. Without
--- this cleanup, host-scoped authorization can age out while its agent is live.
+-- Agent Auth also stores the sliding session deadline on the host. An active
+-- host can already have a past timestamp while its agent still works, so
+-- clear every active host deadline. Host status remains authoritative.
 CREATE FUNCTION agent_host_clear_active_expiry()
 RETURNS trigger AS $$
 BEGIN
@@ -44,4 +45,4 @@ UPDATE "agent_host"
 SET "expires_at" = NULL,
 	"updated_at" = CURRENT_TIMESTAMP
 WHERE "status" = 'active'
-	AND "expires_at" > CURRENT_TIMESTAMP;
+	AND "expires_at" IS NOT NULL;

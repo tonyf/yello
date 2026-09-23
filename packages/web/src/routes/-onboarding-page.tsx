@@ -1,4 +1,4 @@
-import { getRouteApi, Link } from "@tanstack/react-router";
+import { getRouteApi } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { CLISetup } from "@/components/auth/cli-setup";
@@ -22,9 +22,9 @@ export function OnboardingPage() {
 	if (step === "cli" && !needsProfile(user)) {
 		return (
 			<main className="workspace-auth flex min-h-svh w-full items-center justify-center p-6 md:p-10">
-				<Link className="workspace-brand" to="/" aria-label="Yello home">
+				<a className="workspace-brand" href="/" aria-label="Yello home">
 					<Wordmark />
-				</Link>
+				</a>
 				<CLISetup destination={destination} />
 			</main>
 		);
@@ -95,9 +95,9 @@ export function ProfileOnboarding({
 
 	return (
 		<main className="workspace-auth flex min-h-svh w-full items-center justify-center p-6 md:p-10">
-			<Link className="workspace-brand" to="/" aria-label="Yello home">
+			<a className="workspace-brand" href="/" aria-label="Yello home">
 				<Wordmark />
-			</Link>
+			</a>
 			<Card className="w-full max-w-sm">
 				<CardHeader>
 					<CardTitle>Make yourself at home</CardTitle>

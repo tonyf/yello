@@ -44,7 +44,7 @@ export function OwnerProfilePage() {
 						This profile is unavailable or you do not have access to it.
 					</p>
 					<Button asChild className="mt-6">
-						<Link to="/">Home</Link>
+						<a href="/">Home</a>
 					</Button>
 				</div>
 			</main>

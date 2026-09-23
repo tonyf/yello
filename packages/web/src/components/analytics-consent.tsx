@@ -1,5 +1,4 @@
 import { useIsMutating } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { Card, CardAction, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,9 +9,9 @@ import { analyticsMutationKey, useAnalyticsPreference, useUpdateAnalyticsPrefere
 
 function PrivacyLink() {
 	return (
-		<Link to="/legal/$document" params={{ document: "privacy" }} className="text-sm underline underline-offset-4">
+		<a href="/legal/privacy" className="text-sm underline underline-offset-4">
 			Privacy Policy
-		</Link>
+		</a>
 	);
 }
 

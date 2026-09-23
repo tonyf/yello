@@ -1,4 +1,4 @@
-import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { z } from "zod";
 import { Auth } from "@/components/auth/auth";
 import { Wordmark } from "@/components/wordmark";
@@ -36,9 +36,9 @@ function AuthPage() {
 
 	return (
 		<main className="workspace-auth flex min-h-svh w-full items-center justify-center p-6 md:p-10">
-			<Link className="workspace-brand" to="/" aria-label="Yello home">
+			<a className="workspace-brand" href="/" aria-label="Yello home">
 				<Wordmark />
-			</Link>
+			</a>
 			<Auth path={path} />
 		</main>
 	);

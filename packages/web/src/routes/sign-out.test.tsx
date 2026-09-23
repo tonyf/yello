@@ -5,24 +5,21 @@ import { SignoutPage } from "@/routes/-sign-out-page";
 
 const mocks = vi.hoisted(() => ({
 	clear: vi.fn(),
-	navigate: vi.fn(),
+	assign: vi.fn(),
 	signOut: vi.fn(),
 	queryClient: { clear: vi.fn() },
 }));
 
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => mocks.queryClient }));
 
-vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (config: Record<string, unknown>) => config,
-	useNavigate: () => mocks.navigate,
-}));
+// Sign-out leaves the SPA for the marketing home with a full navigation.
+vi.stubGlobal("location", { assign: mocks.assign });
 
 vi.mock("@/lib/auth-client", () => ({ authClient: { signOut: mocks.signOut } }));
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.queryClient.clear = mocks.clear;
-	mocks.navigate.mockResolvedValue(undefined);
 });
 
 describe("SignoutPage", () => {
@@ -33,7 +30,7 @@ describe("SignoutPage", () => {
 		expect(await screen.findByText("Unable to reach session service")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
 		expect(mocks.clear).not.toHaveBeenCalled();
-		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(mocks.assign).not.toHaveBeenCalled();
 	});
 
 	test("retries and clears viewer data only after a confirmed success", async () => {
@@ -47,6 +44,6 @@ describe("SignoutPage", () => {
 
 		await waitFor(() => expect(mocks.clear).toHaveBeenCalledTimes(1));
 		expect(mocks.signOut).toHaveBeenCalledTimes(2);
-		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" });
+		expect(mocks.assign).toHaveBeenCalledWith("/");
 	});
 });

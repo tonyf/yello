@@ -17,12 +17,9 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as ReserveRouteImport } from './routes/reserve'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as DashboardRouteImport } from './routes/dashboard'
-import { Route as AboutRouteImport } from './routes/about'
-import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as ReserveSignupRouteImport } from './routes/reserve_.signup'
 import { Route as LegalAcceptRouteImport } from './routes/legal/accept'
-import { Route as LegalDocumentRouteImport } from './routes/legal/$document'
 import { Route as InvitationsInvitationIdRouteImport } from './routes/invitations/$invitationId'
 import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
 import { Route as DeviceApproveRouteImport } from './routes/device/approve'
@@ -90,16 +87,6 @@ const DashboardRoute = DashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AboutRoute = AboutRouteImport.update({
-  id: '/about',
-  path: '/about',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const DashboardIndexRoute = DashboardIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -113,11 +100,6 @@ const ReserveSignupRoute = ReserveSignupRouteImport.update({
 const LegalAcceptRoute = LegalAcceptRouteImport.update({
   id: '/legal/accept',
   path: '/legal/accept',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LegalDocumentRoute = LegalDocumentRouteImport.update({
-  id: '/legal/$document',
-  path: '/legal/$document',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InvitationsInvitationIdRoute = InvitationsInvitationIdRouteImport.update({
@@ -257,8 +239,6 @@ const DashboardSettingsOrganizationsSlugRoute =
   } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
-  '/about': typeof AboutRoute
   '/dashboard': typeof DashboardRouteWithChildren
   '/onboarding': typeof OnboardingRoute
   '/reserve': typeof ReserveRoute
@@ -280,7 +260,6 @@ export interface FileRoutesByFullPath {
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
-  '/legal/$document': typeof LegalDocumentRoute
   '/legal/accept': typeof LegalAcceptRoute
   '/reserve/signup': typeof ReserveSignupRoute
   '/dashboard/': typeof DashboardIndexRoute
@@ -299,8 +278,6 @@ export interface FileRoutesByFullPath {
   '/dashboard/settings/organizations/$slug': typeof DashboardSettingsOrganizationsSlugRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
-  '/about': typeof AboutRoute
   '/onboarding': typeof OnboardingRoute
   '/reserve': typeof ReserveRoute
   '/reset-password': typeof ResetPasswordRoute
@@ -319,7 +296,6 @@ export interface FileRoutesByTo {
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
-  '/legal/$document': typeof LegalDocumentRoute
   '/legal/accept': typeof LegalAcceptRoute
   '/reserve/signup': typeof ReserveSignupRoute
   '/dashboard': typeof DashboardIndexRoute
@@ -339,8 +315,6 @@ export interface FileRoutesByTo {
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
-  '/about': typeof AboutRoute
   '/dashboard': typeof DashboardRouteWithChildren
   '/onboarding': typeof OnboardingRoute
   '/reserve': typeof ReserveRoute
@@ -362,7 +336,6 @@ export interface FileRoutesById {
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
-  '/legal/$document': typeof LegalDocumentRoute
   '/legal/accept': typeof LegalAcceptRoute
   '/reserve_/signup': typeof ReserveSignupRoute
   '/dashboard/': typeof DashboardIndexRoute
@@ -383,8 +356,6 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    | '/'
-    | '/about'
     | '/dashboard'
     | '/onboarding'
     | '/reserve'
@@ -406,7 +377,6 @@ export interface FileRouteTypes {
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
-    | '/legal/$document'
     | '/legal/accept'
     | '/reserve/signup'
     | '/dashboard/'
@@ -425,8 +395,6 @@ export interface FileRouteTypes {
     | '/dashboard/settings/organizations/$slug'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/'
-    | '/about'
     | '/onboarding'
     | '/reserve'
     | '/reset-password'
@@ -445,7 +413,6 @@ export interface FileRouteTypes {
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
-    | '/legal/$document'
     | '/legal/accept'
     | '/reserve/signup'
     | '/dashboard'
@@ -464,8 +431,6 @@ export interface FileRouteTypes {
     | '/dashboard/settings/organizations/$slug'
   id:
     | '__root__'
-    | '/'
-    | '/about'
     | '/dashboard'
     | '/onboarding'
     | '/reserve'
@@ -487,7 +452,6 @@ export interface FileRouteTypes {
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
-    | '/legal/$document'
     | '/legal/accept'
     | '/reserve_/signup'
     | '/dashboard/'
@@ -507,8 +471,6 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
-  AboutRoute: typeof AboutRoute
   DashboardRoute: typeof DashboardRouteWithChildren
   OnboardingRoute: typeof OnboardingRoute
   ReserveRoute: typeof ReserveRoute
@@ -521,7 +483,6 @@ export interface RootRouteChildren {
   DeviceApproveRoute: typeof DeviceApproveRoute
   DeviceAuthorizeRoute: typeof DeviceAuthorizeRoute
   InvitationsInvitationIdRoute: typeof InvitationsInvitationIdRoute
-  LegalDocumentRoute: typeof LegalDocumentRoute
   LegalAcceptRoute: typeof LegalAcceptRoute
   ReserveSignupRoute: typeof ReserveSignupRoute
   OrganizationsSlugUsernameRoute: typeof OrganizationsSlugUsernameRoute
@@ -588,20 +549,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/about': {
-      id: '/about'
-      path: '/about'
-      fullPath: '/about'
-      preLoaderRoute: typeof AboutRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/dashboard/': {
       id: '/dashboard/'
       path: '/'
@@ -621,13 +568,6 @@ declare module '@tanstack/react-router' {
       path: '/legal/accept'
       fullPath: '/legal/accept'
       preLoaderRoute: typeof LegalAcceptRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/legal/$document': {
-      id: '/legal/$document'
-      path: '/legal/$document'
-      fullPath: '/legal/$document'
-      preLoaderRoute: typeof LegalDocumentRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/invitations/$invitationId': {
@@ -885,8 +825,6 @@ const DashboardRouteWithChildren = DashboardRoute._addFileChildren(
 )
 
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
-  AboutRoute: AboutRoute,
   DashboardRoute: DashboardRouteWithChildren,
   OnboardingRoute: OnboardingRoute,
   ReserveRoute: ReserveRoute,
@@ -899,7 +837,6 @@ const rootRouteChildren: RootRouteChildren = {
   DeviceApproveRoute: DeviceApproveRoute,
   DeviceAuthorizeRoute: DeviceAuthorizeRoute,
   InvitationsInvitationIdRoute: InvitationsInvitationIdRoute,
-  LegalDocumentRoute: LegalDocumentRoute,
   LegalAcceptRoute: LegalAcceptRoute,
   ReserveSignupRoute: ReserveSignupRoute,
   OrganizationsSlugUsernameRoute: OrganizationsSlugUsernameRoute,

@@ -84,9 +84,9 @@ export function ReserveUsernamePage() {
 
 	return (
 		<main className="workspace-auth flex min-h-svh flex-col items-center justify-center gap-10 p-6 md:p-10">
-			<Link to="/" aria-label="Yello home">
+			<a href="/" aria-label="Yello home">
 				<Wordmark />
-			</Link>
+			</a>
 			<div className="flex w-full max-w-4xl flex-col items-center gap-10 md:flex-row md:gap-16">
 				<div className="flex flex-1 flex-col gap-5">
 					<p className="text-sm font-medium text-muted-foreground">Your people. Your agents. Your name.</p>

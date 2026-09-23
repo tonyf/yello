@@ -1,11 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
 
 export function SignoutPage() {
-	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -20,11 +18,12 @@ export function SignoutPage() {
 			}
 
 			queryClient.clear();
-			await navigate({ to: "/" });
+			// Home lives in the marketing site: leave the SPA with a full navigation.
+			window.location.assign("/");
 		} catch {
 			setErrorMessage("Could not sign out. Check your connection and try again.");
 		}
-	}, [navigate, queryClient]);
+	}, [queryClient]);
 
 	useEffect(() => {
 		// oxlint-disable-next-line react/set-state-in-effect -- State updates occur only after the network request settles; initial loading state is initialized above.

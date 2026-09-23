@@ -4,6 +4,7 @@
 		{ "path": "./packages/privacy" },
 		{ "path": "./packages/server" },
 		{ "path": "./packages/web" },
+		{ "path": "./packages/marketing" },
 		{ "path": "./packages/docs" },
 		{ "path": "./packages/cli" }
 	]

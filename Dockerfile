@@ -23,8 +23,9 @@ COPY patches ./patches
 
 RUN bun install --ignore-scripts --frozen-lockfile
 RUN bun run --cwd packages/web build
+RUN bun run --cwd packages/marketing build
 # CI uploads maps from its matching web build. Do not serve source files publicly.
-RUN find packages/web/dist -name '*.map' -delete
+RUN find packages/web/dist packages/marketing/dist -name '*.map' -delete
 RUN bun run --cwd packages/docs build
 
 USER bun

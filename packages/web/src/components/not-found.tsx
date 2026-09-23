@@ -9,9 +9,9 @@ export function NotFoundPage() {
 	return (
 		<section className="lost-page" aria-labelledby="lost-title">
 			<title>Page not found · Yello</title>
-			<Link to="/" className="lost-brand" aria-label="Yello home">
+			<a href="/" className="lost-brand" aria-label="Yello home">
 				<Wordmark />
-			</Link>
+			</a>
 			<div className="lost-content">
 				<div className="lost-art" aria-hidden="true">
 					<svg viewBox="0 0 600 250" aria-hidden="true" focusable="false">
@@ -54,7 +54,7 @@ export function NotFoundPage() {
 						</Link>
 					</Button>
 					<Button asChild size="lg" variant="outline">
-						<Link to="/">Go home</Link>
+						<a href="/">Go home</a>
 					</Button>
 				</div>
 			</div>

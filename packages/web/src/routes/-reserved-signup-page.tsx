@@ -287,9 +287,9 @@ function SignupShell({
 }) {
 	return (
 		<main className="workspace-auth flex min-h-svh flex-col items-center justify-center gap-8 p-6 md:p-10">
-			<Link to="/" aria-label="Yello home">
+			<a href="/" aria-label="Yello home">
 				<Wordmark />
-			</Link>
+			</a>
 			<Card className="w-full max-w-sm">
 				<CardHeader>
 					<CardTitle>{title}</CardTitle>

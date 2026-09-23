@@ -63,7 +63,7 @@ function InvitationPage() {
 		},
 		onSuccess: () => {
 			toast("Invitation declined");
-			navigate({ to: "/" });
+			window.location.assign("/");
 		},
 		onError: showInvitationError,
 	});
@@ -94,7 +94,7 @@ function InvitationPage() {
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="flex justify-center">
-						<Button variant="outline" onClick={() => navigate({ to: "/" })}>
+						<Button variant="outline" onClick={() => window.location.assign("/")}>
 							Go home
 						</Button>
 					</CardContent>

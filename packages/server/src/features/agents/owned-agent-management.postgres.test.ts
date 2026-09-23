@@ -319,6 +319,8 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		expect(await getProfile()).toBeUndefined();
 		expect(await getRuntime()).toMatchObject({ status: "revoked", publicKey: "", kid: null });
 		expect(await db.select().from(schema.chat)).toHaveLength(0);
+		expect(cleanup.streams).toHaveBeenCalledWith(chatId);
+		expect(cleanup.avatar).toHaveBeenCalledWith("/api/media/avatars/test.webp");
 	});
 	it("cannot archive a different profile", async () => {
 		const response = await request("POST", { profileId: peerId }, { agent: true, path: "self/archive" });

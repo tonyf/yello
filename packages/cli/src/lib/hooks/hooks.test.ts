@@ -381,7 +381,7 @@ test("a Codex resume cancels the delayed SessionEnd close", async () => {
 	expect((await registrationRequest(registration, "bind", record.contextKey, attachment)).state).toBe("ready");
 	await Bun.sleep(5100);
 	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
-});
+}, 7000);
 
 test("unselected direct bindings do not suppress native startup", () => {
 	const storage = new FileAgentStorage(join(fixture(), "state.json"));

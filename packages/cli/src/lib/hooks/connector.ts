@@ -364,6 +364,7 @@ class NativeConnector {
 
 			return this.outcome;
 		} finally {
+			await this.archiveRevocation;
 			await this.close();
 		}
 	}

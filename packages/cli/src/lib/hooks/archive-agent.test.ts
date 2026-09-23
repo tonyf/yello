@@ -12,7 +12,10 @@ afterEach(() => {
 	for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-async function fixture(kind: "ephemeral" | "persistent" = "ephemeral", owner = true) {
+async function fixture(
+	kind: "ephemeral" | "persistent" = "ephemeral",
+	owner: "startup" | "manual" | false = "startup",
+) {
 	const directory = mkdtempSync(join(tmpdir(), "yello-archive-agent-"));
 	directories.push(directory);
 	const storage = new FileAgentStorage(join(directory, "state.json"));
@@ -44,7 +47,27 @@ async function fixture(kind: "ephemeral" | "persistent" = "ephemeral", owner = t
 		connection: { registration: join(directory, "registration.json"), generation: crypto.randomUUID() },
 	});
 
-	if (owner)
+	if (owner === "startup")
+		storage.reserveStartup(
+			{
+				version: 1,
+				contextKey,
+				serverUrl,
+				attemptId: `agent-${crypto.randomUUID()}`,
+				phase: "selected",
+				expectedRevision: assignment.revision,
+				identity,
+				assignmentRevision: assignment.revision,
+			},
+			{
+				name: "Helper",
+				username: "helper",
+				phase: "complete",
+				agentId,
+				identities: [],
+			},
+		);
+	else if (owner === "manual")
 		storage.setProvisioning(contextKey, serverUrl, {
 			name: "Helper",
 			username: "helper",
@@ -73,9 +96,22 @@ test("archiving retires its own ephemeral runtime and clears confirmed credentia
 	expect(await storage.getAgentConnection(agentId)).toBeNull();
 });
 
+test("archiving retires a runtime manually created for the thread", async () => {
+	const { storage, contextKey, agentId } = await fixture("ephemeral", "manual");
+
+	const result = await expireArchivedAgent(contextKey, storage, async (_storage, target, assertCurrent) => {
+		expect(target).toBe(agentId);
+		assertCurrent?.();
+
+		return { attempted: true, status: "confirmed" };
+	});
+
+	expect(result?.status).toBe("confirmed");
+});
+
 test("an archive leaves persistent and borrowed runtimes active", async () => {
 	for (const [kind, owner] of [
-		["persistent", true],
+		["persistent", "startup"],
 		["ephemeral", false],
 	] as const) {
 		const { storage, contextKey, agentId } = await fixture(kind, owner);

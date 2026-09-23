@@ -1,5 +1,5 @@
 import { revokeRemote, type RemoteRevocation } from "@/lib/agent-revocation";
-import { FileAgentStorage } from "@/lib/agent-storage";
+import { FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
 
 /** Retire only the ephemeral runtime provisioned for this archived thread. */
 export async function expireArchivedAgent(
@@ -11,8 +11,16 @@ export async function expireArchivedAgent(
 
 	if (!attachment || attachment.identity.kind !== "ephemeral") return;
 	const { agentId } = attachment.identity;
+	const provisioningKey = storage.findProvisioningForRuntime(agentId, attachment.serverUrl);
+	const startup = storage.getStartup(contextKey);
 
-	if (storage.findProvisioningForRuntime(agentId, attachment.serverUrl) !== contextKey) return;
+	const startedHere =
+		startup?.serverUrl === attachment.serverUrl &&
+		startup.identity?.agentId === agentId &&
+		startup.assignmentRevision === attachment.assignmentRevision &&
+		provisioningKey === resolveSessionKey(startup.attemptId).key;
+
+	if (!startedHere && provisioningKey !== contextKey) return;
 
 	const assertCurrent = () => {
 		const current = storage.getNativeAttachment(contextKey);

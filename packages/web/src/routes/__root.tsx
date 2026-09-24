@@ -2,7 +2,7 @@ import { usernamePlugin } from "@better-auth-ui/core/plugins/username";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
-import { createRootRoute, HeadContent, Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { AutumnProvider } from "autumn-js/react";
 import type { ReactNode } from "react";
@@ -25,11 +25,6 @@ export const Route = createRootRoute({
 });
 
 function RootComponent() {
-	const pathname = useRouterState({ select: (state) => state.location.pathname });
-
-	const isMarketingPage =
-		pathname === "/" || pathname === "/about" || pathname === "/legal/terms" || pathname === "/legal/privacy";
-
 	return (
 		<QueryClientProvider client={queryClient}>
 			<HeadContent />
@@ -41,7 +36,7 @@ function RootComponent() {
 					<YelloAuthProvider>
 						<AnalyticsTracker />
 						<TooltipProvider>
-							<div className="contents" data-app-theme={isMarketingPage ? undefined : "workspace"}>
+							<div className="contents" data-app-theme="workspace">
 								<Outlet />
 							</div>
 						</TooltipProvider>

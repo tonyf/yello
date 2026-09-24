@@ -54,7 +54,7 @@
 		"search:reindex": "bun run scripts/reindex-agent-search.ts",
 		"format": "oxfmt .",
 		"lint": "oxlint .",
-		"test": "vitest run",
+		"test": "vitest run && bun test scripts/site-routing.test.ts",
 		"test:s3": "bun run scripts/test-s3.ts",
 		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 bunx --bun vitest run --no-file-parallelism src/features/agents/agent-runtime-binding.postgres.test.ts src/features/auth/agent-registration.postgres.test.ts",
 		"test:owned-agents:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/agents/owned-agent-management.postgres.test.ts src/features/billing.postgres.test.ts src/features/organization-seats.postgres.test.ts",

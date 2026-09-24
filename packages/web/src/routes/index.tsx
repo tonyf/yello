@@ -1,7 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LandingPage } from "./-landing-page";
+import { useEffect } from "react";
+import { publicSiteUrl } from "@/lib/public-site-url";
 
-// Homepage metadata lives in index.html so link crawlers can read it without JavaScript.
-export const Route = createFileRoute("/")({
-	component: LandingPage,
-});
+export const Route = createFileRoute("/")({ component: PublicHomeRedirect });
+
+function PublicHomeRedirect() {
+	useEffect(() => window.location.replace(publicSiteUrl("/")), []);
+
+	return <p>Opening Yello…</p>;
+}

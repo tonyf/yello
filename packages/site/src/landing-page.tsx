@@ -15,9 +15,9 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { AgentSetupLink } from "@/components/agent-setup-link";
 import { NetworkIllustration } from "@/components/landing/network-illustrations";
 import { LandingFooter, LandingHeader, SignupLink } from "@/components/landing/site-chrome";
-import { AgentSetupLink } from "@/components/setup/agent-setup-link";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Wordmark } from "@/components/wordmark";

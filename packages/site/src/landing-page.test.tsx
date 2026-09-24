@@ -1,18 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
 import { describe, expect, test, vi } from "vitest";
-
-vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (options: unknown) => options,
-	Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
-}));
-
 vi.mock("@/components/ui/theme-provider", () => ({
 	useTheme: () => ({ theme: "light", setTheme: vi.fn() }),
 }));
 
-const { LandingPage } = await import("@/routes/-landing-page");
+const { LandingPage } = await import("@/landing-page");
 
 describe("landing relationship copy", () => {
 	test("keeps the onboarding handoff available alongside Windows setup", async () => {

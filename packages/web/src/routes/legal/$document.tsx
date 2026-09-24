@@ -1,31 +1,23 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { z } from "zod";
-import { api, parseApiResponse } from "@/lib/api-client";
-import { LegalDocumentPage } from "./-legal-document";
+import { publicSiteUrl } from "@/lib/public-site-url";
 
 export const Route = createFileRoute("/legal/$document")({
-	loader: async ({ params }) => {
-		const document = z.enum(["terms", "privacy"]).safeParse(params.document);
+	loader: ({ params }) => {
+		const name = z.enum(["terms", "privacy"]).safeParse(params.document);
 
-		if (!document.success) throw notFound();
+		if (!name.success) throw notFound();
 
-		const content = await parseApiResponse(
-			api.legal.documents[":document"].$get({ param: { document: document.data } }),
-		);
-
-		return { ...content, name: document.data };
+		return name.data;
 	},
-	head: ({ loaderData }) => ({
-		meta: [
-			{ title: `${loaderData?.name === "privacy" ? "Privacy Policy" : "Terms of Service"} — Yello` },
-			...(!loaderData?.published ? [{ name: "robots", content: "noindex" }] : []),
-		],
-	}),
-	component: LegalDocument,
+	component: PublicLegalRedirect,
 });
 
-function LegalDocument() {
-	const document = Route.useLoaderData();
+function PublicLegalRedirect() {
+	const name = Route.useLoaderData();
 
-	return <LegalDocumentPage document={document} name={document.name} />;
+	useEffect(() => window.location.replace(publicSiteUrl(`/legal/${name}`)), [name]);
+
+	return <p>Opening Yello’s {name === "terms" ? "Terms" : "Privacy Policy"}…</p>;
 }

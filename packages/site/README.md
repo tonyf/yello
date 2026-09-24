@@ -7,8 +7,10 @@ at its account and dashboard routes. The two builds use distinct asset prefixes.
 
 Run `bun run --cwd packages/site dev` for the public site, or use the root
 Portless stack at `site.yello.dev.localhost`. The site dev server proxies `/api`
-to the API server. Its sign-in and sign-up links open the web app's development
-host. Production builds use `bun run --cwd packages/site build`.
+to the API server. On Portless, sign-in and sign-up links open the web app's
+development host. On a standalone localhost server, links use `https://yello.sh`
+unless `VITE_APP_ORIGIN` and `VITE_DOCS_ORIGIN` are set to local origins.
+Production builds use `bun run --cwd packages/site build`.
 
 The legal pages fetch the current versioned document from `/api/legal/documents/*`.
 The app retains `/legal/accept` and the acceptance flow. The server owns the

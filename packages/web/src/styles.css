@@ -61,7 +61,7 @@
 .toaster {
 }
 
-/* shadcn b0 theme for the app. Public pages override tokens within .yello-landing. */
+/* shadcn b0 theme for the web app. The public site has its own stylesheet. */
 :root {
   color-scheme: light;
   --wordmark-foreground: #131210;

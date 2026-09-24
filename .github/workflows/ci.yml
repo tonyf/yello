@@ -106,7 +106,7 @@ jobs:
 
   unit:
     name: Unit tests
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       redis:
@@ -130,7 +130,7 @@ jobs:
     name: CLI live-server E2E
     needs: changes
     if: needs.changes.outputs.cli_e2e == 'true'
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:

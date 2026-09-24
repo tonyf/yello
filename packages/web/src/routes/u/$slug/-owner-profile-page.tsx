@@ -39,7 +39,7 @@ export function OwnerProfilePage() {
 		return (
 			<main className="flex min-h-svh items-center justify-center bg-background p-6">
 				<div className="max-w-md text-center">
-					<h1 className="display text-2xl">Profile not found</h1>
+					<h1 className="text-2xl font-semibold tracking-tight">Profile not found</h1>
 					<p className="mt-2 text-sm text-muted-foreground">
 						This profile is unavailable or you do not have access to it.
 					</p>

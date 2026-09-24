@@ -55,7 +55,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 				{status === "loading" && (
 					<>
 						<div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-						<h1 className="display text-2xl">Verifying your email</h1>
+						<h1 className="text-2xl font-semibold tracking-tight">Verifying your email</h1>
 						<p className="mt-2 text-muted-foreground">Please wait while we verify your email address.</p>
 					</>
 				)}
@@ -81,7 +81,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 								<path d="M20 6 9 17l-5-5" />
 							</svg>
 						</div>
-						<h1 className="display text-2xl">Email verified</h1>
+						<h1 className="text-2xl font-semibold tracking-tight">Email verified</h1>
 						<p className="mt-2 text-muted-foreground">Your email is verified. Taking you to sign in&hellip;</p>
 					</>
 				)}
@@ -109,7 +109,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 								<line x1="9" y1="9" x2="15" y2="15" />
 							</svg>
 						</div>
-						<h1 className="display text-2xl">Verification failed</h1>
+						<h1 className="text-2xl font-semibold tracking-tight">Verification failed</h1>
 						<p className="mt-2 text-muted-foreground">{errorMessage}</p>
 						<Link
 							to={signInURL}

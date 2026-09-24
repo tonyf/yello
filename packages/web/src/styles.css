@@ -25,8 +25,6 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-highlight: var(--highlight);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -88,8 +86,6 @@
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: #fffef9;
-  --highlight: #746400;
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -126,8 +122,6 @@
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: #131210;
-  --highlight: #f5e000;
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
@@ -281,7 +275,7 @@ html:has([data-app-theme="workspace"]) {
   .lost-art { width: 24rem; margin-bottom: 1rem; }
 }
 
-/* Shared product wordmark, including marketing and authentication. */
+/* Product wordmark for app navigation and authentication. */
 .yello-wordmark { display: inline-block; color: var(--wordmark-foreground); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 1.5rem; font-weight: 800; letter-spacing: -0.06em; line-height: 1.2; text-transform: none; white-space: nowrap; }
 
 /* Local pressure at y/e and o/dot; the y and l stems stay native text. */

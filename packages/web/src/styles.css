@@ -326,6 +326,25 @@ html:has([data-app-theme="workspace"]) {
 .yello-wordmark-e { display: inline-block; width: 0.5777em; height: 1em; margin-right: -0.06em; vertical-align: -0.26em; }
 
 
+/* Shared Markdown uses the application's semantic colors in both themes. */
+.prose {
+  --tw-prose-body: var(--foreground);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-links: var(--foreground);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-counters: var(--muted-foreground);
+  --tw-prose-bullets: var(--muted-foreground);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quotes: var(--foreground);
+  --tw-prose-quote-borders: var(--border);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-pre-code: var(--foreground);
+  --tw-prose-pre-bg: var(--muted);
+  --tw-prose-th-borders: var(--border);
+  --tw-prose-td-borders: var(--border);
+}
+
+
 /* Activity uses the shell's remaining height and scrolls internally. */
 [data-slot="sidebar-wrapper"]:has([data-activity-view]) {
   height: 100dvh;

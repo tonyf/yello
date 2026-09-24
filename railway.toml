@@ -12,6 +12,7 @@ watchPatterns = [
 	"packages/docs/**",
 	"packages/privacy/**",
 	"packages/server/**",
+	"packages/site/**",
 	"packages/web/**",
 	"railway.toml",
 ]

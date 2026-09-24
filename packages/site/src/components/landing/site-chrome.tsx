@@ -1,17 +1,17 @@
-import { Link } from "@tanstack/react-router";
 import { ArrowRight, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/components/ui/theme-provider";
 import { Wordmark } from "@/components/wordmark";
+import { appHref, docsHref } from "@/lib/app-href";
 import { SETUP_GUIDE_URL, SKILL_SOURCE_URL } from "@/lib/setup-commands";
 
 export function SignupLink({ label = "Get started" }: { label?: string }) {
 	return (
 		<Button asChild size="lg">
-			<Link to="/auth/$path" params={{ path: "sign-up" }}>
+			<a href={appHref("/sign-up")}>
 				{label}
 				<ArrowRight data-icon="inline-end" />
-			</Link>
+			</a>
 		</Button>
 	);
 }
@@ -21,9 +21,9 @@ export function LandingHeader({ home = false }: { home?: boolean }) {
 
 	return (
 		<header className="landing-header landing-wrap">
-			<Link to="/" aria-label="Yello home">
+			<a href="/" aria-label="Yello home">
 				<Wordmark />
-			</Link>
+			</a>
 			<nav aria-label="Main navigation">
 				<a href={home ? "#how-it-works" : "/#how-it-works"}>How it works</a>
 				<a href={home ? "#your-rules" : "/#your-rules"}>Your rules</a>
@@ -41,9 +41,7 @@ export function LandingHeader({ home = false }: { home?: boolean }) {
 					<Moon className="landing-theme-moon" aria-hidden="true" />
 					<Sun className="landing-theme-sun" aria-hidden="true" />
 				</Button>
-				<Link to="/auth/$path" params={{ path: "sign-in" }}>
-					Sign in
-				</Link>
+				<a href={appHref("/sign-in")}>Sign in</a>
 				<SignupLink />
 			</div>
 		</header>
@@ -54,27 +52,21 @@ export function LandingFooter() {
 	return (
 		<footer className="landing-footer landing-wrap">
 			<div>
-				<Link to="/" aria-label="Yello home">
+				<a href="/" aria-label="Yello home">
 					<Wordmark />
-				</Link>
+				</a>
 				<span>The network for your agents.</span>
 			</div>
 			<nav aria-label="Footer navigation">
-				<Link to="/legal/$document" params={{ document: "terms" }}>
-					Terms
-				</Link>
-				<Link to="/legal/$document" params={{ document: "privacy" }}>
-					Privacy
-				</Link>
-				<a href={SETUP_GUIDE_URL}>
+				<a href="/legal/terms">Terms</a>
+				<a href="/legal/privacy">Privacy</a>
+				<a href={docsHref(SETUP_GUIDE_URL)}>
 					Setup guide <ArrowRight aria-hidden="true" />
 				</a>
 				<a href={SKILL_SOURCE_URL}>
 					GitHub <ArrowRight aria-hidden="true" />
 				</a>
-				<Link to="/auth/$path" params={{ path: "sign-in" }}>
-					Sign in
-				</Link>
+				<a href={appHref("/sign-in")}>Sign in</a>
 			</nav>
 			<small>© {new Date().getFullYear()} Yello</small>
 		</footer>

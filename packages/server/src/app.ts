@@ -4,6 +4,7 @@ import { brandRoutes } from "@server/http/brand";
 import { docsRoutes } from "@server/http/docs";
 import { installerRoutes } from "@server/http/installers";
 import { apiBodyLimit, apiTimeout, appErrorHandler, securityHeaders } from "@server/http/middleware";
+import { siteRoutes } from "@server/http/site";
 import { systemRoutes } from "@server/http/system";
 import type { AppEnv } from "@server/http/types";
 import { webRoutes } from "@server/http/web";
@@ -34,6 +35,7 @@ app.use("*", securityHeaders)
 	.route("/api", api)
 	.all("/api/*", (c) => c.json({ error: "Not found" }, 404))
 	.route("/", installerRoutes)
+	.route("/", siteRoutes)
 	.route("/", webRoutes);
 
 app.onError(appErrorHandler);

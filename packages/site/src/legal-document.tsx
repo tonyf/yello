@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
 import { LandingFooter, LandingHeader } from "@/components/landing/site-chrome";
 import { Markdown } from "@/components/markdown";
@@ -43,20 +42,12 @@ export function LegalDocumentPage({ document, name }: { document: LegalDocument;
 						<span /> Legal
 					</p>
 					<nav aria-label="Legal documents" className="legal-documents">
-						<Link
-							to="/legal/$document"
-							params={{ document: "terms" }}
-							aria-current={name === "terms" ? "page" : undefined}
-						>
+						<a href="/legal/terms" aria-current={name === "terms" ? "page" : undefined}>
 							Terms of Service
-						</Link>
-						<Link
-							to="/legal/$document"
-							params={{ document: "privacy" }}
-							aria-current={name === "privacy" ? "page" : undefined}
-						>
+						</a>
+						<a href="/legal/privacy" aria-current={name === "privacy" ? "page" : undefined}>
 							Privacy Policy
-						</Link>
+						</a>
 					</nav>
 				</div>
 				<div className="legal-layout">

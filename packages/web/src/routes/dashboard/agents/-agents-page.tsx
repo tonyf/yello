@@ -29,7 +29,7 @@ export function AgentsPage() {
 	return (
 		<div className="workspace-page @container/agents-page flex min-w-0 flex-1 flex-col gap-6">
 			<header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2">
-				<h1 className="display text-2xl">Agents</h1>
+				<h1 className="text-2xl font-semibold tracking-tight">Agents</h1>
 				<div>
 					<CreateAgentDialog
 						ownerHandle={ownerHandle}

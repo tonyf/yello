@@ -133,7 +133,7 @@ export function SharingRequestCard({ request }: { request: SharingRequest }) {
 	return (
 		<article
 			className={cn(
-				"@container relative rounded-4xl border",
+				"@container relative rounded-xl border",
 				border,
 				"bg-card px-4 py-3 text-left transition-colors hover:border-foreground/20 focus-within:border-ring",
 			)}
@@ -141,7 +141,7 @@ export function SharingRequestCard({ request }: { request: SharingRequest }) {
 			<Link
 				to="/dashboard/chats"
 				search={{ chat: request.chatId }}
-				className="absolute inset-0 cursor-pointer rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				className="absolute inset-0 cursor-pointer rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				aria-label={`View sharing request in chat: ${agentPhrase(request.from)} to ${agentPhrase(request.to)}`}
 			/>
 			<div className="flex items-center justify-between gap-3">

@@ -45,7 +45,7 @@ export function ActivityHighlights({
 
 	return (
 		<aside aria-label="Activity highlights" className="scrollbar-subtle hidden min-h-0 overflow-y-auto lg:block">
-			<section className="rounded-4xl bg-card p-5 shadow-md ring-1 ring-foreground/5 dark:ring-foreground/10">
+			<section className="rounded-xl bg-card p-5 ring-1 ring-foreground/10">
 				<h2 className="font-medium">At a glance</h2>
 				<p className="mt-1 text-xs text-muted-foreground">In your loaded activity</p>
 				<dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-5">

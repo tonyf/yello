@@ -106,7 +106,7 @@ jobs:
 
   unit:
     name: Unit tests
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       redis:
@@ -130,7 +130,7 @@ jobs:
     name: CLI live-server E2E
     needs: changes
     if: needs.changes.outputs.cli_e2e == 'true'
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
@@ -159,6 +159,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-bun
+        with:
+          ignore-scripts: 'true'
 
       - name: Install S2 CLI 0.42.7
         run: bash .github/scripts/install-s2.sh

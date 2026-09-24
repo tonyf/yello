@@ -258,7 +258,7 @@ function SwarmHeader({
 		<header className="flex items-start justify-between gap-3 border-b pb-5">
 			<div className="min-w-0">
 				<div className="flex flex-wrap items-center gap-3">
-					<h1 className="display text-2xl break-words sm:text-3xl">{swarm.name}</h1>
+					<h1 className="text-2xl font-semibold tracking-tight break-words sm:text-3xl">{swarm.name}</h1>
 					<Badge variant="secondary">{isActive ? "Open" : "Ended"}</Badge>
 					<AgentVisibilityBadge visibility={swarm.visibility} />
 				</div>
@@ -475,7 +475,7 @@ function SwarmLoadError({ error, onRetry }: { error: unknown; onRetry: () => voi
 function SwarmNotFound() {
 	return (
 		<div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-			<h1 className="display text-2xl">Swarm not found</h1>
+			<h1 className="text-2xl font-semibold tracking-tight">Swarm not found</h1>
 			<p className="text-sm text-muted-foreground">This swarm is not available to you.</p>
 			<Button asChild className="min-h-11 sm:min-h-9" variant="outline">
 				<Link to="/dashboard/swarms">

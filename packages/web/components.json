@@ -1,12 +1,12 @@
 {
 	"$schema": "https://ui.shadcn.com/schema.json",
-	"style": "radix-luma",
+	"style": "radix-nova",
 	"rsc": false,
 	"tsx": true,
 	"tailwind": {
 		"config": "",
 		"css": "src/styles.css",
-		"baseColor": "zinc",
+		"baseColor": "neutral",
 		"cssVariables": true,
 		"prefix": ""
 	},
@@ -20,6 +20,7 @@
 	},
 	"menuColor": "default",
 	"menuAccent": "subtle",
+	"rtl": false,
 	"registries": {
 		"@cult-ui": "https://cult-ui.com/r/{name}.json",
 		"@better-auth-ui": "https://better-auth-ui.com/r/{style}/{name}.json"

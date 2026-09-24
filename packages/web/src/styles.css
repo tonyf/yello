@@ -1,15 +1,15 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: 'Inter Variable', sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo,
     Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  --font-display: "Archivo Black", "Archivo Variable", system-ui, sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -25,8 +25,6 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-highlight: var(--highlight);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -50,6 +48,7 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --font-heading: var(--font-sans);
 }
 
 /* External classes supplied by Shiki and Sonner outside Tailwind's generated
@@ -62,10 +61,7 @@
 .toaster {
 }
 
-/*
- * Yello product theme. Change shadcn semantic tokens here and in .dark;
- * components use their registry styles. Landing may override its own tokens.
- */
+/* shadcn b0 theme for the web app. The public site has its own stylesheet. */
 :root {
   color-scheme: light;
   --wordmark-foreground: #131210;
@@ -74,78 +70,74 @@
      variables referenced by a Tailwind utility). */
   --color-qr-bg: #ffffff;
   --color-qr-fg: #000000;
-  --radius: 0.875rem;
-  --background: #faf9f6;
-  --foreground: #24221e;
-  --card: #fffefb;
-  --card-foreground: #24221e;
-  --popover: #fffefb;
-  --popover-foreground: #24221e;
-  --primary: #f5e000;
-  --primary-foreground: #24221e;
-  --secondary: #eeece5;
-  --secondary-foreground: #454137;
-  --muted: #f1efe9;
-  --muted-foreground: #696358;
-  --accent: #eeece5;
-  --accent-foreground: #24221e;
-  --destructive: #e03616;
-  --destructive-foreground: #fffef9;
-  --highlight: #746400;
-  --border: #e2ded5;
-  --input: #d5cfc3;
-  --ring: #918574;
-  --chart-1: #e2ce00;
-  --chart-2: #7fa35c;
-  --chart-3: #e03616;
-  --chart-4: #6f695e;
-  --chart-5: #131210;
-  --sidebar: #f2f0ea;
-  --sidebar-foreground: #454137;
-  --sidebar-primary: #f5e000;
-  --sidebar-primary-foreground: #24221e;
-  --sidebar-accent: #e8e4da;
-  --sidebar-accent-foreground: #24221e;
-  --sidebar-border: #e0dbd0;
-  --sidebar-ring: #918574;
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
 }
 
 .dark {
   color-scheme: dark;
   --wordmark-foreground: #f0eee8;
-  --background: #151412;
-  --foreground: #f0eee8;
-  --card: #1d1c19;
-  --card-foreground: #f0eee8;
-  --popover: #24231f;
-  --popover-foreground: #f0eee8;
-  --primary: #f5e000;
-  --primary-foreground: #24221e;
-  --secondary: #302e28;
-  --secondary-foreground: #e6e2d9;
-  --muted: #25241f;
-  --muted-foreground: #aaa497;
-  --accent: #302e28;
-  --accent-foreground: #f0eee8;
-  --destructive: #ff6a4d;
-  --destructive-foreground: #131210;
-  --highlight: #f5e000;
-  --border: #36332c;
-  --input: #49443a;
-  --ring: #a69c88;
-  --chart-1: #f5e000;
-  --chart-2: #9ec97f;
-  --chart-3: #ff6a4d;
-  --chart-4: #ecb24f;
-  --chart-5: #9b958a;
-  --sidebar: #11110f;
-  --sidebar-foreground: #c1bbae;
-  --sidebar-primary: #f5e000;
-  --sidebar-primary-foreground: #24221e;
-  --sidebar-accent: #2a2822;
-  --sidebar-accent-foreground: #f0eee8;
-  --sidebar-border: #302e27;
-  --sidebar-ring: #a69c88;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
 }
 
 @layer base {
@@ -155,34 +147,8 @@
   body {
     @apply bg-background text-foreground;
   }
-}
-
-/* Yello directory typography (see docs/landing-page-v3c-mockup.html) */
-@layer components {
-  /* Big "Archivo Black" headlines — pair with a text-size utility */
-  .display {
-    font-family: var(--font-display);
-    font-weight: 400;
-    text-transform: uppercase;
-    letter-spacing: -0.015em;
-    line-height: 0.96;
-  }
-  /* Small mono section eyebrow, directory yellow */
-  .kicker {
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    font-weight: 500;
-    letter-spacing: 0.3em;
-    text-transform: uppercase;
-    color: var(--color-highlight);
-  }
-  /* Dim mono annotation, e.g. "// four steps · two humans" */
-  .mono-note {
-    font-family: var(--font-mono);
-    font-size: 0.8125rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--color-muted-foreground);
+  html {
+    @apply font-sans;
   }
 }
 
@@ -246,20 +212,13 @@ html:not(.dark) .shiki span {
   background-color: var(--shiki-light-bg) !important;
 }
 
-/* App layout and identity. Component dimensions, radii, typography and states
- * come from the Luma primitives above the application layer. */
+/* App layout. Component appearance comes from the Nova primitives. */
 html:has([data-app-theme="workspace"]) {
-  body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
-  .display { font-family: var(--font-sans); font-weight: 650; text-transform: none; letter-spacing: -0.035em; line-height: 1.2; }
-  h1.display { font-size: clamp(1.5rem, 2vw, 1.75rem); }
-  h1 + p { margin-top: 0.375rem; line-height: 1.6; }
-  .kicker, .mono-note { letter-spacing: 0.1em; }
   .workspace-brand { display: flex; align-items: center; gap: 0.625rem; min-height: 2rem; padding-inline: 0.5rem; margin-block: 0.75rem; width: fit-content; }
   [data-collapsible="icon"] .workspace-brand { padding-inline: 0; }
   .workspace-page { width: 100%; max-width: 80rem; margin-inline: auto; padding: 1.25rem clamp(1.25rem, 3vw, 2.5rem); gap: 1rem; }
   .workspace-table { overflow: hidden; }
   .workspace-empty { min-height: 20rem; }
-  .workspace-panel-title { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.03em; }
   .workspace-auth { display: flex; flex-direction: column; gap: 2rem; background: var(--background); }
   .workspace-auth > .workspace-brand .yello-wordmark { font-size: 2.25rem; }
 
@@ -316,9 +275,8 @@ html:has([data-app-theme="workspace"]) {
   .lost-art { width: 24rem; margin-bottom: 1rem; }
 }
 
-/* Shared product wordmark, including marketing and authentication. */
+/* Product wordmark for app navigation and authentication. */
 .yello-wordmark { display: inline-block; color: var(--wordmark-foreground); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 1.5rem; font-weight: 800; letter-spacing: -0.06em; line-height: 1.2; text-transform: none; white-space: nowrap; }
-
 
 /* Local pressure at y/e and o/dot; the y and l stems stay native text. */
 .yello-wordmark-terminal { display: inline-block; width: 0.66em; height: 1em; vertical-align: -0.26em; }

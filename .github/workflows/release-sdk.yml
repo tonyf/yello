@@ -2,6 +2,8 @@ name: Release SDK
 
 # Publishes @yellobook/sdk to npm with trusted publishing (OIDC); no npm token is stored.
 # Cut a release by bumping packages/sdk/package.json and pushing a matching sdk-v<version> tag.
+# Install, test, and build run without id-token; only the publish job, which runs no
+# dependency code, can mint the npm OIDC token.
 on:
   push:
     tags:
@@ -15,14 +17,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish @yellobook/sdk
+  build:
+    name: Build and test @yellobook/sdk
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: npm
     permissions:
       contents: read
-      id-token: write
+    outputs:
+      dist-tag: ${{ steps.pack.outputs.dist-tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,14 +32,9 @@ jobs:
 
       - uses: ./.github/actions/setup-bun
 
-      # Trusted publishing needs Node 22.14+ and npm 11.5.1+.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
-
-      - name: Update npm for trusted publishing
-        run: npm install --global npm@11
 
       - name: Check the tag matches the package version
         env:
@@ -53,13 +50,51 @@ jobs:
           bun test
           bun run test:pack
 
-      # npm publish moves `latest` unless told otherwise, so a prerelease such as
-      # 0.2.0-beta.1 goes to `next` and plain installs keep resolving to the stable release.
-      - name: Publish
+      # npm publish moves `latest` unless told otherwise, so a prerelease such as 0.2.0-beta.1
+      # goes to `next`. Build metadata after `+` may contain hyphens, so only the part before it
+      # decides whether the version is a prerelease.
+      - name: Pack the release tarball
+        id: pack
         working-directory: packages/sdk
         run: |
+          npm pack --pack-destination "$RUNNER_TEMP/sdk"
           version="$(node -p "require('./package.json').version")"
-          case "$version" in
-            *-*) npm publish --tag next ;;
-            *) npm publish ;;
+          case "${version%%+*}" in
+            *-*) echo "dist-tag=next" >> "$GITHUB_OUTPUT" ;;
+            *) echo "dist-tag=latest" >> "$GITHUB_OUTPUT" ;;
           esac
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-tarball
+          path: ${{ runner.temp }}/sdk/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish @yellobook/sdk
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sdk-tarball
+          path: sdk
+
+      # Trusted publishing needs Node 22.14+ and npm 11.5.1+.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Update npm for trusted publishing
+        run: npm install --global npm@11
+
+      - name: Publish the tested tarball
+        env:
+          DIST_TAG: ${{ needs.build.outputs.dist-tag }}
+        run: npm publish sdk/*.tgz --tag "$DIST_TAG" --ignore-scripts

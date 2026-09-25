@@ -98,23 +98,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d2
        const newStatus = needsApproval ? "pending" : "active";
        const expiresAt = !needsApproval && opts.agentSessionTTL > 0 ? new Date(now.getTime() + opts.agentSessionTTL * 1e3) : null;
        await ctx.context.adapter.update({
-@@ -4105,11 +4100,14 @@ function register(opts, jtiCache, jwksCache) {
-         validateKeyAlgorithm(publicKey, opts.allowedKeyAlgorithms);
-       }
-       if (opts.maxAgentsPerUser > 0 && userId) {
-+        // Expiry is effective before cleanup changes the stored status.
-         const activeCount = await ctx.context.adapter.count({
-           model: TABLE.agent,
-           where: [
-             { field: "userId", value: userId },
--            { field: "status", value: "active" }
-+            { field: "status", value: "active" },
-+            { field: "expiresAt", value: null, connector: "OR" },
-+            { field: "expiresAt", value: new Date(), operator: "gt", connector: "OR" }
-           ]
-         });
-         if (activeCount >= opts.maxAgentsPerUser) {
-@@ -4117,6 +4115,7 @@ function register(opts, jtiCache, jwksCache) {
+@@ -4117,6 +4112,7 @@ function register(opts, jtiCache, jwksCache) {
          }
        }
        const isHostPending = hostRecord?.status === "pending";
@@ -122,7 +106,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d2
        const delegatedWithoutUser = mode === "delegated" && !userId;
        let resolvedCapNames;
        let pendingCapNames = [];
-@@ -4199,7 +4198,7 @@ function register(opts, jtiCache, jwksCache) {
+@@ -4199,7 +4195,7 @@ function register(opts, jtiCache, jwksCache) {
        }
        const now = /* @__PURE__ */ new Date();
        const kid = publicKey ? publicKey.kid ?? null : null;
@@ -131,7 +115,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d2
        const agentStatus2 = needsApproval ? "pending" : "active";
        const expiresAt = !needsApproval && opts.agentSessionTTL > 0 ? new Date(now.getTime() + opts.agentSessionTTL * 1e3) : null;
        const agent = await ctx.context.adapter.create({
-@@ -4228,10 +4227,10 @@ function register(opts, jtiCache, jwksCache) {
+@@ -4228,10 +4224,10 @@ function register(opts, jtiCache, jwksCache) {
          agentUserId,
          {
            reason: reason ?? null,
@@ -144,7 +128,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d2
        );
        if (pendingCapNames.length > 0) {
          await createGrantRows(ctx.context.adapter, agent.id, pendingCapNames, agentUserId, {
-@@ -5084,6 +5083,9 @@ function createHost(opts) {
+@@ -5084,6 +5080,9 @@ function createHost(opts) {
            }
            const reactivateUpdate = {
              defaultCapabilities: defaultCapabilityIds,
@@ -154,7 +138,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d2
              publicKey: JSON.stringify(publicKey),
              jwksUrl: jwksUrl ?? null,
              userId: session.user.id,
-@@ -6561,6 +6563,12 @@ var agentSchema = () => ({
+@@ -6561,6 +6560,12 @@ var agentSchema = () => ({
            }
          }
        },

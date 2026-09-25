@@ -18,7 +18,7 @@ export function provisioningServer() {
 		registrations: 0,
 		delaySession: false,
 		failRegistration: false,
-		registrationLimit: false,
+		registrationRateLimit: false,
 		failBootstrap: false,
 		failPreflight: false,
 		pending: false,
@@ -160,10 +160,11 @@ export function provisioningServer() {
 				case "/api/auth/agent/register": {
 					state.registrations++;
 
-					if (state.registrationLimit)
+					// Better Auth's rate limiter answers before the Agent Auth endpoint runs.
+					if (state.registrationRateLimit)
 						return Response.json(
-							{ error: "agent_limit_reached", message: "SECRET-MUST-NOT-REACH-HOOK" },
-							{ status: 400 },
+							{ message: "Too many requests. Please try again later." },
+							{ status: 429, headers: { "X-Retry-After": "60" } },
 						);
 
 					return state.failRegistration

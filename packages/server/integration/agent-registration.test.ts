@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { generateKeypair, signHostJWT } from "@auth/agent";
-import { count, inArray } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 
 const databaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
 
@@ -11,9 +11,9 @@ const baseUrl = "http://agent-registration.test";
 
 const issuer = `${baseUrl}/api/auth`;
 
-const quotaOwners = [crypto.randomUUID(), crypto.randomUUID()];
+const ownerId = crypto.randomUUID();
 
-describe("registration quota through the real auth handler and PostgreSQL adapter", () => {
+describe("registration through the real auth handler and PostgreSQL adapter", () => {
 	let auth: (typeof import("../src/features/auth/auth"))["auth"];
 	let db: (typeof import("../src/db"))["db"];
 	let dbPool: (typeof import("../src/db"))["dbPool"];
@@ -22,7 +22,7 @@ describe("registration quota through the real auth handler and PostgreSQL adapte
 	beforeAll(async () => {
 		process.env.DATABASE_URL = databaseUrl;
 		process.env.BETTER_AUTH_URL = baseUrl;
-		process.env.BETTER_AUTH_SECRET = "registration-quota-integration-test-secret";
+		process.env.BETTER_AUTH_SECRET = "registration-integration-test-secret";
 		process.env.WEB_URL = baseUrl;
 		({ db, dbPool } = await import("../src/db"));
 		schema = await import("../src/db/schema");
@@ -30,7 +30,7 @@ describe("registration quota through the real auth handler and PostgreSQL adapte
 	});
 
 	async function cleanup() {
-		if (db) await db.delete(schema.user).where(inArray(schema.user.id, quotaOwners));
+		if (db) await db.delete(schema.user).where(eq(schema.user.id, ownerId));
 	}
 
 	beforeEach(cleanup);
@@ -40,98 +40,64 @@ describe("registration quota through the real auth handler and PostgreSQL adapte
 		await dbPool?.close();
 	});
 
-	async function registrationRowCounts() {
-		const [agents, grants, approvals] = await Promise.all([
-			db.select({ value: count() }).from(schema.agentAuth),
-			db.select({ value: count() }).from(schema.agentCapabilityGrant),
-			db.select({ value: count() }).from(schema.approvalRequest),
-		]);
+	test("registers past Agent Auth's default limit of 25 live runtimes", async () => {
+		const now = new Date();
+		const hostKeypair = await generateKeypair();
+		const agentKeypair = await generateKeypair();
+		const fixtureKeypair = await generateKeypair();
+		await db.insert(schema.user).values({
+			id: ownerId,
+			name: "Registration test",
+			email: `${ownerId}@example.test`,
+			createdAt: now,
+			updatedAt: now,
+		});
 
-		return {
-			agents: Number(agents[0]?.value),
-			grants: Number(grants[0]?.value),
-			approvals: Number(approvals[0]?.value),
-		};
-	}
+		const [host] = await db
+			.insert(schema.agentHost)
+			.values({
+				userId: ownerId,
+				name: "Registration test",
+				publicKey: JSON.stringify(hostKeypair.publicKey),
+				kid: hostKeypair.publicKey.kid,
+				defaultCapabilities: JSON.stringify(["profile:read"]),
+				status: "active",
+				createdAt: now,
+				updatedAt: now,
+			})
+			.returning();
 
-	test.each([
-		{ live: 24, expected: 200 },
-		{ live: 25, expected: 400 },
-	])(
-		"counts only the owner's live runtimes at registration: %j",
-		async ({ live, expected }) => {
-			const now = new Date();
-			const hostKeypair = await generateKeypair();
-			const agentKeypair = await generateKeypair();
-			const fixtureKeypair = await generateKeypair();
-			await db.insert(schema.user).values(
-				quotaOwners.map((id) => ({
-					id,
-					name: "Registration quota test",
-					email: `${id}@example.test`,
-					createdAt: now,
-					updatedAt: now,
-				})),
-			);
-
-			const hosts = await db
-				.insert(schema.agentHost)
-				.values(
-					quotaOwners.map((userId) => ({
-						userId,
-						name: "Registration quota test",
-						publicKey: JSON.stringify(hostKeypair.publicKey),
-						kid: userId === quotaOwners[0] ? hostKeypair.publicKey.kid : crypto.randomUUID(),
-						defaultCapabilities: JSON.stringify(["profile:read"]),
-						status: "active",
-						createdAt: now,
-						updatedAt: now,
-					})),
-				)
-				.returning();
-
-			const runtime = (owner: number, status: string) => ({
-				name: "Quota fixture",
-				userId: quotaOwners[owner],
-				hostId: hosts[owner]!.id,
+		await db.insert(schema.agentAuth).values(
+			Array.from({ length: 30 }, () => ({
+				name: "Live runtime fixture",
+				userId: ownerId,
+				hostId: host!.id,
 				publicKey: JSON.stringify(fixtureKeypair.publicKey),
-				status,
+				status: "active",
 				expiresAt: null,
 				createdAt: now,
 				updatedAt: now,
-			});
+			})),
+		);
+		const hostJwt = await signHostJWT({ hostKeypair, agentPublicKey: agentKeypair.publicKey, audience: issuer });
 
-			await db
-				.insert(schema.agentAuth)
-				.values([
-					...Array.from({ length: live }, () => runtime(0, "active")),
-					...Array.from({ length: 25 }, () => runtime(0, "expired")),
-					...Array.from({ length: 25 }, () => runtime(0, "revoked")),
-					...Array.from({ length: 25 }, () => runtime(1, "active")),
-				]);
-			const before = await registrationRowCounts();
-			const hostJwt = await signHostJWT({ hostKeypair, agentPublicKey: agentKeypair.publicKey, audience: issuer });
+		const response = await auth.handler(
+			new Request(`${issuer}/agent/register`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${hostJwt}`, "content-type": "application/json" },
+				body: JSON.stringify({ name: "Registration", mode: "delegated", capabilities: ["profile:read"] }),
+			}),
+		);
 
-			const response = await auth.handler(
-				new Request(`${issuer}/agent/register`, {
-					method: "POST",
-					headers: { authorization: `Bearer ${hostJwt}`, "content-type": "application/json" },
-					body: JSON.stringify({ name: "Quota registration", mode: "delegated", capabilities: ["profile:read"] }),
-				}),
-			);
+		const body = await response.json();
+		expect(response.status, JSON.stringify(body)).toBe(200);
+		expect(body).toMatchObject({ status: "active", agent_id: expect.any(String) });
 
-			const body = await response.json();
-			expect(response.status, JSON.stringify(body)).toBe(expected);
-			const after = await registrationRowCounts();
+		const [live] = await db
+			.select({ value: count() })
+			.from(schema.agentAuth)
+			.where(eq(schema.agentAuth.userId, ownerId));
 
-			if (expected === 200) {
-				expect(body).toMatchObject({ status: "active", agent_id: expect.any(String) });
-				expect(after.agents).toBe(before.agents + 1);
-			} else {
-				expect(body).toMatchObject({ error: "agent_limit_reached" });
-				expect(after).toEqual(before);
-			}
-		},
-		30_000,
-	);
+		expect(Number(live?.value)).toBe(31);
+	}, 30_000);
 });

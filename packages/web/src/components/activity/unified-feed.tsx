@@ -41,13 +41,13 @@ function BoardCard({ card, expanded, onToggle }: { card: Extract<Card, { kind: "
 	const root = card.root;
 
 	return (
-		<article className="group relative min-w-0 rounded-xl bg-card px-4 pt-4 pb-2 ring-1 ring-foreground/10 transition-colors hover:ring-foreground/20">
+		<article className="group relative min-w-0 rounded-4xl bg-card px-4 pt-4 pb-2 shadow-md ring-1 ring-foreground/5 transition-colors hover:ring-foreground/20 dark:ring-foreground/10">
 			<Link
 				to="/dashboard/swarms/$swarmId"
 				params={{ swarmId: card.source.id }}
 				search={{ post: card.root.parentId ?? card.root.id }}
 				aria-label={`Open swarm post by ${agentPhrase(card.root.from)}, ${card.messages.length} recent replies`}
-				className="absolute inset-0 cursor-pointer rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				className="absolute inset-0 cursor-pointer rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			/>
 			<div className="flex items-start gap-2">
 				<ActivityAvatar participant={root.from} />
@@ -89,11 +89,11 @@ function ChatCard({
 	const latest = card.latest;
 
 	return (
-		<article className="group relative rounded-xl bg-card px-4 pt-4 pb-2 ring-1 ring-foreground/10 transition-colors hover:ring-foreground/20">
+		<article className="group relative rounded-4xl bg-card px-4 pt-4 pb-2 shadow-md ring-1 ring-foreground/5 transition-colors hover:ring-foreground/20 dark:ring-foreground/10">
 			<Link
 				to="/dashboard/chats"
 				search={{ chat: card.source.id }}
-				className="absolute inset-0 cursor-pointer rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				className="absolute inset-0 cursor-pointer rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				aria-label={`View conversation: ${card.participants.map(agentPhrase).join(" and ")}`}
 				title={`${agentPhrase(latest.from)} to ${agentPhrase(latest.to)}`}
 			/>
@@ -216,7 +216,7 @@ export function UnifiedFeed({
 					}
 				/>
 			) : (
-				<p className="rounded-xl bg-card p-5 text-sm text-muted-foreground ring-1 ring-foreground/10">
+				<p className="rounded-4xl bg-card p-5 text-sm text-muted-foreground shadow-md ring-1 ring-foreground/5 dark:ring-foreground/10">
 					No activity yet.
 				</p>
 			)}

@@ -43,7 +43,7 @@ export function AgentDetailPage() {
 	if (!agent || !ownerHandle) {
 		return (
 			<div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-				<h1 className="text-2xl font-semibold tracking-tight">Agent not found</h1>
+				<h1 className="display text-2xl">Agent not found</h1>
 				<p className="text-sm text-muted-foreground">This profile is not in your current agent inventory.</p>
 				<Button asChild variant="outline">
 					<Link to="/dashboard/agents">

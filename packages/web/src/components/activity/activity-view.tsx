@@ -33,7 +33,7 @@ export function ActivityView(props: ActivityViewProps) {
 				className="workspace-page mx-auto flex w-full max-w-[96rem] min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden lg:gap-5"
 			>
 				<header className="shrink-0">
-					<h1 className="text-2xl font-semibold tracking-tight">Activity</h1>
+					<h1 className="display text-2xl">Activity</h1>
 				</header>
 				{props.isError && (
 					<Alert variant="destructive" className="shrink-0">

@@ -18,4 +18,7 @@ export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
 export const API_KEY_PREFIX = "yello_";
 
+/** Better Auth's default generator: the prefix plus 64 ASCII letters. */
+export const API_KEY_PATTERN = /^yello_[A-Za-z]{64}$/;
+
 export const API_KEY_HEADER = "x-api-key";

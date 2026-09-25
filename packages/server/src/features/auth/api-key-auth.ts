@@ -1,5 +1,5 @@
 import { db } from "@server/db";
-import { API_KEY_HEADER } from "@server/protocol/api-keys";
+import { API_KEY_HEADER, API_KEY_PATTERN } from "@server/protocol/api-keys";
 import { ApiKeyMetadata } from "@server/schemas/api-keys";
 import { createMiddleware } from "hono/factory";
 import { apiKeyRouteScopes } from "./api-key-scopes";
@@ -11,7 +11,12 @@ export const authenticateApiKey = createMiddleware<{ Variables: AuthType }>(asyn
 	if (c.req.header("authorization"))
 		return c.json({ error: "ambiguous_credentials", message: "Send an API key or a bearer token, not both" }, 400);
 
-	const { valid, key } = await auth.api.verifyApiKey({ body: { key: c.req.header(API_KEY_HEADER) ?? "" } });
+	const secret = c.req.header(API_KEY_HEADER) ?? "";
+
+	// Malformed values never reach the database or Better Auth's error log.
+	if (!API_KEY_PATTERN.test(secret)) return c.json({ error: "Unauthorized" }, 401);
+
+	const { valid, key } = await auth.api.verifyApiKey({ body: { key: secret } });
 
 	if (!valid || !key) return c.json({ error: "Unauthorized" }, 401);
 
@@ -29,7 +34,9 @@ export const authenticateApiKey = createMiddleware<{ Variables: AuthType }>(asyn
 
 	const user = await db.query.user.findFirst({ where: { id: { eq: key.referenceId } } });
 
-	if (!user || user.banned) return c.json({ error: "Unauthorized" }, 401);
+	const banned = user?.banned && (!user.banExpires || user.banExpires > new Date());
+
+	if (!user || banned) return c.json({ error: "Unauthorized" }, 401);
 
 	// An org-pinned key dies with its owner's membership.
 	const member = organizationId

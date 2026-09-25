@@ -95,6 +95,7 @@ describe("user API keys through the real auth provider and PostgreSQL adapter", 
 
 		expect(key.startsWith("yello_")).toBe(true);
 		expect(key.startsWith(start)).toBe(true);
+		expect(start.length).toBeGreaterThan("yello_".length);
 
 		expect((await call("/api/agents", withKey(key))).status).toBe(200);
 		expect(await (await call("/api/agents", withKey(key, { method: "POST" }))).json()).toEqual({
@@ -110,6 +111,58 @@ describe("user API keys through the real auth provider and PostgreSQL adapter", 
 		const stored = await db.query.apikey.findFirst({ where: { referenceId: { eq: userId } } });
 		expect(stored?.key).not.toBe(key);
 		expect(stored?.lastRequest).not.toBeNull();
+	});
+
+	test("an all-scope key is refused by every unlisted API route", async () => {
+		const { key } = await createKey({
+			name: "Everything",
+			scopes: [...(await import("../src/protocol/api-keys")).API_KEY_SCOPES],
+			organizationId: null,
+			expiresInDays: null,
+		});
+
+		const unlisted = new Set(
+			app.routes
+				.filter(
+					(route) =>
+						route.method !== "ALL" &&
+						route.path.startsWith("/api/") &&
+						!routeScopes.has(`${route.method} ${route.path}`),
+				)
+				.map((route) => `${route.method} ${route.path}`),
+		);
+
+		// These never check credentials, so a key changes nothing there.
+		const credentialFree = ["GET /api/ready", "GET /api/search", "GET /api/search.data"];
+
+		const allowed: string[] = [];
+
+		for (const route of unlisted) {
+			if (credentialFree.includes(route) || route.includes("/username-reservations")) continue;
+			const [method = "GET", path = ""] = route.split(" ");
+			const url = path.replaceAll(/:[A-Za-z]+/g, crypto.randomUUID()).replaceAll("*", "x");
+			const response = await call(url, withKey(key, { method }));
+
+			if (response.status !== 403) allowed.push(`${route} -> ${response.status}`);
+		}
+
+		expect(allowed).toEqual([]);
+	});
+
+	test("key names follow the plugin's length limit", async () => {
+		const response = await call("/api/api-keys", {
+			method: "POST",
+			headers: session,
+			body: JSON.stringify({
+				name: "n".repeat(33),
+				scopes: ["agents:read"],
+				organizationId: null,
+				expiresInDays: null,
+			}),
+		});
+
+		expect(response.status).toBe(400);
+		await createKey({ name: "n".repeat(32), scopes: ["agents:read"], organizationId: null, expiresInDays: null });
 	});
 
 	test("Better Auth's own key endpoints are closed", async () => {

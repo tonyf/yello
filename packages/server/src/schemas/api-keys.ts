@@ -6,7 +6,7 @@ export const ApiKeyScope = z.enum(API_KEY_SCOPES);
 export const ApiKeyMetadata = z.strictObject({ organizationId: z.uuid().nullable() });
 
 export const CreateApiKeyBody = z.strictObject({
-	name: z.string().trim().min(1).max(64),
+	name: z.string().trim().min(1).max(32),
 	scopes: z.array(ApiKeyScope).min(1),
 	organizationId: z.uuid().nullable(),
 	expiresInDays: z.int().min(1).max(365).nullable(),

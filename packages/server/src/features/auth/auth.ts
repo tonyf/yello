@@ -13,6 +13,7 @@ import {
 	sendVerificationEmail,
 } from "@server/infra/email";
 import { getWebUrl } from "@server/infra/portless";
+import { API_KEY_PREFIX } from "@server/protocol/api-keys";
 import { usernamePluginOptions } from "@server/protocol/username";
 import { betterAuth } from "better-auth";
 import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
@@ -142,7 +143,12 @@ export const auth = betterAuth({
 		billingPlugin(),
 		// Keys resolve to their owner in setupAuth, never to a Better Auth session.
 		// Route rate limits already key by user; the plugin default is 10 requests a day.
-		apiKey({ enableMetadata: true, rateLimit: { enabled: false } }),
+		apiKey({
+			enableMetadata: true,
+			rateLimit: { enabled: false },
+			// The stored display start must reach past the shared prefix to tell keys apart.
+			startingCharactersConfig: { charactersLength: API_KEY_PREFIX.length + 6 },
+		}),
 	],
 	user: {
 		changeEmail: {

@@ -35,6 +35,8 @@ const userId = "00000000-0000-4000-8000-000000000001";
 
 const organizationId = "00000000-0000-4000-8000-000000000002";
 
+const secret = `yello_${"a".repeat(64)}`;
+
 const principal = (c: { get: <K extends keyof AuthType>(key: K) => AuthType[K] }) => ({
 	userId: c.get("user")?.id ?? null,
 	agent: c.get("agentSession"),
@@ -53,7 +55,7 @@ const testApp = () =>
 	);
 
 const request = (path: string, init: { method?: string; headers?: Record<string, string> } = {}) =>
-	testApp().request(path, { method: init.method, headers: { "x-api-key": "yello_secret", ...init.headers } });
+	testApp().request(path, { method: init.method, headers: { "x-api-key": secret, ...init.headers } });
 
 const key = (scopes: string[], metadata: unknown = { organizationId: null }) => ({
 	valid: true,
@@ -74,7 +76,7 @@ describe("API key authentication", () => {
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ userId, agent: null, organizationId: null });
-		expect(mocks.verifyApiKey).toHaveBeenCalledWith({ body: { key: "yello_secret" } });
+		expect(mocks.verifyApiKey).toHaveBeenCalledWith({ body: { key: secret } });
 		expect(mocks.getSession).not.toHaveBeenCalled();
 		expect(mocks.getAgentSession).not.toHaveBeenCalled();
 	});
@@ -115,6 +117,13 @@ describe("API key authentication", () => {
 		expect(mocks.userFindFirst).not.toHaveBeenCalled();
 	});
 
+	it("rejects malformed keys without a lookup", async () => {
+		for (const value of ["", "yello_short", `sk_${"a".repeat(64)}`])
+			expect((await request("/api/agents", { headers: { "x-api-key": value } })).status).toBe(401);
+
+		expect(mocks.verifyApiKey).not.toHaveBeenCalled();
+	});
+
 	it("rejects a key sent alongside a bearer token", async () => {
 		const response = await request("/api/agents", { headers: { authorization: "Bearer token" } });
 
@@ -127,6 +136,16 @@ describe("API key authentication", () => {
 		mocks.userFindFirst.mockResolvedValue({ id: userId, banned: true });
 
 		expect((await request("/api/agents")).status).toBe(401);
+
+		mocks.userFindFirst.mockResolvedValue({ id: userId, banned: true, banExpires: new Date(Date.now() + 60_000) });
+		expect((await request("/api/agents")).status).toBe(401);
+	});
+
+	it("accepts keys again once a temporary ban has expired", async () => {
+		mocks.verifyApiKey.mockResolvedValue(key(["agents:read"]));
+		mocks.userFindFirst.mockResolvedValue({ id: userId, banned: true, banExpires: new Date(Date.now() - 60_000) });
+
+		expect((await request("/api/agents")).status).toBe(200);
 	});
 
 	it("runs an org-pinned key in its organization while the owner is a member", async () => {

@@ -172,8 +172,9 @@ vi.mock("@/lib/queries", () => ({
 	useOwnedAgents: (...args: unknown[]) => {
 		mocks.ownedAgentsArgs(...args);
 
+		// Like an infinite query, a failed first page leaves no data.
 		return {
-			data: mocks.ownerAgents,
+			data: mocks.ownerAgentsError ? undefined : mocks.ownerAgents,
 			error: mocks.ownerAgentsError,
 			isPending: false,
 			refetch: mocks.ownerAgentsRefetch,

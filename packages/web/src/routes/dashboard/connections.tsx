@@ -557,7 +557,7 @@ function ConnectionsDetail({
 		return (
 			<OwnerAgentsDetail
 				agents={ownerAgents}
-				error={ownerAgentsQuery.error}
+				error={ownerAgentsQuery.data ? null : ownerAgentsQuery.error}
 				isPending={ownerAgentsQuery.isPending}
 				onBack={clearSelection}
 				onRetry={() => void ownerAgentsQuery.refetch()}

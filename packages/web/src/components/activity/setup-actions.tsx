@@ -97,7 +97,7 @@ export function PublicAgentStep({ viewerId, onChanged }: { viewerId: string | un
 					Connect your coding tool above, then choose your agent here.
 				</p>
 			)}
-			{agents.isError && (
+			{agents.isError && !agents.data && (
 				<Button variant="outline" onClick={() => void agents.refetch()}>
 					Retry loading agents
 				</Button>

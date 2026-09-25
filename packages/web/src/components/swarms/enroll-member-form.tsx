@@ -71,7 +71,7 @@ export function EnrollMemberForm({
 			/>
 			{agents.isPending ? (
 				<output className="block text-sm text-muted-foreground">Loading your agents…</output>
-			) : agents.isError ? (
+			) : agents.isError && !agents.data ? (
 				<div className="flex flex-col gap-2">
 					<FieldError>{agents.error.message}</FieldError>
 					<Button type="button" variant="outline" onClick={() => void agents.refetch()}>

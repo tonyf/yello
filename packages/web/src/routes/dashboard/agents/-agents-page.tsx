@@ -50,7 +50,8 @@ function AgentsPageBody({ viewerId, ownerHandle }: { viewerId: string | undefine
 
 	if (agentsQuery.isPending && !filtering) return <PageLoading label="Loading agents" />;
 
-	if (agentsQuery.isError)
+	// A failed "Load more" keeps the loaded pages; only a failed first page replaces them.
+	if (agentsQuery.isError && !agentsQuery.data)
 		return (
 			<PageEmpty icon={BotIcon} title="Unable to load agents" description="Try again to see your agent inventory.">
 				<Button variant="outline" onClick={() => void agentsQuery.refetch()}>
@@ -130,7 +131,7 @@ function AgentInventory({
 			) : agents.length ? (
 				<>
 					<AgentsTable agents={agents} ownerHandle={ownerHandle ?? ""} />
-					<LoadMoreAgents agents={agentsQuery} className="self-center" />
+					<LoadMoreAgents agents={agentsQuery} className="items-center self-center" />
 				</>
 			) : (
 				<PageEmpty

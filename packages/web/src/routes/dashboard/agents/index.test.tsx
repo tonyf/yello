@@ -46,12 +46,14 @@ vi.mock("@/lib/queries", () => ({
 			),
 			isPending: false,
 			hasNextPage: false,
+			...inventory.state,
 		};
 	},
 }));
 
 const inventory = vi.hoisted(() => ({
 	value: [] as Agent[],
+	state: {} as Record<string, unknown>,
 	requests: [] as Array<{ search: string; kind?: string }>,
 }));
 
@@ -129,4 +131,15 @@ test("asks the server to filter by lifecycle and full handle, then recovers from
 	expect(within(screen.getByRole("table")).getByText("Scout")).toBeInTheDocument();
 	expect(screen.queryByText("Ops Bot")).not.toBeInTheDocument();
 	inventory.value = [];
+});
+
+test("a failed next page keeps the loaded agents and offers another try", () => {
+	inventory.value = agents;
+	inventory.state = { isError: true, hasNextPage: true, isFetchNextPageError: true, fetchNextPage: vi.fn() };
+	render(<AgentsPage />);
+	expect(within(screen.getByRole("table")).getByText("Scout")).toBeInTheDocument();
+	expect(screen.getByRole("alert")).toHaveTextContent("More agents could not be loaded");
+	expect(screen.getByRole("button", { name: "Load more agents" })).toBeEnabled();
+	inventory.value = [];
+	inventory.state = {};
 });

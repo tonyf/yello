@@ -496,29 +496,9 @@ test("malformed input and selector flags fail before any registration or assignm
 	expect(readFileSync(f.storage.file, "utf8")).toBe(original);
 });
 
-test("a rejected registration reports the quota and resumes the same attempt when capacity returns", async () => {
+test("an unregistered attempt can be cancelled without remote revocation", async () => {
 	const f = fixture();
-	f.api.state.registrationLimit = true;
-	const failed = await f.run();
-	expect(warning(failed.stdout)).toContain("Startup failure: agent_limit_reached");
-	expect(failed.stdout).not.toContain("SECRET-MUST-NOT-REACH-HOOK");
-	const record = f.storage.getStartup("codex:one");
-	const key = `explicit:${record?.attemptId}`;
-	expect(f.storage.getProvisioning(key, f.api.origin)?.phase).toBe("ready");
-	expect(f.storage.getAssignment("codex:one")).toBeNull();
-	const retry = await f.run({ args: ["agent", "create", "--resume", record!.attemptId, "--no-pretty"] });
-	expect(JSON.parse(retry.stderr).error.code).toBe("agent_limit_reached");
-	f.api.state.registrationLimit = false;
-	const resumed = await f.run();
-	await f.expectReady(resumed);
-	expect(f.storage.getStartup("codex:one")?.attemptId).toBe(record?.attemptId);
-	expect(f.storage.getProvisioning(key, f.api.origin)?.phase).toBe("complete");
-	expect(f.api.state.registrations).toBe(3);
-});
-
-test("a rejected registration can be cancelled without remote revocation", async () => {
-	const f = fixture();
-	f.api.state.registrationLimit = true;
+	f.api.state.failPreflight = true;
 	await f.run();
 	const record = f.storage.getStartup("codex:one")!;
 
@@ -528,7 +508,7 @@ test("a rejected registration can be cancelled without remote revocation", async
 
 	expect(cancelled.exitCode, cancelled.stderr).toBe(0);
 	expect(f.storage.getProvisioning(`explicit:${record.attemptId}`, f.api.origin)?.phase).toBe("cancelled");
-	expect(f.api.state.registrations).toBe(1);
+	expect(f.api.state.registrations).toBe(0);
 	expect(f.api.requests).not.toContain("/api/auth/agent/revoke");
 });
 

@@ -1,4 +1,3 @@
-import { AgentAuthSDKError } from "@auth/agent";
 import type { AgentLoginResult } from "@/commands/login";
 import { isAgentAuthenticationRace, waitForProfile, waitForReadiness } from "@/lib/agent-readiness";
 import { revokeRemote } from "@/lib/agent-revocation";
@@ -129,19 +128,6 @@ async function register(c: Context, auth: Auth, attempt: ProvisioningAttempt): P
 		assertCapabilities(connected.capabilityGrants);
 		// Do not disconnect on bootstrap failure: the server may have committed it.
 		await bootstrapEphemeralAgent(c.serverUrl, connected.agentId, attempt.username, attempt.sharing);
-	} catch (error) {
-		const current = loadAttempt(c);
-
-		// Agent Auth checks this limit before creating the runtime. Other failures
-		// may have committed registration, so they must retain the uncertain state.
-		if (
-			error instanceof AgentAuthSDKError &&
-			error.code === "agent_limit_reached" &&
-			error.status === 400 &&
-			!current.agentId
-		)
-			c.storage.setProvisioning(c.key, c.serverUrl, { ...current, phase: "ready" });
-		throw error;
 	} finally {
 		release();
 	}

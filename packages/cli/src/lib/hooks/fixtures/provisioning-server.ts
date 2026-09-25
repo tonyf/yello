@@ -18,7 +18,6 @@ export function provisioningServer() {
 		registrations: 0,
 		delaySession: false,
 		failRegistration: false,
-		registrationLimit: false,
 		failBootstrap: false,
 		failPreflight: false,
 		pending: false,
@@ -159,12 +158,6 @@ export function provisioningServer() {
 					});
 				case "/api/auth/agent/register": {
 					state.registrations++;
-
-					if (state.registrationLimit)
-						return Response.json(
-							{ error: "agent_limit_reached", message: "SECRET-MUST-NOT-REACH-HOOK" },
-							{ status: 400 },
-						);
 
 					return state.failRegistration
 						? Response.json({ error: "lost_response", message: "SECRET-MUST-NOT-REACH-HOOK" }, { status: 503 })

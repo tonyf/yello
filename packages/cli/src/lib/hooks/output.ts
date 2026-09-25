@@ -144,8 +144,6 @@ const ACTIONS = new Map<string, string>(
 		unsupported_platform: "Run the native integration in WSL on Windows.",
 		registration_outcome_unknown:
 			"The saved registration has an uncertain outcome. Inspect the account before creating another identity.",
-		agent_limit_reached:
-			"The account has reached its active-agent limit. Free capacity, then resume this thread's saved startup attempt.",
 		provisioning_not_active:
 			"The saved runtime needs attention. Resume its provisioning explicitly before retrying this hook.",
 	}),

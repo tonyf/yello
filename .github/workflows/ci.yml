@@ -132,6 +132,10 @@ jobs:
     if: needs.changes.outputs.cli_e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:17

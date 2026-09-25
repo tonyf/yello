@@ -167,7 +167,12 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 			async () => (await status(retainedId)).chats.length === 0,
 			"cross-process invalidation retires ACK-blocked chat",
 			eventOnly - Date.now(),
-		);
+		).catch(async (error) => {
+			const raw = await harness.alice.spawn(["delivery", "status", "--chat", retainedId], { env: envFor(receiver.id) }).waitForExit();
+			const all = await harness.alice.spawn(["delivery", "status"], { env: envFor(receiver.id) }).waitForExit();
+			require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} TEST-timeout chat=${raw.stdout} all=${all.stdout.slice(0, 4000)}\n`);
+			throw error;
+		});
 		expect(Date.now()).toBeLessThan(eventOnly);
 		const after = await status();
 		expect(after.bufferedBytes).toBe(0);

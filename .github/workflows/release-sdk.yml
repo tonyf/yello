@@ -2,8 +2,7 @@ name: Release SDK
 
 # Publishes @yellobook/sdk to npm with trusted publishing (OIDC); no npm token is stored.
 # Cut a release by bumping packages/sdk/package.json and pushing a matching sdk-v<version> tag.
-# Only stable versions release. One above the current npm `latest` becomes `latest`; an older
-# one publishes under `maintenance`, so `latest` never moves backward.
+# Only stable versions above the current npm `latest` publish, so `latest` never moves backward.
 # Install, test, and build run without id-token; only the publish job, which runs no
 # dependency code, can mint the npm OIDC token.
 on:
@@ -76,8 +75,8 @@ jobs:
     timeout-minutes: 10
     environment: npm
     # One publish at a time, so the latest check and the publish can't interleave with another
-    # release. GitHub cancels an older pending run when a newer one queues; rerunning it
-    # publishes that version under `maintenance` if a newer one has since become `latest`.
+    # release. GitHub cancels an older pending run when a newer one queues; that run fails
+    # visibly and can be rerun, which beats a silent race that moves latest backward.
     concurrency:
       group: release-sdk-publish
       cancel-in-progress: false
@@ -96,16 +95,13 @@ jobs:
           node-version: 24.21.0
           registry-url: https://registry.npmjs.org
 
-      # A version above the current `latest` takes it. An older one, such as a backport or a
-      # rerun after a newer release, goes to `maintenance`, so a late run can't move `latest` back.
+      # Refuse a version at or below the current `latest`, so a late or out-of-order run can't
+      # move it backward.
       - name: Publish the tested tarball
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           current="$(npm view @yellobook/sdk dist-tags.latest)"
-          if [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n1)" != "$current" ]; then
-            tag=latest
-          else
-            tag=maintenance
-          fi
-          npm publish sdk/*.tgz --tag "$tag" --ignore-scripts
+          test "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n1)" != "$current" ||
+            { echo "$VERSION is not above the current latest $current." >&2; exit 1; }
+          npm publish sdk/*.tgz --ignore-scripts

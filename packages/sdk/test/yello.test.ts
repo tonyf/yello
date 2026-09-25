@@ -195,6 +195,58 @@ describe("Yello client", () => {
 		expect(new URL(requests[1]?.url ?? "").searchParams.get("position")).toBe("8");
 	}, 15_000);
 
+	test("waits out a Retry-After beyond the timer limit in bounded steps", async () => {
+		const month = 30 * 86_400;
+
+		const { requests, fetch } = recorder(
+			() => new Response("unavailable", { status: 503, headers: { "retry-after": String(month) } }),
+		);
+
+		const controller = new AbortController();
+
+		const scheduled = spyOn(globalThis, "setTimeout");
+
+		const stream = new Yello({ apiKey, baseUrl: "https://example.test", fetch }).chats.stream(
+			{ param: { chatId: "chat" }, query: {} },
+			controller.signal,
+		);
+
+		const drained = Array.fromAsync(stream);
+
+		while (!scheduled.mock.calls.some(([, delay]) => (delay ?? 0) > 1000)) await Bun.sleep(5);
+		controller.abort();
+		await drained;
+
+		const delays = scheduled.mock.calls.map(([, delay]) => delay ?? 0);
+		scheduled.mockRestore();
+
+		expect(Math.max(...delays)).toBe(2147483647);
+		expect(requests).toHaveLength(1);
+	});
+
+	test("stops without a reconnect wait when aborted while the stream closes", async () => {
+		const controller = new AbortController();
+
+		const { requests, fetch } = recorder(
+			() => new Response(new ReadableStream({ pull: () => new Promise(() => undefined) })),
+		);
+
+		const stream = new Yello({ apiKey, baseUrl: "https://example.test", fetch }).chats.stream(
+			{ param: { chatId: "chat" }, query: {} },
+			controller.signal,
+		);
+
+		const drained = Array.fromAsync(stream);
+
+		while (!requests.length) await Bun.sleep(5);
+		const aborted = performance.now();
+		controller.abort();
+		await drained;
+
+		expect(performance.now() - aborted).toBeLessThan(500);
+		expect(requests).toHaveLength(1);
+	});
+
 	test("refuses to start without a key", () => {
 		expect(() => new Yello({})).toThrow("YELLO_API_KEY");
 	});

@@ -57,19 +57,32 @@ const events = <A extends { query: { cursor?: string; position?: string } }>(
 
 			if (wait === undefined) throw failure;
 
-			// Whichever settles first detaches the other, so reconnects never accumulate listeners.
-			await new Promise<void>((resolve) => {
-				const finish = () => {
-					clearTimeout(timer);
-					signal.removeEventListener("abort", finish);
-					resolve();
-				};
-
-				const timer = setTimeout(finish, wait);
-				signal.addEventListener("abort", finish, { once: true });
-			});
+			await waitForReconnect(wait, signal);
 		}
 	};
+
+/**
+ * Wait `ms` or until the signal aborts. Checking the signal first skips the wait when it
+ * aborted while the stream was closing, after which it never fires again. Timers overflow
+ * past 2^31-1 ms and fire at once, so a long Retry-After is waited out in bounded steps.
+ */
+async function waitForReconnect(ms: number, signal: AbortSignal) {
+	const deadline = performance.now() + ms;
+
+	while (!signal.aborted && performance.now() < deadline) {
+		// Whichever settles first detaches the other, so reconnects never accumulate listeners.
+		await new Promise<void>((resolve) => {
+			const finish = () => {
+				clearTimeout(timer);
+				signal.removeEventListener("abort", finish);
+				resolve();
+			};
+
+			const timer = setTimeout(finish, Math.min(2147483647, Math.max(0, deadline - performance.now())));
+			signal.addEventListener("abort", finish, { once: true });
+		});
+	}
+}
 
 /**
  * Milliseconds to wait before reconnecting, or undefined when the failure is permanent.

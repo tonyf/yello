@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { LoaderIcon, UsersRoundIcon } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { LoadMoreAgents } from "@/components/agents/load-more-agents";
 import { useIsHydrated } from "@/components/auth/use-is-hydrated";
 import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
 import type { ConnectionPolicyAction } from "@/components/connections/connection-policy-dialog";
@@ -16,6 +17,7 @@ import { RequestDetail } from "@/components/connections/request-detail";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { Connection, ConnectionRequest } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
@@ -61,18 +63,6 @@ export const Route = createFileRoute("/dashboard/connections")({
 	}),
 	component: ConnectionsPage,
 });
-
-function useDebouncedValue(value: string) {
-	const [debounced, setDebounced] = useState(value);
-
-	useEffect(() => {
-		const timeout = window.setTimeout(() => setDebounced(value.trim()), 300);
-
-		return () => window.clearTimeout(timeout);
-	}, [value]);
-
-	return value ? debounced : "";
-}
 
 function useConnectionsController() {
 	const { data: session } = authClient.useSession();
@@ -571,6 +561,7 @@ function ConnectionsDetail({
 				isPending={ownerAgentsQuery.isPending}
 				onBack={clearSelection}
 				onRetry={() => void ownerAgentsQuery.refetch()}
+				loadMoreAgents={<LoadMoreAgents agents={ownerAgentsQuery} className="self-start" />}
 			/>
 		);
 
@@ -587,6 +578,7 @@ function ConnectionsDetail({
 				onRetryChatEligibility={connectionEligibility.refetch}
 				onSourceAgentChange={setSelectedSourceAgentId}
 				ownerAgents={ownerAgents}
+				loadMoreAgents={<LoadMoreAgents agents={ownerAgentsQuery} className="self-start" />}
 				organizationName={organizationName}
 				sourceAgentId={sourceAgentId}
 				viewerId={viewerId}

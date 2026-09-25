@@ -58,6 +58,7 @@ import { useChats, useProfile } from "@/lib/queries";
 export function PersonDetail({
 	connection,
 	ownerAgents = [],
+	loadMoreAgents,
 	organizationName,
 	sourceAgentId = null,
 	viewerId,
@@ -71,6 +72,8 @@ export function PersonDetail({
 }: {
 	connection: Connection;
 	ownerAgents?: readonly OwnerScopeAgent[];
+	/** Offered under the sender picker while more of the owner's agents exist. */
+	loadMoreAgents?: React.ReactNode;
 	organizationName: string | null;
 	sourceAgentId?: string | null;
 	viewerId: string;
@@ -166,6 +169,7 @@ export function PersonDetail({
 							onRetryChatEligibility={onRetryChatEligibility}
 							onSourceAgentChange={onSourceAgentChange}
 							ownerAgents={ownerAgents}
+							loadMoreAgents={loadMoreAgents}
 							personName={person.name}
 							sourceAgentId={sourceAgentId}
 						/>
@@ -342,6 +346,7 @@ function AgentsSection({
 	onRetryChatEligibility,
 	onSourceAgentChange,
 	ownerAgents,
+	loadMoreAgents,
 	personName,
 	sourceAgentId,
 }: {
@@ -356,6 +361,7 @@ function AgentsSection({
 	onRetryChatEligibility: () => void;
 	onSourceAgentChange: (agentId: string) => void;
 	ownerAgents: readonly OwnerScopeAgent[];
+	loadMoreAgents?: React.ReactNode;
 	personName: string;
 	sourceAgentId: string | null;
 }) {
@@ -440,6 +446,7 @@ function AgentsSection({
 				setTargetAgentId={setTargetAgentId}
 				chatTrigger={chatTrigger}
 				ownerAgents={ownerAgents}
+				loadMoreAgents={loadMoreAgents}
 				handle={handle}
 				onSourceAgentChange={onSourceAgentChange}
 				sourceAgentId={sourceAgentId}
@@ -462,6 +469,7 @@ function StartConnectionChatDialog({
 	setTargetAgentId,
 	chatTrigger,
 	ownerAgents,
+	loadMoreAgents,
 	handle,
 	onSourceAgentChange,
 	sourceAgentId,
@@ -479,6 +487,7 @@ function StartConnectionChatDialog({
 	setTargetAgentId: (id: string | null) => void;
 	chatTrigger: React.RefObject<HTMLElement | null>;
 	ownerAgents: readonly OwnerScopeAgent[];
+	loadMoreAgents?: React.ReactNode;
 	handle: string | null;
 	onSourceAgentChange: (agentId: string) => void;
 	sourceAgentId: string | null;
@@ -524,6 +533,7 @@ function StartConnectionChatDialog({
 							onValueChange={onSourceAgentChange}
 							value={sourceAgentId}
 						/>
+						{loadMoreAgents}
 					</FieldGroup>
 				)}
 				<ChatEligibilityNotice

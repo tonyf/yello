@@ -78,6 +78,53 @@ describe("usePresenceSnapshots", () => {
 		expect(MockEventSource.instances).toHaveLength(1);
 	});
 
+	test("splits more than 100 agents into bounded requests and streams, then merges them", async () => {
+		fetchMock.mockImplementation(async (input) => {
+			const ids = new URL(String(input), "http://localhost").searchParams.get("agentIds")?.split(",") ?? [];
+
+			return jsonResponse({
+				available: true,
+				asOf: "2026-07-09T12:00:00.000Z",
+				snapshots: ids.map((agentId) => ({ agentId, status: "offline", state: null })),
+			});
+		});
+		const ids = Array.from({ length: 250 }, (_, index) => `agent-${String(index).padStart(3, "0")}`);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		clients.push(queryClient);
+
+		const { result } = renderHook(() => usePresenceSnapshots(ids), {
+			wrapper: ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+			),
+		});
+
+		await waitFor(() => expect(result.current.data?.snapshots).toHaveLength(250));
+
+		const sizes = fetchMock.mock.calls.map(
+			([input]) => new URL(String(input), "http://localhost").searchParams.get("agentIds")?.split(",").length,
+		);
+
+		expect(sizes.sort()).toEqual([100, 100, 50]);
+		await waitFor(() => expect(MockEventSource.instances).toHaveLength(3));
+		expect(
+			MockEventSource.instances.map(
+				(source) => new URL(source.url, "http://localhost").searchParams.get("agentIds")?.split(",").length,
+			),
+		).toEqual([100, 100, 50]);
+
+		act(() =>
+			MockEventSource.instances[2]?.emit("presence", {
+				available: true,
+				asOf: "2026-07-09T12:00:05.000Z",
+				snapshots: [{ agentId: "agent-249", status: "online", state: "active" }],
+			}),
+		);
+		await waitFor(() =>
+			expect(result.current.data?.snapshots.find(({ agentId }) => agentId === "agent-249")?.status).toBe("online"),
+		);
+		expect(result.current.data?.snapshots.find(({ agentId }) => agentId === "agent-000")?.status).toBe("offline");
+	});
+
 	test("does not open an EventSource when the snapshot query is unauthorized", async () => {
 		fetchMock.mockResolvedValue(jsonResponse({ error: "You do not have permission to view presence" }, 403));
 

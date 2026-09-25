@@ -193,7 +193,10 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 
 		return new Hono<{ Variables: AuthType }>()
 			.use("*", async (c, next) => {
-				c.set("user", userId ? { id: userId, name: "Owner", email: "owner@example.test" } : null);
+				c.set(
+					"user",
+					userId ? { id: userId, name: "Owner", email: "owner@example.test", username: "owner" } : null,
+				);
 				c.set("agent", null);
 				// Exercise requireAuth's real agent resolution before the human guard.
 				c.set(
@@ -213,14 +216,17 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 				await next();
 			})
 			.route("/api/agents", api)
-			.request(`/api/agents${options.path === "" ? "" : `/${options.path ?? profileId}`}`, {
-				method,
-				headers: {
-					"content-type": "application/json",
-					...(proof ? { "x-yello-host-proof": proof } : {}),
+			.request(
+				`/api/agents${options.path === "" || options.path?.startsWith("?") ? (options.path ?? "") : `/${options.path ?? profileId}`}`,
+				{
+					method,
+					headers: {
+						"content-type": "application/json",
+						...(proof ? { "x-yello-host-proof": proof } : {}),
+					},
+					...(body === undefined ? {} : { body: JSON.stringify(body) }),
 				},
-				...(body === undefined ? {} : { body: JSON.stringify(body) }),
-			});
+			);
 	}
 
 	const getProfile = () => db.query.agentProfile.findFirst({ where: { id: { eq: profileId } } });
@@ -386,7 +392,53 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		response = await request("GET", undefined, { path: "" });
 		expect(await response.json()).toMatchObject({ agents: [{ agentId: profileId, hasActiveRuntime: false }] });
 		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
-		expect(await (await request("GET", undefined, { path: "" })).json()).toEqual({ agents: [] });
+		expect(await (await request("GET", undefined, { path: "" })).json()).toEqual({
+			agents: [],
+			pagination: { page: 1, pageSize: 20, hasMore: false },
+		});
+	});
+	it("pages the owner inventory newest first and filters it on the server", async () => {
+		const base = Date.now();
+		await db.insert(schema.agentProfile).values(
+			["alpha", "beta_1", "gamma"].map((username, index) => ({
+				id: `20000000-0000-4000-8000-00000000010${index}`,
+				name: `Agent ${username}`,
+				username,
+				userId: owner,
+				kind: "persistent" as const,
+				createdAt: new Date(base + (index + 1) * 1000),
+				updatedAt: new Date(base),
+			})),
+		);
+
+		const names = async (query: string) => {
+			const body = await (await request("GET", undefined, { path: query })).json();
+
+			return { usernames: body.agents.map((agent: { username: string }) => agent.username), ...body.pagination };
+		};
+
+		expect(await names("?pageSize=2")).toMatchObject({ usernames: ["gamma", "beta_1"], hasMore: true });
+		expect(await names("?pageSize=2&page=2")).toMatchObject({ usernames: ["alpha", "researcher"], hasMore: false });
+		// LIKE wildcards in the search term match literally.
+		expect(await names("?search=_")).toMatchObject({ usernames: ["beta_1"] });
+		expect(await names("?search=AGENT%20A")).toMatchObject({ usernames: ["alpha"] });
+		expect(await names("?username=researcher")).toMatchObject({ usernames: ["researcher"] });
+		expect(await names("?kind=ephemeral")).toMatchObject({ usernames: [] });
+		expect((await request("GET", undefined, { path: "?pageSize=101" })).status).toBe(400);
+	});
+	it("reads one live owned agent", async () => {
+		const response = await request("GET");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			agentId: profileId,
+			username: "researcher",
+			hasActiveRuntime: true,
+		});
+		expect((await request("GET", undefined, { path: peerId })).status).toBe(404);
+		expect((await request("GET", undefined, { userId: null })).status).toBe(401);
+		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
+		await db.update(schema.agentAuth).set({ status: "expired" }).where(eq(schema.agentAuth.id, runtimeId));
+		expect((await request("GET")).status).toBe(404);
 	});
 	it("atomically revokes credentials and all grants, cascades chats and membership, and keeps hosts, siblings, and swarms", async () => {
 		cleanup.streams.mockImplementation(async () => {

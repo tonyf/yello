@@ -59,12 +59,27 @@ import {
 	PersistentAgentCreateBody,
 	PersistentAgentParams,
 } from "@server/schemas/agents";
-import { OwnedAgentsResponse } from "@server/schemas/profiles";
-import { and, eq, sql } from "drizzle-orm";
+import { OwnedAgent, OwnedAgentsQuery, OwnedAgentsResponse } from "@server/schemas/profiles";
+import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
 const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
+
+// The owner inventory and single-agent reads return the same row shape. Built per request:
+// runtime activity compares expiry against the current time.
+const ownedAgentFields = () => ({
+	agentId: schema.agentProfile.id,
+	name: schema.agentProfile.name,
+	username: schema.agentProfile.username,
+	description: schema.agentProfile.description,
+	image: schema.agentProfile.image,
+	kind: schema.agentProfile.kind,
+	lastActiveAt: schema.agentAuth.lastUsedAt,
+	visibility: schema.agentProfile.visibility,
+	organizationId: schema.agentProfile.organizationId,
+	hasActiveRuntime: sql<boolean>`coalesce(${activeAgentRuntimeCondition()}, false)`,
+});
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.onError((error, c) => {
@@ -85,7 +100,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/",
 		requireHuman,
 		describeRoute({
-			description: "List the authenticated human's live agents.",
+			description: "List a page of the authenticated human's live agents, newest first.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
@@ -94,28 +109,39 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				},
 			},
 		}),
+		validator("query", OwnedAgentsQuery),
 		async (c) => {
 			const user = c.get("user");
+			const { page, pageSize, search, kind, username } = c.req.valid("query");
+			const pattern = search ? `%${search.replace(/[\\%_]/g, "\\$&")}%` : undefined;
 
-			const agents = await db
-				.select({
-					agentId: schema.agentProfile.id,
-					name: schema.agentProfile.name,
-					username: schema.agentProfile.username,
-					description: schema.agentProfile.description,
-					image: schema.agentProfile.image,
-					kind: schema.agentProfile.kind,
-					lastActiveAt: schema.agentAuth.lastUsedAt,
-					visibility: schema.agentProfile.visibility,
-					organizationId: schema.agentProfile.organizationId,
-					hasActiveRuntime: sql<boolean>`coalesce(${activeAgentRuntimeCondition()}, false)`,
-				})
+			const rows = await db
+				.select(ownedAgentFields())
 				.from(schema.agentProfile)
 				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
-				.where(and(eq(schema.agentProfile.userId, user.id), liveAgentProfileCondition()))
-				.orderBy(schema.agentProfile.createdAt);
+				.where(
+					and(
+						eq(schema.agentProfile.userId, user.id),
+						liveAgentProfileCondition(),
+						kind ? eq(schema.agentProfile.kind, kind) : undefined,
+						username ? eq(schema.agentProfile.username, username) : undefined,
+						pattern
+							? or(
+									ilike(schema.agentProfile.name, pattern),
+									ilike(schema.agentProfile.username, pattern),
+									ilike(schema.agentProfile.description, pattern),
+								)
+							: undefined,
+					),
+				)
+				.orderBy(desc(schema.agentProfile.createdAt), desc(schema.agentProfile.id))
+				.offset((page - 1) * pageSize)
+				.limit(pageSize + 1);
 
-			return c.json({ agents }, 200);
+			return c.json(
+				{ agents: rows.slice(0, pageSize), pagination: { page, pageSize, hasMore: rows.length > pageSize } },
+				200,
+			);
 		},
 	)
 
@@ -571,6 +597,35 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		},
 	)
 
+	.get(
+		"/:agentId",
+		requireHuman,
+		describeRoute({
+			description: "Read one live agent owned by the authenticated human.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: { description: "Success", content: { "application/json": { schema: resolver(OwnedAgent) } } },
+			},
+		}),
+		validator("param", OwnedAgentParams),
+		async (c) => {
+			const [agent] = await db
+				.select(ownedAgentFields())
+				.from(schema.agentProfile)
+				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
+				.where(
+					and(
+						eq(schema.agentProfile.id, c.req.valid("param").agentId),
+						eq(schema.agentProfile.userId, c.get("user").id),
+						liveAgentProfileCondition(),
+					),
+				);
+
+			if (!agent) return c.json({ error: "agent_not_found", message: "Agent not found" }, 404);
+
+			return c.json(agent, 200);
+		},
+	)
 	.patch(
 		"/:agentId",
 		requireOwnerHuman,

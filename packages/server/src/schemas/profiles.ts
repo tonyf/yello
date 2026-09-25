@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AgentVisibility } from "./agents";
+import { PageInfo, PaginationQueryFields } from "./common";
 
 const Handle = z.string().min(1, "handle is required");
 
@@ -25,8 +26,16 @@ export const PublicAgentProfile = z.object({
 
 export const OwnedAgent = PublicAgentProfile.extend({ hasActiveRuntime: z.boolean() });
 
+export const OwnedAgentsQuery = z.strictObject({
+	...PaginationQueryFields,
+	search: z.string().trim().max(100).optional(),
+	kind: z.enum(["persistent", "ephemeral"]).optional(),
+	username: z.string().trim().min(1).max(100).optional(),
+});
+
 export const OwnedAgentsResponse = z.object({
 	agents: z.array(OwnedAgent),
+	pagination: PageInfo,
 });
 
 export const ProfileHandleParams = z.strictObject({

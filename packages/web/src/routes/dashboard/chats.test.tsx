@@ -33,7 +33,6 @@ vi.mock("@/lib/presence", () => ({ usePresenceSnapshots: mocks.presence }));
 
 vi.mock("@/lib/queries", () => ({
 	useChats: () => ({ data: mocks.chats, isPending: false, isError: false }),
-	useOwnedAgents: () => ({ data: [{ agentId: "live-agent" }] }),
 	useDeleteChat: () => ({ mutateAsync: mocks.deleteChat, isPending: false }),
 }));
 
@@ -72,7 +71,7 @@ test("deletes an owned chat with an expired participant only after confirmation"
 	const user = userEvent.setup();
 	renderPage();
 
-	expect(mocks.presence).toHaveBeenCalledWith(["live-agent"]);
+	expect(mocks.presence).toHaveBeenCalledWith(["expired-agent", "live-agent"]);
 	await user.click(screen.getByRole("button", { name: "Delete chat" }));
 	const dialog = screen.getByRole("alertdialog", { name: "Delete chat" });
 	expect(within(dialog).getByRole("button", { name: "Delete" })).toBeEnabled();

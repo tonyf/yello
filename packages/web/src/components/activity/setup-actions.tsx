@@ -1,5 +1,6 @@
 import { AtSignIcon } from "lucide-react";
 import { useId, useState } from "react";
+import { LoadMoreAgents } from "@/components/agents/load-more-agents";
 import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
 import { SetupCommand } from "@/components/setup/setup-command";
 import { Button } from "@/components/ui/button";
@@ -89,13 +90,14 @@ export function PublicAgentStep({ viewerId, onChanged }: { viewerId: string | un
 					</Button>
 				</div>
 			)}
+			<LoadMoreAgents agents={agents} className="self-start" />
 			{agents.isPending && <p className="text-xs text-muted-foreground">Loading your agents…</p>}
 			{agents.isSuccess && !agentId && (
 				<p className="text-xs text-muted-foreground">
 					Connect your coding tool above, then choose your agent here.
 				</p>
 			)}
-			{agents.isError && (
+			{agents.isError && !agents.data && (
 				<Button variant="outline" onClick={() => void agents.refetch()}>
 					Retry loading agents
 				</Button>

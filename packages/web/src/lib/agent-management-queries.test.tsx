@@ -10,7 +10,12 @@ const agentId = "00000000-0000-4000-8000-000000000001";
 
 const viewerId = "00000000-0000-4000-8000-000000000002";
 
-const inventoryKey = [...queryKeys.agents.list(), "viewer", viewerId];
+const inventoryKey = [...queryKeys.agents.list(), "viewer", viewerId, { search: "", kind: undefined }];
+
+const pagination = { pageSize: 50, nextCursor: null };
+
+/** The owner inventory is cached as server pages. */
+const pages = (agents: unknown[]) => ({ pages: [{ agents, pagination }], pageParams: [1] });
 
 const agent = {
 	agentId,
@@ -39,7 +44,7 @@ function json(body: unknown, status = 200) {
 
 function setup() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	client.setQueryData(inventoryKey, [agent, sibling]);
+	client.setQueryData(inventoryKey, pages([agent, sibling]));
 
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -58,8 +63,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe("human agent management queries", () => {
 	test("saves through the owner API and refreshes profile, chat, swarm, and discovery projections", async () => {
 		const { client, wrapper } = setup();
-		const otherInventory = [...queryKeys.agents.list(), "viewer", "another-owner"];
-		client.setQueryData(otherInventory, [{ ...sibling, name: "Another owner's agent" }]);
+		const otherInventory = [...queryKeys.agents.list(), "viewer", "another-owner", { search: "", kind: undefined }];
+		client.setQueryData(otherInventory, pages([{ ...sibling, name: "Another owner's agent" }]));
 
 		const related = [
 			queryKeys.profiles.agent("owner", "research"),
@@ -91,8 +96,8 @@ describe("human agent management queries", () => {
 				body: JSON.stringify(changes),
 			}),
 		);
-		expect(client.getQueryData(inventoryKey)).toEqual([{ ...agent, ...changes }, sibling]);
-		expect(client.getQueryData(otherInventory)).toEqual([{ ...sibling, name: "Another owner's agent" }]);
+		expect(client.getQueryData(inventoryKey)).toEqual(pages([{ ...agent, ...changes }, sibling]));
+		expect(client.getQueryData(otherInventory)).toEqual(pages([{ ...sibling, name: "Another owner's agent" }]));
 
 		for (const key of related) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 		client.clear();
@@ -105,7 +110,7 @@ describe("human agent management queries", () => {
 		await act(async () => {
 			await expect(result.current.mutateAsync({ username: "taken" })).rejects.toThrow("Username is already taken");
 		});
-		expect(client.getQueryData(inventoryKey)).toEqual([agent, sibling]);
+		expect(client.getQueryData(inventoryKey)).toEqual(pages([agent, sibling]));
 		expect(client.getQueryState(inventoryKey)?.isInvalidated).toBe(false);
 		client.clear();
 	});
@@ -138,7 +143,7 @@ describe("human agent management queries", () => {
 				credentials: "include",
 			}),
 		);
-		expect(client.getQueryData(inventoryKey)).toEqual([sibling]);
+		expect(client.getQueryData(inventoryKey)).toEqual(pages([sibling]));
 		expect(client.getQueryData(queryKeys.chats.list())).toEqual([keptChat]);
 
 		for (const key of removedKeys) expect(client.getQueryState(key)).toBeUndefined();
@@ -157,12 +162,12 @@ describe("human agent management queries", () => {
 		await act(async () => {
 			await expect(result.current.mutateAsync()).rejects.toThrow("Try again");
 		});
-		expect(client.getQueryData(inventoryKey)).toEqual([agent, sibling]);
+		expect(client.getQueryData(inventoryKey)).toEqual(pages([agent, sibling]));
 		expect(client.getQueryData(queryKeys.chats.list())).toEqual([removedChat, keptChat]);
 		await act(async () => {
 			await result.current.mutateAsync();
 		});
-		expect(client.getQueryData(inventoryKey)).toEqual([sibling]);
+		expect(client.getQueryData(inventoryKey)).toEqual(pages([sibling]));
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 		client.clear();
 	});
@@ -180,7 +185,7 @@ describe("human agent management queries", () => {
 					resolveOld = resolve;
 				});
 
-			return json({ agents: [sibling] });
+			return json({ agents: [sibling], pagination });
 		});
 
 		const { result, unmount } = renderHook(
@@ -196,7 +201,7 @@ describe("human agent management queries", () => {
 			await result.current.remove.mutateAsync();
 		});
 		await act(async () => {
-			resolveOld(json({ agents: [agent, sibling] }));
+			resolveOld(json({ agents: [agent, sibling], pagination }));
 		});
 		await waitFor(() => expect(result.current.agents.data).toEqual([sibling]));
 		expect(reads).toBe(2);

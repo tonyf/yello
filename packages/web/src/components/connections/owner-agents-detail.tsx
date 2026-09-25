@@ -16,8 +16,11 @@ export function OwnerAgentsDetail({
 	isPending,
 	onBack,
 	onRetry,
+	loadMoreAgents,
 }: {
 	agents: readonly OwnerScopeAgent[];
+	/** Offered under the pickers while more of the owner's agents exist. */
+	loadMoreAgents?: React.ReactNode;
 	error: Error | null;
 	isPending: boolean;
 	onBack: () => void;
@@ -102,6 +105,7 @@ export function OwnerAgentsDetail({
 					selectedPeer={selectedPeer}
 					createChat={createChat}
 					startChat={startChat}
+					loadMoreAgents={loadMoreAgents}
 				/>
 			</div>
 		</div>
@@ -122,6 +126,7 @@ function OwnerAgentChatContent({
 	selectedPeer,
 	createChat,
 	startChat,
+	loadMoreAgents,
 }: {
 	isPending: boolean;
 	error: Error | null;
@@ -136,6 +141,7 @@ function OwnerAgentChatContent({
 	selectedPeer: OwnerScopeAgent | undefined;
 	createChat: ReturnType<typeof useCreateAgentChat>;
 	startChat: () => Promise<void>;
+	loadMoreAgents?: React.ReactNode;
 }) {
 	if (isPending)
 		return (
@@ -188,6 +194,7 @@ function OwnerAgentChatContent({
 				}}
 				value={selectedPeer?.agentId ?? null}
 			/>
+			{loadMoreAgents}
 			<Button
 				className="self-start"
 				disabled={!selectedSource || !selectedPeer || createChat.isPending}

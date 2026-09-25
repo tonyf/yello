@@ -134,7 +134,10 @@ function renderView(overrides: Partial<ActivityViewProps> = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	client.setQueryData(["activity", "viewer", "head"], props.data);
 	client.setQueryDefaults(queryKeys.agents.list(), { staleTime: Infinity });
-	client.setQueryData([...queryKeys.agents.list(), "viewer", "viewer"], []);
+	client.setQueryData([...queryKeys.agents.list(), "viewer", "viewer", { search: "", kind: undefined }], {
+		pages: [{ agents: [], pagination: { pageSize: 50, nextCursor: null } }],
+		pageParams: [1],
+	});
 
 	const view = render(<ActivityView {...props} />, {
 		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
@@ -204,7 +207,7 @@ describe("Activity setup checklist", () => {
 					{ status },
 				);
 
-			return Response.json({ agents });
+			return Response.json({ agents, pagination: { pageSize: 50, nextCursor: null } });
 		});
 
 		const { client } = renderSetup({
@@ -212,7 +215,12 @@ describe("Activity setup checklist", () => {
 			onRefresh,
 		});
 
-		act(() => client.setQueryData([...queryKeys.agents.list(), "viewer", "viewer"], agents));
+		act(() =>
+			client.setQueryData([...queryKeys.agents.list(), "viewer", "viewer", { search: "", kind: undefined }], {
+				pages: [{ agents, pagination: { pageSize: 50, nextCursor: null } }],
+				pageParams: [1],
+			}),
+		);
 		await user.click(await screen.findByRole("combobox", { name: "Agent" }));
 		await user.click(screen.getByRole("option", { name: "Second agent" }));
 		await user.click(screen.getByRole("button", { name: "Go public" }));

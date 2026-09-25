@@ -26,16 +26,27 @@ async function ownedAgentId(serverUrl: string, handle: string) {
 	const session = await getHumanSession(serverUrl);
 
 	if (!session) throw new CliError("Run yello login to manage outbound rules.", "missing_human_session");
-	const response = await humanRequest(serverUrl, "/api/agents");
+	const notOwned = new CliError("Agent is not owned by the signed-in human.", "not_owned");
 
-	const { agents } = z
-		.object({ agents: z.array(z.object({ agentId: z.uuid(), username: z.string() })) })
-		.parse(await response.json());
+	if (z.uuid().safeParse(handle).success) {
+		try {
+			const response = await humanRequest(serverUrl, `/api/agents/${handle}`);
+
+			return z.object({ agentId: z.uuid() }).parse(await response.json()).agentId;
+		} catch (error) {
+			if (error instanceof CliError && error.status === 404) throw notOwned;
+			throw error;
+		}
+	}
 
 	const username = z.object({ username: z.string().nullable().optional() }).parse(session.user).username;
-	const match = agents.find((agent) => agent.agentId === handle || `${username}/${agent.username}` === handle);
+	const [owner, agent, ...rest] = handle.split("/");
 
-	if (!match) throw new CliError("Agent is not owned by the signed-in human.", "not_owned");
+	if (!agent || rest.length || owner !== username) throw notOwned;
+	const response = await humanRequest(serverUrl, `/api/agents?username=${encodeURIComponent(agent)}`);
+	const [match] = z.object({ agents: z.array(z.object({ agentId: z.uuid() })) }).parse(await response.json()).agents;
+
+	if (!match) throw notOwned;
 
 	return match.agentId;
 }

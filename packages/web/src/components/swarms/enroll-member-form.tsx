@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { toast } from "sonner";
+import { LoadMoreAgents } from "@/components/agents/load-more-agents";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useOwnedAgents } from "@/lib/queries";
 import { useEnrollSwarmMember } from "@/lib/swarm-queries";
 
@@ -18,17 +20,14 @@ export function EnrollMemberForm({
 	memberIds: string[];
 	onCancel: () => void;
 }) {
-	const agents = useOwnedAgents(viewerId);
-	const enroll = useEnrollSwarmMember();
 	const [search, setSearch] = useState("");
+	const agents = useOwnedAgents(viewerId, { search: useDebouncedValue(search) });
+	const enroll = useEnrollSwarmMember();
 	const [selected, setSelected] = useState<string[]>([]);
 	const [saving, setSaving] = useState(false);
 	const [errors, setErrors] = useState<string[]>([]);
+	// The server searches name, username, and description; members are removed from each loaded page.
 	const eligible = (agents.data ?? []).filter((agent) => !memberIds.includes(agent.agentId));
-
-	const filtered = eligible.filter((agent) =>
-		`${agent.name} ${agent.username}`.toLowerCase().includes(search.toLowerCase()),
-	);
 
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
@@ -72,7 +71,7 @@ export function EnrollMemberForm({
 			/>
 			{agents.isPending ? (
 				<output className="block text-sm text-muted-foreground">Loading your agents…</output>
-			) : agents.isError ? (
+			) : agents.isError && !agents.data ? (
 				<div className="flex flex-col gap-2">
 					<FieldError>{agents.error.message}</FieldError>
 					<Button type="button" variant="outline" onClick={() => void agents.refetch()}>
@@ -81,7 +80,7 @@ export function EnrollMemberForm({
 				</div>
 			) : (
 				<div className="flex max-h-64 flex-col overflow-y-auto">
-					{filtered.map((agent) => (
+					{eligible.map((agent) => (
 						<SwarmMemberOption
 							key={agent.agentId}
 							agent={agent}
@@ -90,7 +89,10 @@ export function EnrollMemberForm({
 							setSelected={setSelected}
 						/>
 					))}
-					{!filtered.length && <NoEligibleAgents eligible={eligible} agents={agents} />}
+					{!eligible.length && !agents.hasNextPage && (
+						<NoEligibleAgents searching={search.trim() !== ""} agents={agents} />
+					)}
+					<LoadMoreAgents agents={agents} className="mt-2 self-start" />
 				</div>
 			)}
 			{errors.length > 0 && <FieldError>{errors.join(" · ")}</FieldError>}
@@ -106,16 +108,10 @@ export function EnrollMemberForm({
 	);
 }
 
-function NoEligibleAgents({
-	eligible,
-	agents,
-}: {
-	eligible: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>;
-	agents: ReturnType<typeof useOwnedAgents>;
-}) {
+function NoEligibleAgents({ searching, agents }: { searching: boolean; agents: ReturnType<typeof useOwnedAgents> }) {
 	return (
 		<p className="py-3 text-sm text-muted-foreground">
-			{eligible.length
+			{searching
 				? "No agents match your search."
 				: agents.data?.length
 					? "All your available agents are already members. Create an agent to add another."

@@ -1,7 +1,6 @@
 import type { Chat } from "@/components/agents/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import type { PresenceSnapshot } from "@/lib/api-types";
-import { useOwnedAgents } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 export type ChatParticipant = {
@@ -13,25 +12,16 @@ export type ChatParticipant = {
 
 export type ChatParticipantDirectory = {
 	byId: Map<string, ChatParticipant>;
-	/** Live owned agents in visible chats; the only ids presence may observe. */
+	/** The viewer's agents in visible chats; the only ids presence may observe. */
 	ownedIds: string[];
 };
 
 /**
  * Participant attribution is returned with each authorized chat, so labels survive
- * disconnects and retirement without widening directory visibility.
+ * disconnects and retirement without widening directory visibility. Ownership comes
+ * from the same rows, so presence never waits on the owner's full agent inventory.
  */
-export function useChatParticipantDirectory(chats: readonly Chat[], viewerId: string | null): ChatParticipantDirectory {
-	const agentsQuery = useOwnedAgents(viewerId ?? undefined);
-	const agents = agentsQuery.data ?? [];
-
-	const participantIds = new Set(chats.flatMap((chat) => [chat.agentAId, chat.agentBId]));
-
-	const ownedIds = agents
-		.filter((agent) => participantIds.has(agent.agentId))
-		.map((agent) => agent.agentId)
-		.sort();
-
+export function chatParticipantDirectory(chats: readonly Chat[], viewerId: string | null): ChatParticipantDirectory {
 	const byId = new Map<string, ChatParticipant>();
 
 	for (const chat of chats) {
@@ -44,6 +34,8 @@ export function useChatParticipantDirectory(chats: readonly Chat[], viewerId: st
 			});
 		}
 	}
+
+	const ownedIds = [...byId].flatMap(([id, participant]) => (participant.owned ? [id] : [])).sort();
 
 	return { byId, ownedIds };
 }

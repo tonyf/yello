@@ -22,7 +22,11 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 vi.mock("@/lib/queries", () => ({
-	useOwnedAgents: () => ({ data: mocks.agents, isPending: false, isError: false }),
+	useOwnedAgent: (_viewerId: string, agentId: string) => ({
+		data: mocks.agents.find((agent) => agent.agentId === agentId),
+		isLoading: false,
+		isError: false,
+	}),
 	useChats: () => ({ data: [], isPending: false, isError: false }),
 	useUpdateAgent: () => ({ mutateAsync: mocks.update, isPending: false }),
 	useDeleteAgent: () => ({ mutateAsync: mocks.remove, isPending: false }),

@@ -7,8 +7,10 @@ import { PersistentAgentSetup } from "@/components/agents/persistent-agent-setup
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { ApiError } from "@/lib/api-client";
+import { type OwnerScopeAgent } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
-import { useChats, useOwnedAgents } from "@/lib/queries";
+import { useChats, useOwnedAgent } from "@/lib/queries";
 
 const routeApi = getRouteApi("/dashboard/agents/$agentId");
 
@@ -17,12 +19,15 @@ export function AgentDetailPage() {
 	const { agentId } = routeApi.useParams();
 	const { data: session, isPending: sessionPending } = authClient.useSession();
 	const ownerHandle = session?.user.username ?? undefined;
-	const agents = useOwnedAgents(session?.user.id);
-	const agent = agents.data?.find((candidate) => candidate.agentId === agentId);
+	const agentQuery = useOwnedAgent(session?.user.id, agentId);
+	const agent = agentQuery.data;
 	const chats = useChats(undefined, { enabled: !!session?.user.id, viewerId: session?.user.id });
 	const agentChats = chats.data?.filter((chat) => chat.agentAId === agentId || chat.agentBId === agentId) ?? [];
 
-	if (sessionPending || agents.isPending) {
+	// The server rejects a malformed id with 400 before it can look the agent up.
+	const notFound = agentQuery.error instanceof ApiError && [400, 404].includes(agentQuery.error.status);
+
+	if (sessionPending || agentQuery.isLoading) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
@@ -30,11 +35,11 @@ export function AgentDetailPage() {
 		);
 	}
 
-	if (agents.isError)
+	if (agentQuery.isError && !notFound)
 		return (
 			<div className="workspace-page flex flex-col gap-4">
 				<h1 className="text-2xl font-semibold">Unable to load agent</h1>
-				<Button variant="outline" onClick={() => void agents.refetch()}>
+				<Button variant="outline" onClick={() => void agentQuery.refetch()}>
 					Try again
 				</Button>
 			</div>
@@ -118,7 +123,7 @@ export function AgentDetailPage() {
 	);
 }
 
-function AgentIdentityDetails({ agent }: { agent: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>[number] }) {
+function AgentIdentityDetails({ agent }: { agent: OwnerScopeAgent }) {
 	return (
 		<dl className="grid gap-4 pt-4 sm:grid-cols-3">
 			<div>

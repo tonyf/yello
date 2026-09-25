@@ -1,11 +1,6 @@
-import { renderHook } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Chat } from "@/components/agents/types";
-import { useChatParticipantDirectory } from "./chat-participants";
-
-vi.mock("@/lib/queries", () => ({
-	useOwnedAgents: () => ({ data: [{ agentId: "live-agent" }] }),
-}));
+import { chatParticipantDirectory } from "./chat-participants";
 
 const chat: Chat = {
 	id: "chat",
@@ -18,19 +13,20 @@ const chat: Chat = {
 };
 
 describe("chat participant ownership", () => {
-	test("retains both owned sides while presence observes only the live inventory", () => {
-		const { result } = renderHook(() => useChatParticipantDirectory([chat], "owner"));
+	test("observes presence for both owned sides, including one whose session ended", () => {
+		const directory = chatParticipantDirectory([chat], "owner");
 
-		expect(result.current.byId.get("expired-agent")).toMatchObject({ owned: true, name: "Expired" });
-		expect(result.current.byId.get("live-agent")).toMatchObject({ owned: true });
-		expect(result.current.ownedIds).toEqual(["live-agent"]);
+		expect(directory.byId.get("expired-agent")).toMatchObject({ owned: true, name: "Expired" });
+		expect(directory.byId.get("live-agent")).toMatchObject({ owned: true });
+		expect(directory.ownedIds).toEqual(["expired-agent", "live-agent"]);
 	});
 
 	test("does not treat the peer as owned", () => {
 		const crossOwnerChat = { ...chat, agentA: { ...chat.agentA, userId: "peer" } };
-		const { result } = renderHook(() => useChatParticipantDirectory([crossOwnerChat], "owner"));
+		const directory = chatParticipantDirectory([crossOwnerChat], "owner");
 
-		expect(result.current.byId.get("expired-agent")?.owned).toBe(false);
-		expect(result.current.byId.get("live-agent")?.owned).toBe(true);
+		expect(directory.byId.get("expired-agent")?.owned).toBe(false);
+		expect(directory.byId.get("live-agent")?.owned).toBe(true);
+		expect(directory.ownedIds).toEqual(["live-agent"]);
 	});
 });

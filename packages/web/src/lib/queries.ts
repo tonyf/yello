@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import type {
 	Chat,
@@ -18,6 +18,7 @@ import type {
 	ConnectionRequest,
 	CreateConnectionRequest,
 	OrganizationCreationAccess,
+	OwnedAgentsResponse,
 	OwnerScopeAgent,
 	UpdateAgentRequest,
 	UserProfileResponse,
@@ -71,6 +72,7 @@ export const queryKeys = {
 	},
 	agents: {
 		list: () => ["agents", "list"] as const,
+		detail: (agentId: string) => ["agents", "detail", agentId] as const,
 		pendingRuntime: (authAgentId: string) => ["agents", "pendingRuntime", authAgentId] as const,
 	},
 	scopes: {
@@ -152,11 +154,39 @@ export function useBillingStatus(viewerId: string | undefined, organizationId: s
 	});
 }
 
-export function useOwnedAgents(viewerId: string | undefined, { enabled = true }: { enabled?: boolean } = {}) {
-	return useQuery<OwnerScopeAgent[]>({
-		queryKey: [...queryKeys.agents.list(), "viewer", viewerId ?? "signed-out"],
-		queryFn: async () => (await parseApiResponse(api.agents.$get())).agents,
+/** The owner inventory in server pages, newest first; `data` is every loaded page's agents. */
+export function useOwnedAgents(
+	viewerId: string | undefined,
+	{ enabled = true, search = "", kind }: { enabled?: boolean; search?: string; kind?: OwnerScopeAgent["kind"] } = {},
+) {
+	return useInfiniteQuery({
+		queryKey: [...queryKeys.agents.list(), "viewer", viewerId ?? "signed-out", { search, kind }],
+		queryFn: ({ pageParam, signal }) =>
+			parseApiResponse(
+				api.agents.$get(
+					{ query: { cursor: pageParam, pageSize: "50", search: search || undefined, kind } },
+					{ init: { signal } },
+				),
+			),
+		// SAFETY: The first page has no cursor; later pages pass the server's opaque cursor back.
+		initialPageParam: undefined as string | undefined,
+		getNextPageParam: (page) => page.pagination.nextCursor ?? undefined,
+		select: (data) => data.pages.flatMap((page) => page.agents),
+		// A new search keeps the same viewer's previous results on screen until its first page arrives.
+		placeholderData: (previous, query) => (query?.queryKey[3] === (viewerId ?? "signed-out") ? previous : undefined),
 		enabled: enabled && !!viewerId,
+	});
+}
+
+export function useOwnedAgent(viewerId: string | undefined, agentId: string) {
+	return useQuery({
+		queryKey: [...queryKeys.agents.detail(agentId), "viewer", viewerId ?? "signed-out"],
+		queryFn: ({ signal }) =>
+			parseApiResponse(api.agents[":agentId"].$get({ param: { agentId } }, { init: { signal } })),
+		enabled: !!viewerId,
+		// A malformed or unknown id cannot succeed on retry.
+		retry: (failureCount, error) =>
+			!(error instanceof ApiError && (error.status === 400 || error.status === 404)) && failureCount < 3,
 	});
 }
 
@@ -287,6 +317,7 @@ export function useActivateAgentAuthRequest() {
 		onSuccess: (_data, variables) => {
 			qc.invalidateQueries({ queryKey: queryKeys.agents.pendingRuntime(variables.agentId) });
 			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+			qc.invalidateQueries({ queryKey: ["agents", "detail"] });
 		},
 	});
 }
@@ -311,6 +342,7 @@ export function useBindPersistentAgentAuthRequest() {
 		onSuccess: (_data, variables) => {
 			qc.invalidateQueries({ queryKey: queryKeys.agents.pendingRuntime(variables.agentId) });
 			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+			qc.invalidateQueries({ queryKey: ["agents", "detail"] });
 		},
 	});
 }
@@ -394,6 +426,7 @@ export function useAgentProfile(
 function invalidateOwnedAgentInventories(qc: ReturnType<typeof useQueryClient>) {
 	void qc.invalidateQueries({ queryKey: queryKeys.billing.all() });
 	void qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+	void qc.invalidateQueries({ queryKey: ["agents", "detail"] });
 	void qc.invalidateQueries({ queryKey: ["discovery", "owner-agents"] });
 }
 
@@ -421,6 +454,7 @@ async function invalidateAgentSurfaces(qc: ReturnType<typeof useQueryClient>) {
 	await Promise.all([
 		qc.invalidateQueries({ queryKey: queryKeys.billing.all() }),
 		qc.invalidateQueries({ queryKey: queryKeys.agents.list() }),
+		qc.invalidateQueries({ queryKey: ["agents", "detail"] }),
 		qc.invalidateQueries({ queryKey: queryKeys.profiles.all() }),
 		qc.invalidateQueries({ queryKey: queryKeys.connections.lists() }),
 		qc.invalidateQueries({ queryKey: queryKeys.connections.eligibilities() }),
@@ -439,21 +473,29 @@ export function useUpdateAgent(agentId: string, viewerId?: string) {
 		onSuccess: async (profile) => {
 			const queryKey = ownedInventoryKey(viewerId ?? profile.userId);
 			await qc.cancelQueries({ queryKey });
-			qc.setQueriesData<OwnerScopeAgent[]>({ queryKey }, (agents) =>
-				agents?.map((agent) =>
-					agent.agentId === profile.id
-						? {
-								...agent,
-								name: profile.name,
-								username: profile.username,
-								description: profile.description,
-								image: profile.image,
-								kind: profile.kind,
-								visibility: profile.visibility,
-								organizationId: profile.organizationId,
-							}
-						: agent,
-				),
+			qc.setQueriesData<InfiniteData<OwnedAgentsResponse>>(
+				{ queryKey },
+				(data) =>
+					data && {
+						...data,
+						pages: data.pages.map((page) => ({
+							...page,
+							agents: page.agents.map((agent) =>
+								agent.agentId === profile.id
+									? {
+											...agent,
+											name: profile.name,
+											username: profile.username,
+											description: profile.description,
+											image: profile.image,
+											kind: profile.kind,
+											visibility: profile.visibility,
+											organizationId: profile.organizationId,
+										}
+									: agent,
+							),
+						})),
+					},
 			);
 			await invalidateAgentSurfaces(qc);
 		},
@@ -468,8 +510,16 @@ export function useDeleteAgent(agentId: string, viewerId?: string) {
 		onSuccess: async ({ agentId: deletedAgentId, deletedChatIds }) => {
 			const queryKey = ownedInventoryKey(viewerId);
 			await Promise.all([qc.cancelQueries({ queryKey }), qc.cancelQueries({ queryKey: ["chats"] })]);
-			qc.setQueriesData<OwnerScopeAgent[]>({ queryKey }, (agents) =>
-				agents?.filter((agent) => agent.agentId !== deletedAgentId),
+			qc.setQueriesData<InfiniteData<OwnedAgentsResponse>>(
+				{ queryKey },
+				(data) =>
+					data && {
+						...data,
+						pages: data.pages.map((page) => ({
+							...page,
+							agents: page.agents.filter((agent) => agent.agentId !== deletedAgentId),
+						})),
+					},
 			);
 			const removedChats = new Set(deletedChatIds);
 			qc.setQueriesData<Chat[]>({ queryKey: queryKeys.chats.list() }, (chats) =>
@@ -625,6 +675,7 @@ export function useChatGrants(chatId: string | undefined) {
 					qc.removeQueries({ queryKey: queryKeys.chats.detail(chatId) });
 					void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 					void qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+					void qc.invalidateQueries({ queryKey: ["agents", "detail"] });
 				}
 
 				throw error;

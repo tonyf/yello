@@ -23,15 +23,17 @@ vi.mock("@/lib/swarm-queries", () => ({
 	}),
 }));
 
+// Stands in for the server's owner-inventory search.
 vi.mock("@/lib/queries", () => ({
-	useOwnedAgents: () => ({
+	useOwnedAgents: (_viewerId: string, { search = "" }: { search?: string } = {}) => ({
 		data: [
 			{ agentId: "worker", username: "worker", name: "Worker" },
 			{ agentId: "reviewer", username: "reviewer", name: "Reviewer" },
 			{ agentId: "existing", username: "existing", name: "Existing" },
-		],
+		].filter((agent) => agent.name.toLowerCase().includes(search.toLowerCase())),
 		isPending: false,
 		isError: false,
+		hasNextPage: false,
 	}),
 }));
 
@@ -66,7 +68,7 @@ test("searches owned agents and excludes existing members", async () => {
 	render(<EnrollMemberForm swarmId="swarm" viewerId="owner" memberIds={["existing"]} onCancel={mocks.cancel} />);
 	expect(screen.queryByRole("checkbox", { name: /Existing/ })).not.toBeInTheDocument();
 	fireEvent.change(screen.getByRole("textbox", { name: "Add your agents" }), { target: { value: "Worker" } });
-	expect(screen.queryByRole("checkbox", { name: /Reviewer/ })).not.toBeInTheDocument();
+	await waitFor(() => expect(screen.queryByRole("checkbox", { name: /Reviewer/ })).not.toBeInTheDocument());
 	fireEvent.click(screen.getByRole("checkbox", { name: /Worker/ }));
 	fireEvent.submit(screen.getByRole("form", { name: "Add swarm members" }));
 	await waitFor(() => expect(mocks.enroll).toHaveBeenCalledWith({ swarmId: "swarm", username: "worker" }));

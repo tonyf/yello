@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import type { Chat } from "@/components/agents/types";
 import { ChatList } from "@/components/chats/chat-list";
-import { useChatParticipantDirectory } from "@/components/chats/chat-participants";
+import { chatParticipantDirectory } from "@/components/chats/chat-participants";
 import { ChatThreadPanel } from "@/components/chats/chat-thread";
 import { PageEmpty } from "@/components/page-empty";
 import { PageHeader } from "@/components/page-header";
@@ -53,7 +53,7 @@ function ChatsPage() {
 
 	const activityCursors = useChatActivity(viewerId, chats);
 
-	const directory = useChatParticipantDirectory(chats, viewerId);
+	const directory = chatParticipantDirectory(chats, viewerId);
 	const presenceQuery = usePresenceSnapshots(directory.ownedIds);
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const hasAutoSelectedRef = useRef(false);
@@ -170,7 +170,7 @@ function ChatSelection({
 	selectedChat: Chat | null;
 	initialRulesOpen: boolean;
 	initialSenderAgentId?: string;
-	directory: ReturnType<typeof useChatParticipantDirectory>;
+	directory: ReturnType<typeof chatParticipantDirectory>;
 	selectChat: (id: string | null) => void;
 	setChatToDelete: (chat: Chat | null) => void;
 	presence: Map<string, NonNullable<ReturnType<typeof usePresenceSnapshots>["data"]>["snapshots"][number]>;

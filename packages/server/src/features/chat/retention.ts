@@ -6,7 +6,7 @@ import { withDeadline } from "@server/infra/abort";
 import { logger } from "@server/infra/logger";
 import { getS2Basin, isMissingS2Stream } from "@server/infra/s2";
 import { DirectionalLayout } from "@server/protocol/directional";
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, lte, sql } from "drizzle-orm";
 import { chatRetentionPolicy, type ChatRetentionPolicy } from "./retention-policy";
 
 const POLL_INTERVAL_MS = 30_000;
@@ -74,7 +74,8 @@ export async function processChatRetentions(signal = new AbortController().signa
 		const [job] = await db
 			.update(chatRetention)
 			.set({ leaseToken, nextCheckAt: new Date(Date.now() + LEASE_MS) })
-			.where(inArray(chatRetention.chatId, due))
+			// A scalar subquery runs once; IN lets the planner re-run it per row and claim many jobs.
+			.where(eq(chatRetention.chatId, sql`(${due})`))
 			.returning();
 
 		if (!job) break;

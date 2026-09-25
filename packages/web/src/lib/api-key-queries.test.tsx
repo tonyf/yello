@@ -45,6 +45,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe("API key queries", () => {
 	test("reveals a created key without waiting for the list refresh", async () => {
 		const { client, wrapper } = setup();
+		const otherViewer = queryKeys.apiKeys.list("00000000-0000-4000-8000-000000000003");
+		client.setQueryData(otherViewer, { keys: [] });
 		let listRequests = 0;
 		fetchMock.mockImplementation(async (_input, init) => {
 			if (init?.method === "POST") return json(created, 201);
@@ -55,7 +57,7 @@ describe("API key queries", () => {
 			return listRequests === 1 ? json({ keys: [] }) : new Promise<Response>(() => undefined);
 		});
 
-		const { result } = renderHook(() => ({ list: useApiKeys(viewerId), create: useCreateApiKey() }), {
+		const { result } = renderHook(() => ({ list: useApiKeys(viewerId), create: useCreateApiKey(viewerId) }), {
 			wrapper,
 		});
 
@@ -74,6 +76,8 @@ describe("API key queries", () => {
 		expect(client.getQueryState(queryKeys.apiKeys.list(viewerId))?.fetchStatus).toBe("fetching");
 		// The list shows the new key, without its secret, before the refresh lands.
 		expect(result.current.list.data).toEqual({ keys: [summary] });
+		// Another account's cached list never gains this viewer's key.
+		expect(client.getQueryData(otherViewer)).toEqual({ keys: [] });
 		client.clear();
 	});
 
@@ -81,7 +85,7 @@ describe("API key queries", () => {
 		const { client, wrapper } = setup();
 		client.setQueryData(queryKeys.apiKeys.list(viewerId), { keys: [summary] });
 		fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
-		const { result } = renderHook(() => useRevokeApiKey(), { wrapper });
+		const { result } = renderHook(() => useRevokeApiKey(viewerId), { wrapper });
 
 		await act(async () => {
 			await result.current.mutateAsync(summary.id);
@@ -99,7 +103,7 @@ describe("API key queries", () => {
 		const { client, wrapper } = setup();
 		client.setQueryData(queryKeys.apiKeys.list(viewerId), { keys: [summary] });
 		fetchMock.mockResolvedValue(json({ error: "api_key_not_found", message: "API key not found" }, 404));
-		const { result } = renderHook(() => useRevokeApiKey(), { wrapper });
+		const { result } = renderHook(() => useRevokeApiKey(viewerId), { wrapper });
 
 		await act(async () => {
 			await result.current.mutateAsync(summary.id);
@@ -112,7 +116,7 @@ describe("API key queries", () => {
 	test("still fails a revoke the server refuses", async () => {
 		const { wrapper } = setup();
 		fetchMock.mockResolvedValue(json({ error: "internal_error", message: "Something went wrong" }, 500));
-		const { result } = renderHook(() => useRevokeApiKey(), { wrapper });
+		const { result } = renderHook(() => useRevokeApiKey(viewerId), { wrapper });
 
 		await act(async () => {
 			await expect(result.current.mutateAsync(summary.id)).rejects.toMatchObject({ status: 500 });
@@ -132,7 +136,7 @@ describe("API key queries", () => {
 			return listRequests === 1 ? json({ keys: [summary, kept] }) : new Promise<Response>(() => undefined);
 		});
 
-		const { result } = renderHook(() => ({ list: useApiKeys(viewerId), revoke: useRevokeApiKey() }), {
+		const { result } = renderHook(() => ({ list: useApiKeys(viewerId), revoke: useRevokeApiKey(viewerId) }), {
 			wrapper,
 		});
 

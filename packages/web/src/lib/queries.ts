@@ -615,15 +615,16 @@ export function useApiKeys(viewerId: string | undefined) {
 	});
 }
 
-export function useCreateApiKey() {
+export function useCreateApiKey(viewerId: string | undefined) {
 	const qc = useQueryClient();
 
 	return useMutation({
 		mutationFn: (json: Parameters<(typeof api)["api-keys"]["$post"]>[0]["json"]) =>
 			parseApiResponse(api["api-keys"].$post({ json })),
-		// Show the new key in the list at once, without its secret, so a slow refresh can't leave it missing.
+		// Show the new key in this viewer's list at once, without its secret, so a slow refresh can't
+		// leave it missing. Only the exact list is touched, so another account's cached list never gains it.
 		onSuccess: ({ key: _secret, ...created }) => {
-			qc.setQueriesData<{ keys: Array<typeof created> }>({ queryKey: ["api-keys"] }, (list) =>
+			qc.setQueryData<{ keys: Array<typeof created> }>(queryKeys.apiKeys.list(viewerId), (list) =>
 				list ? { ...list, keys: [...list.keys, created] } : list,
 			);
 		},
@@ -635,7 +636,7 @@ export function useCreateApiKey() {
 	});
 }
 
-export function useRevokeApiKey() {
+export function useRevokeApiKey(viewerId: string | undefined) {
 	const qc = useQueryClient();
 
 	return useMutation({
@@ -650,7 +651,7 @@ export function useRevokeApiKey() {
 		// Drop the key from the list at once and refresh without awaiting, so a slow refetch
 		// can't hold the confirmation open after the key is already gone.
 		onSuccess: (_data, keyId) => {
-			qc.setQueriesData<{ keys: Array<{ id: string }> }>({ queryKey: ["api-keys"] }, (list) =>
+			qc.setQueryData<{ keys: Array<{ id: string }> }>(queryKeys.apiKeys.list(viewerId), (list) =>
 				list ? { ...list, keys: list.keys.filter(({ id }) => id !== keyId) } : list,
 			);
 			void qc.invalidateQueries({ queryKey: ["api-keys"] });

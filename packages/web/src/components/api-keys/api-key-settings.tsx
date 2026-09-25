@@ -130,8 +130,8 @@ export function ApiKeySettings() {
 					)}
 				</CardContent>
 			</Card>
-			<CreateApiKeyDialog open={creating} onOpenChange={setCreating} />
-			<RevokeApiKeyDialog apiKey={revoking} onClose={() => setRevoking(null)} />
+			<CreateApiKeyDialog viewerId={session?.user.id} open={creating} onOpenChange={setCreating} />
+			<RevokeApiKeyDialog viewerId={session?.user.id} apiKey={revoking} onClose={() => setRevoking(null)} />
 		</>
 	);
 }
@@ -193,10 +193,18 @@ function KeyRowSkeleton() {
 	);
 }
 
-function CreateApiKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function CreateApiKeyDialog({
+	viewerId,
+	open,
+	onOpenChange,
+}: {
+	viewerId: string | undefined;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+}) {
 	const id = useId();
 	const organizations = useOrganizations(open);
-	const create = useCreateApiKey();
+	const create = useCreateApiKey(viewerId);
 	const [name, setName] = useState("");
 	const [scopes, setScopes] = useState<ApiKeyScope[]>([]);
 	const [organizationId, setOrganizationId] = useState(PERSONAL);
@@ -402,8 +410,16 @@ function CreationError({ error }: { error: Error }) {
 	);
 }
 
-function RevokeApiKeyDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: () => void }) {
-	const revoke = useRevokeApiKey();
+function RevokeApiKeyDialog({
+	viewerId,
+	apiKey,
+	onClose,
+}: {
+	viewerId: string | undefined;
+	apiKey: ApiKey | null;
+	onClose: () => void;
+}) {
+	const revoke = useRevokeApiKey(viewerId);
 
 	return (
 		<AlertDialog open={!!apiKey} onOpenChange={(open) => !open && onClose()}>

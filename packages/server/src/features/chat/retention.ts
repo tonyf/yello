@@ -5,7 +5,7 @@ import { withDeadline } from "@server/infra/abort";
 import { logger } from "@server/infra/logger";
 import { getS2Basin, isMissingS2Stream } from "@server/infra/s2";
 import { DirectionalLayout } from "@server/protocol/directional";
-import { asc, eq, lte } from "drizzle-orm";
+import { and, asc, eq, lte } from "drizzle-orm";
 import { chatRetentionPolicy, type ChatRetentionPolicy } from "./retention-policy";
 
 const POLL_INTERVAL_MS = 30_000;
@@ -13,6 +13,11 @@ const POLL_INTERVAL_MS = 30_000;
 const RECHECK_INTERVAL_MS = 5 * 60_000;
 
 const BATCH_SIZE = 25;
+
+const RECONFIGURE_DEADLINE_MS = 15_000;
+
+// Outlasts the reconfiguration deadline so a slow job is not claimed twice.
+const LEASE_MS = 60_000;
 
 /** Existing streams keep their creation-time config until explicitly updated.
  * Never recreate a missing stream: it would invalidate sequence identities.
@@ -46,15 +51,17 @@ export async function configureChatRetention(
 	if (failed) throw failed.reason;
 }
 
-/** Row locks serialize a chat's updates across replicas; failures retain their
- * queue position and never turn an unknown subscription into a free plan.
+/** A short claim transaction leases each job, so billing and storage calls never hold a
+ * connection or row lock. Another replica skips the job until the lease expires. Completion
+ * applies only while the lease is current, so a trigger re-enqueue during the work wins.
+ * Failures back off and never turn an unknown subscription into a free plan.
  */
 export async function processChatRetentions(signal = new AbortController().signal): Promise<number> {
 	let processed = 0;
 
 	while (processed < BATCH_SIZE && !signal.aborted) {
-		const found = await db.transaction(async (tx) => {
-			const [job] = await tx
+		const job = await db.transaction(async (tx) => {
+			const [due] = await tx
 				.select()
 				.from(chatRetention)
 				.where(lte(chatRetention.nextCheckAt, new Date()))
@@ -62,43 +69,48 @@ export async function processChatRetentions(signal = new AbortController().signa
 				.limit(1)
 				.for("update", { skipLocked: true });
 
-			if (!job) return false;
+			if (!due) return undefined;
+			const lease = new Date(Date.now() + LEASE_MS);
+			await tx.update(chatRetention).set({ nextCheckAt: lease }).where(eq(chatRetention.chatId, due.chatId));
 
-			try {
-				const chat = await tx.query.chat.findFirst({
-					where: { id: { eq: job.chatId } },
-					columns: { storage: true },
-					with: {
-						agentA: { columns: { userId: true, organizationId: true } },
-						agentB: { columns: { userId: true, organizationId: true } },
-					},
-				});
-
-				if (!chat) return false;
-				await withDeadline(15_000, signal, async (deadline) => {
-					const policy = await chatRetentionPolicy([chat.agentA, chat.agentB], deadline);
-					await configureChatRetention(getS2Basin(), DirectionalLayout.parse(chat.storage), policy, deadline);
-				});
-				await tx
-					.update(chatRetention)
-					.set({ attempts: 0, nextCheckAt: new Date(Date.now() + RECHECK_INTERVAL_MS) })
-					.where(eq(chatRetention.chatId, job.chatId));
-			} catch (error) {
-				if (signal.aborted) throw error;
-				const attempts = job.attempts + 1;
-				const delay = Math.min(RECHECK_INTERVAL_MS, POLL_INTERVAL_MS * 2 ** Math.min(attempts - 1, 4));
-				await tx
-					.update(chatRetention)
-					.set({ attempts, nextCheckAt: new Date(Date.now() + delay) })
-					.where(eq(chatRetention.chatId, job.chatId));
-				logger.warn("Chat retention update will retry", { chatId: job.chatId, attempts, error: String(error) });
-			}
-
-			return true;
+			return { ...due, lease };
 		});
 
-		if (!found) break;
+		if (!job) break;
 		processed++;
+		const leased = and(eq(chatRetention.chatId, job.chatId), eq(chatRetention.nextCheckAt, job.lease));
+
+		try {
+			const chat = await db.query.chat.findFirst({
+				where: { id: { eq: job.chatId } },
+				columns: { storage: true },
+				with: {
+					agentA: { columns: { userId: true, organizationId: true } },
+					agentB: { columns: { userId: true, organizationId: true } },
+				},
+			});
+
+			// A deleted chat cascades its job.
+			if (!chat) continue;
+			await withDeadline(RECONFIGURE_DEADLINE_MS, signal, async (deadline) => {
+				const policy = await chatRetentionPolicy([chat.agentA, chat.agentB], deadline);
+				await configureChatRetention(getS2Basin(), DirectionalLayout.parse(chat.storage), policy, deadline);
+			});
+			await db
+				.update(chatRetention)
+				.set({ attempts: 0, nextCheckAt: new Date(Date.now() + RECHECK_INTERVAL_MS) })
+				.where(leased);
+		} catch (error) {
+			// An aborted worker leaves the lease to expire.
+			if (signal.aborted) throw error;
+			const attempts = job.attempts + 1;
+			const delay = Math.min(RECHECK_INTERVAL_MS, POLL_INTERVAL_MS * 2 ** Math.min(attempts - 1, 4));
+			await db
+				.update(chatRetention)
+				.set({ attempts, nextCheckAt: new Date(Date.now() + delay) })
+				.where(leased);
+			logger.warn("Chat retention update will retry", { chatId: job.chatId, attempts, error: String(error) });
+		}
 	}
 
 	return processed;

@@ -183,6 +183,34 @@ describe("durable retention reconciliation", () => {
 			await stop();
 		}
 	});
+	it("leases work so slow storage never holds the database", async () => {
+		const storage = Promise.withResolvers<{ retentionPolicy: { ageSecs: number } }>();
+		provider.getConfig.mockReturnValueOnce(storage.promise);
+		const running = processChatRetentions();
+		await vi.waitFor(() => expect(provider.getConfig).toHaveBeenCalled());
+
+		const [leased] = await db.select().from(s.chatRetention);
+		expect(leased.nextCheckAt.getTime()).toBeGreaterThan(Date.now());
+		expect(await processChatRetentions()).toBe(0);
+
+		storage.resolve({ retentionPolicy: { ageSecs: 604800 } });
+		expect(await running).toBe(1);
+		const [done] = await db.select().from(s.chatRetention);
+		expect(done.attempts).toBe(0);
+		expect(done.nextCheckAt.getTime()).toBeGreaterThan(Date.now() + 60_000);
+	});
+	it("keeps a re-enqueue that lands during reconfiguration", async () => {
+		const storage = Promise.withResolvers<{ retentionPolicy: { ageSecs: number } }>();
+		provider.getConfig.mockReturnValueOnce(storage.promise);
+		const running = processChatRetentions();
+		await vi.waitFor(() => expect(provider.getConfig).toHaveBeenCalled());
+		await db.update(s.chat).set({ storage: layout }).where(eq(s.chat.id, chatId));
+
+		storage.resolve({ retentionPolicy: { ageSecs: 604800 } });
+		// The stale completion leaves the re-enqueued job due, so the same drain processes it again.
+		expect(await running).toBe(2);
+		expect(provider.getConfig).toHaveBeenCalledTimes(4);
+	});
 	it("removes queued work with its chat", async () => {
 		await db.delete(s.chat).where(eq(s.chat.id, chatId));
 		expect(await db.select().from(s.chatRetention)).toHaveLength(0);

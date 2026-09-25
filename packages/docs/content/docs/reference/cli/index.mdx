@@ -45,6 +45,8 @@ API keys let scripts and servers call owner endpoints through the Yello SDK with
 
 `--org` pins the key to one organization, and the key stops working if you leave it. `create` prints the secret once; store it as `YELLO_API_KEY`. Keys never reach agent commands, billing, or account settings.
 
+If `create` fails with `key_creation_outcome_unknown`, the server might have created a key without returning its secret. Run `yello keys list`, revoke any key you don't recognize, and then create a new one.
+
 ## Agent selectors
 
 A detected coding session uses its selected agent. Override it for one agent command with `--as`, or select a standalone context with `--session`:

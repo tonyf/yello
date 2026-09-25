@@ -28,7 +28,15 @@ async function throwResponse(response: Response, fallback: string): Promise<neve
 		.object({ message: z.string().optional().catch(undefined), error: z.string().optional().catch(undefined) })
 		.safeParse(details).data;
 
-	throw new CliError(body?.message || fallback, body?.error || `http_${response.status}`, response.status, details);
+	// Routes send either a machine code or a sentence in `error`, as the agent API client also handles.
+	const machineCode = body?.error && /^[a-z][a-z0-9_]*$/.test(body.error) ? body.error : undefined;
+
+	throw new CliError(
+		body?.message || (machineCode ? undefined : body?.error) || fallback,
+		machineCode || `http_${response.status}`,
+		response.status,
+		details,
+	);
 }
 
 function humanHeaders(storage: FileHumanCredentialStorage, serverUrl: string): HeadersInit {
@@ -61,7 +69,15 @@ export async function humanRequest(
 	if (body !== undefined) init.body = JSON.stringify(body);
 	const response = await requestWithTimeout(`${serverUrl}${path}`, init);
 
-	if (!response.ok) await throwResponse(response, "Unable to update or inspect agent sharing.");
+	// The saved token expired or was revoked; recovery is the same as having no session.
+	if (response.status === 401)
+		throw new CliError(
+			"The saved human session is no longer valid. Run `yello login`, then retry.",
+			"missing_human_session",
+			401,
+		);
+
+	if (!response.ok) await throwResponse(response, `${method} ${path} failed with HTTP ${response.status}.`);
 
 	return response;
 }

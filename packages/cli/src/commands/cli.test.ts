@@ -2983,6 +2983,80 @@ describe("keys commands", () => {
 		expect(called).toBe(false);
 	});
 
+	test("create reports invalid names and organizations as argument errors", async () => {
+		let called = false;
+
+		const env = await signedIn(() => {
+			called = true;
+
+			return new Response();
+		});
+
+		for (const args of [
+			["--name", "n".repeat(33)],
+			["--name", "CI", "--org", "not-a-uuid"],
+		]) {
+			const result = await runCli(["keys", "create", ...args, "--scope", "agents:read"], env);
+			expect(result.exitCode).toBe(1);
+			expect(JSON.parse(result.stderr).error).toMatchObject({ code: "invalid_arguments" });
+		}
+
+		expect(called).toBe(false);
+	});
+
+	test("create reports an unreadable success as an unknown outcome and a server error as-is", async () => {
+		let status = 201;
+
+		const env = await signedIn(() =>
+			status === 201
+				? new Response("<html>proxy</html>", { status })
+				: Response.json({ error: "Organization not found" }, { status }),
+		);
+
+		const args = ["keys", "create", "--name", "CI", "--scope", "agents:read"];
+
+		const lost = await runCli(args, env);
+		expect(JSON.parse(lost.stderr).error).toMatchObject({ code: "key_creation_outcome_unknown" });
+
+		status = 504;
+		const gateway = await runCli(args, env);
+		expect(JSON.parse(gateway.stderr).error).toMatchObject({ code: "key_creation_outcome_unknown" });
+
+		status = 404;
+		const refused = await runCli(args, env);
+		expect(JSON.parse(refused.stderr).error).toMatchObject({ code: "http_404", message: "Organization not found" });
+	});
+
+	test("an expired human session asks for yello login", async () => {
+		const env = await signedIn(() => Response.json({ error: "Unauthorized" }, { status: 401 }));
+
+		const result = await runCli(["keys", "list"], env);
+
+		expect(JSON.parse(result.stderr).error).toMatchObject({ code: "missing_human_session", status: 401 });
+		expect(result.stderr).toContain("yello login");
+	});
+
+	test("pretty output keeps key names to one inert line", async () => {
+		const name = "evil\u001b[2J\nforged row‮";
+
+		const env = await signedIn((request) =>
+			request.method === "POST"
+				? Response.json({ ...summary, name, key: `yello_${"k".repeat(64)}` }, { status: 201 })
+				: Response.json({ keys: [{ ...summary, name }] }),
+		);
+
+		const listed = await runCli(["keys", "list", "--pretty"], env);
+		expect(listed.exitCode, listed.stderr).toBe(0);
+		expect(listed.stdout).toContain("evil forged row");
+		expect(listed.stdout).not.toContain("\u001b[2J");
+		expect(listed.stdout).not.toContain("‮");
+
+		const created = await runCli(["keys", "create", "--name", "CI", "--scope", "agents:read", "--pretty"], env);
+		expect(created.exitCode, created.stderr).toBe(0);
+		expect(created.stdout).toContain(`yello_${"k".repeat(64)}`);
+		expect(created.stdout).not.toContain("\u001b[2J");
+	});
+
 	test("list and revoke use the key management routes", async () => {
 		const requests: string[] = [];
 

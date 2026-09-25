@@ -4,10 +4,14 @@ import { define } from "gunshi";
 import { z } from "zod";
 import { defineGroup } from "@/commands/group";
 import { boundedNumber } from "@/lib/args";
-import { bold, dim } from "@/lib/format";
+import { bold, dim, terminalSafeText } from "@/lib/format";
 import { humanRequest } from "@/lib/human-agent-bootstrap";
-import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
+import { CliError, prettyArg, printSuccess, printTextLine } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
+
+// Key names are user text; keep them to one line with no terminal control sequences.
+const label = (key: { id: string; name: string | null }) =>
+	terminalSafeText((key.name ?? key.id).replace(/\r\n?|\n|\u2028|\u2029/g, " "));
 
 const create = define({
 	name: "create",
@@ -34,19 +38,37 @@ const create = define({
 		if (!scopes.success)
 			throw new CliError(`Unknown scope. Valid scopes: ${API_KEY_SCOPES.join(", ")}.`, "invalid_arguments");
 
-		const body = CreateApiKeyBody.parse({
+		const body = CreateApiKeyBody.safeParse({
 			name: values.name,
 			scopes: scopes.data,
 			organizationId: values.org ?? null,
 			expiresInDays: values["expires-in-days"] ?? null,
 		});
 
+		if (!body.success) throw new CliError(z.prettifyError(body.error), "invalid_arguments");
+
 		const serverUrl = getServerUrl();
-		const created = CreatedApiKey.parse(await (await humanRequest(serverUrl, "/api/api-keys", "POST", body)).json());
+		let created: z.infer<typeof CreatedApiKey>;
+
+		try {
+			const response = await humanRequest(serverUrl, "/api/api-keys", "POST", body.data);
+			created = CreatedApiKey.parse(await response.json());
+		} catch (error) {
+			// Only a refusal (4xx) or a failure before dispatch proves no key exists. A timeout,
+			// lost connection, 5xx, or unreadable success may hide a key the server created.
+			if (error instanceof CliError && error.code !== "request_timeout" && (error.status ?? 0) < 500) throw error;
+			throw new CliError(
+				"Key creation outcome unknown: the server may have created a key whose secret was never shown. Run `yello keys list` and revoke any key you don't recognize, then retry.",
+				"key_creation_outcome_unknown",
+				undefined,
+				error,
+			);
+		}
 
 		if (!values.pretty) return printSuccess("keys.create", created, { serverUrl });
-		console.log(`${bold(created.name ?? created.id)} · ${created.scopes.join(", ")}`);
-		console.log(created.key);
+		console.log(`${bold(label(created))} · ${created.scopes.join(", ")}`);
+		// Written straight to stdout so console instrumentation never records the secret.
+		await printTextLine(created.key);
 		console.log(dim("Store this key now; Yello cannot show it again. Use it as YELLO_API_KEY."));
 	},
 });
@@ -68,7 +90,7 @@ const list = define({
 		}
 
 		for (const key of keys) {
-			console.log(`${bold(key.name ?? key.id)} ${key.start ?? ""}… · ${key.scopes.join(", ")}`);
+			console.log(`${bold(label(key))} ${key.start ?? ""}… · ${key.scopes.join(", ")}`);
 			console.log(
 				dim(
 					`  id: ${key.id} · ${key.organizationId ? `org: ${key.organizationId}` : "personal"} · last used: ${key.lastUsedAt ?? "never"} · expires: ${key.expiresAt ?? "never"}`,

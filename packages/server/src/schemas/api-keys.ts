@@ -14,7 +14,9 @@ export const CreateApiKeyBody = z.strictObject({
 
 export const ApiKeyParams = z.strictObject({ keyId: z.uuid() });
 
-export const ApiKeySummary = z.strictObject({
+// Response shapes are plain objects: an installed CLI or SDK parses them, so a field a newer
+// server adds must be dropped rather than rejected.
+export const ApiKeySummary = z.object({
 	id: z.uuid(),
 	name: z.string().nullable(),
 	start: z.string().nullable(),
@@ -27,4 +29,4 @@ export const ApiKeySummary = z.strictObject({
 
 export const CreatedApiKey = ApiKeySummary.extend({ key: z.string() });
 
-export const ApiKeyListResponse = z.strictObject({ keys: z.array(ApiKeySummary) });
+export const ApiKeyListResponse = z.object({ keys: z.array(ApiKeySummary) });

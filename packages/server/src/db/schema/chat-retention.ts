@@ -8,7 +8,7 @@ export const chatRetention = pgTable(
 		chatId: uuid()
 			.primaryKey()
 			.references(() => chat.id, { onDelete: "cascade" }),
-		nextCheckAt: timestamp().defaultNow().notNull(),
+		nextCheckAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 		attempts: integer().default(0).notNull(),
 	},
 	(table) => [index("chat_retention_nextCheckAt_idx").on(table.nextCheckAt)],

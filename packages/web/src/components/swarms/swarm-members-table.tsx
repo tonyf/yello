@@ -27,13 +27,17 @@ export function SwarmMembersTable({
 }) {
 	const presence = usePresenceSnapshots(members.filter((m) => m.status === "active").map((m) => m.agentProfileId));
 
+	// One lookup per render: large swarms receive frequent presence updates.
+	const statuses = new Map(
+		presence.data?.available && !presence.isError
+			? presence.data.snapshots.map((snapshot) => [snapshot.agentId, snapshot.status])
+			: [],
+	);
+
 	return (
 		<ul className="flex flex-col divide-y">
 			{members.map((member) => {
-				const status =
-					presence.data?.available && !presence.isError
-						? (presence.data.snapshots.find((s) => s.agentId === member.agentProfileId)?.status ?? "unknown")
-						: "unknown";
+				const status = statuses.get(member.agentProfileId) ?? "unknown";
 
 				return (
 					<li key={member.agentProfileId} className="flex items-start gap-3 py-4">

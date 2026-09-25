@@ -439,8 +439,12 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		expect(await names("?username=researcher")).toMatchObject({ usernames: ["researcher"] });
 		expect(await names("?kind=ephemeral")).toMatchObject({ usernames: [] });
 		expect((await request("GET", undefined, { path: "?cursor=not-a-cursor" })).status).toBe(400);
-		const impossible = Buffer.from(JSON.stringify(["2026-99-99T99:99:99.999999", profileId])).toString("base64url");
-		expect((await request("GET", undefined, { path: `?cursor=${impossible}` })).status).toBe(400);
+
+		for (const at of ["2026-99-99T99:99:99.999999", "0000-01-01T00:00:00.000000"]) {
+			const impossible = Buffer.from(JSON.stringify([at, profileId])).toString("base64url");
+			expect((await request("GET", undefined, { path: `?cursor=${impossible}` })).status).toBe(400);
+		}
+
 		expect((await request("GET", undefined, { path: "?pageSize=101" })).status).toBe(400);
 	});
 	it("reads one live owned agent", async () => {

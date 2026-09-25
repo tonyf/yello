@@ -49,10 +49,15 @@ const OwnedAgentsCursor = z
 				.string()
 				.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$/)
 				// Only a real calendar time reaches the SQL cast; an impossible one would fail there.
+				// Postgres has no year zero, which JavaScript dates accept.
 				.refine((at) => {
 					const time = new Date(`${at.slice(0, 19)}Z`);
 
-					return !Number.isNaN(time.getTime()) && time.toISOString().slice(0, 19) === at.slice(0, 19);
+					return (
+						!at.startsWith("0000") &&
+						!Number.isNaN(time.getTime()) &&
+						time.toISOString().slice(0, 19) === at.slice(0, 19)
+					);
 				}),
 			z.uuid(),
 		]),

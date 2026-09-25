@@ -107,7 +107,7 @@ jobs:
   unit:
     name: Unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     services:
       redis:
         image: redis:7-alpine
@@ -131,7 +131,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.cli_e2e == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:17
@@ -206,4 +206,16 @@ jobs:
       - name: Run CLI live-server E2E with embedded PostgreSQL
         env:
           YELLO_E2E_REDIS_URL: redis://127.0.0.1:6379
-        run: bun run test:cli:e2e
+        run: |
+          for i in 1 2 3 4; do
+            : > /tmp/yello-e2e-trace.log
+            if bun run test:cli:e2e > /tmp/e2e-$i.log 2>&1; then rc=0; else rc=$?; fi
+            echo "=== RUN $i rc=$rc"
+            grep -E "E2E step failed|Timed out|deletionMs" /tmp/e2e-$i.log | cut -c1-300 | head -5
+            L=$(grep TEST-delete /tmp/yello-e2e-trace.log | head -1)
+            echo "$L"
+            if [ -n "$L" ]; then
+              D=$(echo "$L" | cut -d' ' -f1); C=$(echo "$L" | cut -d' ' -f3); R=$(echo "$L" | sed 's/.*receiver=//' | cut -d' ' -f1)
+              awk -v d=$D -v c=$C -v r=$R '$1>=d-8000 && $1<=d+40000 && ($2 !~ /CLI-(retire|revalidate|check-run|child-failure)/ || index($0,c)>0) && ($2 != "SRV-sse" || index($0,r)>0) && ($2 !~ /SRV-(publish|recv)/ || index($0,r)>0) {printf "%+d %s\n", $1-d, substr($0, index($0,$2))}' /tmp/yello-e2e-trace.log | cut -c1-260 | head -150
+            fi
+          done

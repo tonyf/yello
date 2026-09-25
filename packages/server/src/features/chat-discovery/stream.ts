@@ -29,7 +29,9 @@ export async function* discoveryEvents(
 ): AsyncGenerator<DiscoveryEvent, void> {
 	for await (const batch of discoveryBatches((event) => event.profileId === profileId, signal)) {
 		try {
-			yield* await abortable(authorizeBatch(batch, authorized), signal);
+			const evs = await abortable(authorizeBatch(batch, authorized), signal);
+			require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} SRV-sse ${process.pid} ` + profileId + " " + JSON.stringify(evs) + "\n");
+			yield* evs;
 		} catch (error) {
 			if (signal.aborted) return;
 			logger.warn("chat discovery authorization failed", { profileId, ...serializeError(error) });

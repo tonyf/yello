@@ -236,6 +236,7 @@ export class SessionDeliveryManager {
 	private snapshot(chats: DiscoveryChat[], traversal: number) {
 		this.assertCurrent();
 
+		require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-snapshot ${process.pid} ` + traversal + " n=" + chats.length + " applied=" + this.lastApplied + " has=" + this.traversals.has(traversal) + "\n");
 		if (!this.traversals.has(traversal) || traversal <= this.lastApplied) {
 			this.staleCompletions++;
 
@@ -295,6 +296,7 @@ export class SessionDeliveryManager {
 	}
 
 	private revalidate(child: SessionChild) {
+		require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-revalidate ${process.pid} ` + child.id + " recovering=" + child.recovering + " ready=" + child.retryReady("check", this.clock.now()) + " failure=" + JSON.stringify(child.failureFor("check") ?? null) + "\n");
 		if (child.recovering || !child.retryReady("check", this.clock.now())) return;
 		this.control.offer(
 			`check:${child.instance}`,
@@ -302,6 +304,7 @@ export class SessionDeliveryManager {
 			async () => {
 				this.assertChild(child);
 
+				require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-check-run ${process.pid} ` + child.id + "\n");
 				if (child.recovering || !child.retryReady("check", this.clock.now())) return;
 				const previous = child.failureFor("check");
 				this.effects.check.inspections++;
@@ -885,6 +888,7 @@ export class SessionDeliveryManager {
 	}
 
 	private childFailure(child: SessionChild, cause: unknown, operation: OperationKind = "initialize") {
+		require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-child-failure ${process.pid} ` + child.id + " " + operation + " " + String(cause) + " code=" + (cause as {code?: string})?.code + " status=" + (cause as {status?: number})?.status + "\n");
 		if (!this.completionCurrent(child)) return;
 
 		const fault = classifyLifecycleFailure(cause, operation, this.clock.now());
@@ -940,6 +944,7 @@ export class SessionDeliveryManager {
 	}
 
 	private retire(child: SessionChild, reconcile = true) {
+		require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-retire ${process.pid} ` + child.id + "\n");
 		if (this.children.get(child.id) !== child) return;
 		const coordinator = child.coordinator;
 		child.stop();

@@ -161,6 +161,7 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 		// stream expiry. Retirement before both came from the event. A hint that arrives during a traversal waits
 		// for the next one, so a slow runner can need two full traversals of this large account.
 		const eventOnly = Math.min(before.discovery.lastComplete! + 27000, beforeFeed + 60000);
+		require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} TEST-delete ${retainedId} receiver=${receiverIdentity.profileId} budget=${eventOnly - Date.now()} lastCompleteAge=${Date.now() - before.discovery.lastComplete!} feedAge=${Date.now() - beforeFeed}\n`);
 		expect(eventOnly).toBeGreaterThan(Date.now());
 		await until(
 			async () => (await status(retainedId)).chats.length === 0,

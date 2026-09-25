@@ -31,6 +31,7 @@ let publishing = false;
 
 /** Committed chat writes never wait for advisory Redis delivery. One bounded queue shares one in-flight publication. */
 export function publishDiscoveryInvalidation(event: DiscoveryInvalidation) {
+	require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} SRV-publish ${process.pid} ` + JSON.stringify(event) + "\n");
 	notify(event);
 
 	if (!getRedisClient()) return;
@@ -69,6 +70,7 @@ function ensureSubscriber() {
 	subscription = Promise.resolve()
 		.then(() =>
 			subscriber.subscribe(channel, (value) => {
+				require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} SRV-recv ${process.pid} ` + value + "\n");
 				try {
 					notify(Invalidation.parse(JSON.parse(value)));
 				} catch {

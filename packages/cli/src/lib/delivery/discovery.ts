@@ -85,15 +85,19 @@ export class ChatDiscovery {
 		// Bound resync bursts (including stale membership repeatedly rediscovered after retirement).
 		this.nextTraversal = this.clock.now() + 100;
 		const traversal = ++this.traversal;
+		require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-trav-start ${process.pid} ` + traversal + "\n");
 		this.options.traversalStarted?.(traversal);
 
 		try {
-			this.options.snapshot(await this.traverse(), traversal);
+			const got = await this.traverse();
+			require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-trav-end ${process.pid} ` + traversal + " n=" + got.length + "\n");
+			this.options.snapshot(got, traversal);
 			this.lastComplete = this.clock.wallNow?.() ?? Date.now();
 			this.retryAt = 0;
 			this.pollState = "ready";
 			this.nextPoll = this.clock.now() + (this.options.intervalMs ?? 30000) * (0.9 + Math.random() * 0.2);
 		} catch (error) {
+			require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-trav-fail ${process.pid} ` + String(error) + "\n");
 			this.failed(error, "snapshot");
 			this.retryAt = this.clock.now() + 5000;
 			this.nextPoll = this.retryAt;
@@ -127,6 +131,7 @@ export class ChatDiscovery {
 	}
 
 	private event(event: DiscoveryEvent) {
+		require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-event ${process.pid} ` + JSON.stringify(event) + "\n");
 		this.feedState = "ready";
 		this.options.changed?.();
 
@@ -151,10 +156,12 @@ export class ChatDiscovery {
 				}
 			} catch (error) {
 				failed = error;
+				require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-feed-err ${process.pid} ` + String(error) + "\n");
 				this.failed(error, "feed");
 			}
 
 			if (signal.aborted) break;
+			require("node:fs").appendFileSync("/tmp/yello-e2e-trace.log", `${Date.now()} CLI-feed-end ${process.pid} ` + "\n");
 			this.reconcile();
 			await clockDelay(this.clock, failed ? streamRetryDelay(failed, ++failures) : 250, signal);
 		}

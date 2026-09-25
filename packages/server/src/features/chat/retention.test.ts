@@ -190,6 +190,7 @@ describe("durable retention reconciliation", () => {
 		await vi.waitFor(() => expect(provider.getConfig).toHaveBeenCalled());
 
 		const [leased] = await db.select().from(s.chatRetention);
+		expect(leased.leaseToken).not.toBeNull();
 		expect(leased.nextCheckAt.getTime()).toBeGreaterThan(Date.now());
 		expect(await processChatRetentions()).toBe(0);
 
@@ -197,6 +198,7 @@ describe("durable retention reconciliation", () => {
 		expect(await running).toBe(1);
 		const [done] = await db.select().from(s.chatRetention);
 		expect(done.attempts).toBe(0);
+		expect(done.leaseToken).toBeNull();
 		expect(done.nextCheckAt.getTime()).toBeGreaterThan(Date.now() + 60_000);
 	});
 	it("keeps a re-enqueue that lands during reconfiguration", async () => {
@@ -210,6 +212,18 @@ describe("durable retention reconciliation", () => {
 		// The stale completion leaves the re-enqueued job due, so the same drain processes it again.
 		expect(await running).toBe(2);
 		expect(provider.getConfig).toHaveBeenCalledTimes(4);
+	});
+	it("keeps a re-enqueue that lands before a failed attempt backs off", async () => {
+		const storage = Promise.withResolvers<never>();
+		provider.getConfig.mockReturnValueOnce(storage.promise);
+		const running = processChatRetentions();
+		await vi.waitFor(() => expect(provider.getConfig).toHaveBeenCalled());
+		await db.update(s.chat).set({ storage: layout }).where(eq(s.chat.id, chatId));
+
+		storage.reject(new Error("S2 unavailable"));
+		expect(await running).toBe(2);
+		const [job] = await db.select().from(s.chatRetention);
+		expect(job.attempts).toBe(0);
 	});
 	it("removes queued work with its chat", async () => {
 		await db.delete(s.chat).where(eq(s.chat.id, chatId));

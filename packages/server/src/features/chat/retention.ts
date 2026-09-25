@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { type S2Basin } from "@s2-dev/streamstore";
 import { db } from "@server/db";
 import { chatRetention } from "@server/db/schema";
@@ -5,7 +6,7 @@ import { withDeadline } from "@server/infra/abort";
 import { logger } from "@server/infra/logger";
 import { getS2Basin, isMissingS2Stream } from "@server/infra/s2";
 import { DirectionalLayout } from "@server/protocol/directional";
-import { and, asc, eq, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import { chatRetentionPolicy, type ChatRetentionPolicy } from "./retention-policy";
 
 const POLL_INTERVAL_MS = 30_000;
@@ -51,34 +52,34 @@ export async function configureChatRetention(
 	if (failed) throw failed.reason;
 }
 
-/** A short claim transaction leases each job, so billing and storage calls never hold a
- * connection or row lock. Another replica skips the job until the lease expires. Completion
- * applies only while the lease is current, so a trigger re-enqueue during the work wins.
+/** One statement claims each job with a fresh lease token, so billing and storage calls never
+ * hold a connection or row lock. Another replica skips the job until the lease expires.
+ * Completion applies only while the token is current; a trigger re-enqueue clears it and wins.
  * Failures back off and never turn an unknown subscription into a free plan.
  */
 export async function processChatRetentions(signal = new AbortController().signal): Promise<number> {
 	let processed = 0;
 
 	while (processed < BATCH_SIZE && !signal.aborted) {
-		const job = await db.transaction(async (tx) => {
-			const [due] = await tx
-				.select()
-				.from(chatRetention)
-				.where(lte(chatRetention.nextCheckAt, new Date()))
-				.orderBy(asc(chatRetention.nextCheckAt), asc(chatRetention.chatId))
-				.limit(1)
-				.for("update", { skipLocked: true });
+		const leaseToken = randomUUID();
 
-			if (!due) return undefined;
-			const lease = new Date(Date.now() + LEASE_MS);
-			await tx.update(chatRetention).set({ nextCheckAt: lease }).where(eq(chatRetention.chatId, due.chatId));
+		const due = db
+			.select({ chatId: chatRetention.chatId })
+			.from(chatRetention)
+			.where(lte(chatRetention.nextCheckAt, new Date()))
+			.orderBy(asc(chatRetention.nextCheckAt), asc(chatRetention.chatId))
+			.limit(1)
+			.for("update", { skipLocked: true });
 
-			return { ...due, lease };
-		});
+		const [job] = await db
+			.update(chatRetention)
+			.set({ leaseToken, nextCheckAt: new Date(Date.now() + LEASE_MS) })
+			.where(inArray(chatRetention.chatId, due))
+			.returning();
 
 		if (!job) break;
 		processed++;
-		const leased = and(eq(chatRetention.chatId, job.chatId), eq(chatRetention.nextCheckAt, job.lease));
+		const leased = and(eq(chatRetention.chatId, job.chatId), eq(chatRetention.leaseToken, leaseToken));
 
 		try {
 			const chat = await db.query.chat.findFirst({
@@ -98,7 +99,7 @@ export async function processChatRetentions(signal = new AbortController().signa
 			});
 			await db
 				.update(chatRetention)
-				.set({ attempts: 0, nextCheckAt: new Date(Date.now() + RECHECK_INTERVAL_MS) })
+				.set({ attempts: 0, leaseToken: null, nextCheckAt: new Date(Date.now() + RECHECK_INTERVAL_MS) })
 				.where(leased);
 		} catch (error) {
 			// An aborted worker leaves the lease to expire.
@@ -107,7 +108,7 @@ export async function processChatRetentions(signal = new AbortController().signa
 			const delay = Math.min(RECHECK_INTERVAL_MS, POLL_INTERVAL_MS * 2 ** Math.min(attempts - 1, 4));
 			await db
 				.update(chatRetention)
-				.set({ attempts, nextCheckAt: new Date(Date.now() + delay) })
+				.set({ attempts, leaseToken: null, nextCheckAt: new Date(Date.now() + delay) })
 				.where(leased);
 			logger.warn("Chat retention update will retry", { chatId: job.chatId, attempts, error: String(error) });
 		}

@@ -79,7 +79,17 @@ export async function humanRequest(
 
 	if (!response.ok) await throwResponse(response, `${method} ${path} failed with HTTP ${response.status}.`);
 
-	return response;
+	// Buffer the body while the request deadline still applies, so a server that stalls
+	// mid-body surfaces as request_timeout instead of a raw abort in the caller's parse.
+	try {
+		const buffered = await response.arrayBuffer();
+
+		return new Response(buffered.byteLength ? buffered : null, response);
+	} catch (error) {
+		if (error instanceof DOMException && error.name === "TimeoutError")
+			throw new CliError("The request timed out before the server responded.", "request_timeout");
+		throw error;
+	}
 }
 
 export async function getHumanSession(serverUrl: string) {

@@ -2967,6 +2967,21 @@ describe("keys commands", () => {
 		});
 	});
 
+	test("pretty create writes the secret before any other output", async () => {
+		const secret = `yello_${"k".repeat(64)}`;
+
+		const env = await signedIn(() => Response.json({ ...summary, key: secret }, { status: 201 }));
+
+		// A consumer that merges streams and keeps one line must still receive the secret.
+		const proc = Bun.spawn(
+			["sh", "-c", "bun src/index.ts keys create --name CI --scope agents:read --pretty 2>&1 | head -n1"],
+			{ cwd: packageRoot, env: { ...process.env, AI_AGENT: "test", ...env }, stdout: "pipe", stderr: "pipe" },
+		);
+
+		expect((await new Response(proc.stdout).text()).trim()).toBe(secret);
+		expect(await proc.exited).toBe(0);
+	});
+
 	test("create rejects unknown scopes before any request", async () => {
 		let called = false;
 

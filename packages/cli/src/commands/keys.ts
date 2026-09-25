@@ -66,10 +66,11 @@ const create = define({
 		}
 
 		if (!values.pretty) return printSuccess("keys.create", created, { serverUrl });
-		// The secret is stdout's only line, so `| head -n1` or `$(...)` can't drop it. It is written
-		// straight to stdout so console instrumentation never records it; the context goes to stderr.
-		console.error(`${bold(label(created))} · ${created.scopes.join(", ")}`);
+		// The secret is written first and is stdout's only line, so no consumer that stops after
+		// one line (even with 2>&1) can lose it. It bypasses console so instrumentation never
+		// records it; the context follows on stderr.
 		await printTextLine(created.key);
+		console.error(`${bold(label(created))} · ${created.scopes.join(", ")}`);
 		console.error(dim("Store this key now; Yello cannot show it again. Use it as YELLO_API_KEY."));
 	},
 });

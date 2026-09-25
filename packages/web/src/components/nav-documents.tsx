@@ -72,7 +72,7 @@ export function NavDocuments({
 				))}
 				<SidebarMenuItem>
 					<SidebarMenuButton>
-						<MoreHorizontalIcon className="text-sidebar-foreground/70" />
+						<MoreHorizontalIcon className="text-sidebar-foreground" />
 						<span>More</span>
 					</SidebarMenuButton>
 				</SidebarMenuItem>

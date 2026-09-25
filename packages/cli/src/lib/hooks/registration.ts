@@ -51,8 +51,6 @@ export const RegistrationStatus = z.object({
 	contextKey: z.string().nullable(),
 	serverUrl: z.string(),
 	state: z.enum(["ready", "pending", "unbound"]),
-	/** The session lifecycle phase; "draining" while released delivery still closes. */
-	delivery: z.object({ phase: z.string().optional() }).optional(),
 	/** Claude connectors report their Monitor stream; older connectors and Codex omit it. */
 	stream: z
 		.object({ active: z.boolean(), generation: z.string().optional(), since: z.string().optional() })

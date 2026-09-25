@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -28,7 +28,7 @@ import { claimNativeContext } from "./native-owner";
 import { claudeHostRecordPath, readClaudeHostRecord } from "./native-paths";
 import { piStartupContext } from "./output";
 import { type NativeRegistration, readRegistration } from "./registration";
-import { claimRegistration, rotatedAuthority, updateRegistration } from "./registration-file";
+import { claimRegistration, drainedMarker, rotatedAuthority, updateRegistration } from "./registration-file";
 import { sessionStartup } from "./startup";
 
 export type ConnectorOptions =
@@ -182,8 +182,11 @@ class NativeConnector {
 		this.binding.clear();
 		this.releaseContext?.();
 		this.releaseContext = undefined;
+		const ended = this.registration.generation;
 		updateRegistration(this.options.registration, this.registration, { contextKey: null, ...rotatedAuthority() });
 		await this.delivery.settled();
+		// Only now can nothing signed under the ended identity still be in flight.
+		writeFileSync(drainedMarker(this.options.registration, ended), "", { mode: 0o600 });
 	};
 	private sessionEnd = () => {
 		if (this.options.via === "claude") return this.release();

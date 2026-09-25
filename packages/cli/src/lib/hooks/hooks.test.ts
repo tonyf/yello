@@ -494,6 +494,8 @@ test("a Claude SessionEnd releases its session and keeps the channel for the nex
 	expect(await hookSessionEnd(ended, AbortSignal.timeout(5000))).toBe(true);
 	// The ended session's delivery and authority are gone; the channel itself keeps running.
 	const released = readRegistration(path);
+	// The channel marks the ended generation drained for the detached expiry worker.
+	expect(existsSync(`${path}.${registration.generation}.drained`)).toBe(true);
 	expect(released.contextKey).toBeNull();
 	expect(released.generation).not.toBe(registration.generation);
 	await expect(registrationRequest(registration, "status", "claude:one")).rejects.toThrow();

@@ -1,10 +1,11 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { requestDelay, requestScope } from "@/lib/request";
 import type { SessionContext } from "@/lib/session-context";
 import { expireEndedAgent } from "./archive-agent";
 import { startupLease } from "./identity";
-import { readRegistration, registrationRequest } from "./registration";
+import { readRegistration } from "./registration";
+import { drainedMarker } from "./registration-file";
 
 /**
  * The session ended. A Codex connector has no further turns to serve; a Claude
@@ -37,17 +38,31 @@ export async function hookSessionEnd(context: SessionContext, signal: AbortSigna
 
 /**
  * A released Claude channel keeps closing the ended session's delivery after the
- * hook returns. Its last signed request must land before the runtime expires, or
- * that request reactivates it. A channel bound again, or gone, has finished.
+ * hook returns, and a signed request landing after expiry would reactivate the
+ * runtime. The channel marks the drain complete; a channel that exited or died
+ * has nothing left in flight either.
  */
-async function awaitSessionDrain(registrationPath: string, contextKey: string, signal: AbortSignal) {
-	while (!signal.aborted && existsSync(registrationPath)) {
-		const registration = readRegistration(registrationPath);
+async function awaitSessionDrain(registrationPath: string, endedGeneration: string, signal: AbortSignal) {
+	const marker = drainedMarker(registrationPath, endedGeneration);
 
-		if (registration.contextKey !== null) return;
-		const status = await registrationRequest(registration, "status", contextKey).catch(() => null);
+	while (!signal.aborted) {
+		if (existsSync(marker)) {
+			rmSync(marker, { force: true });
 
-		if (status?.delivery?.phase !== "draining") return;
+			return;
+		}
+
+		if (!existsSync(registrationPath)) return;
+
+		try {
+			const pid = readRegistration(registrationPath).connectorPid;
+
+			if (pid) process.kill(pid, 0);
+		} catch (error) {
+			// A vanished connector process has finished; a torn read is retried.
+			if (error instanceof Error && "code" in error && error.code === "ESRCH") return;
+		}
+
 		await requestDelay(100, signal).catch(() => {});
 	}
 }
@@ -65,7 +80,8 @@ export async function retireEndedSession(contextKey: string, endedGeneration: st
 	try {
 		const registration = new FileAgentStorage().getNativeAttachment(contextKey)?.connection.registration;
 
-		if (registration) await awaitSessionDrain(registration, contextKey, AbortSignal.timeout(10000));
+		if (registration && endedGeneration)
+			await awaitSessionDrain(registration, endedGeneration, AbortSignal.timeout(10000));
 		const signal = AbortSignal.timeout(10000);
 		await requestScope.run(signal, () => expireEndedAgent(contextKey, endedGeneration)).catch(() => false);
 	} finally {

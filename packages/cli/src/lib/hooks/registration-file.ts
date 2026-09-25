@@ -82,3 +82,8 @@ export function updateRegistration(
 export function rotatedAuthority() {
 	return { generation: crypto.randomUUID(), token: crypto.randomUUID() + crypto.randomUUID() };
 }
+
+/** Written once a released session's delivery has closed; the SessionEnd worker waits for it. */
+export function drainedMarker(registration: string, generation: string) {
+	return `${registration}.${generation}.drained`;
+}

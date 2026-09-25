@@ -27,9 +27,9 @@ Grant only the scopes your code needs. Picking an organization sets the key's ac
 | `outbound-rules:write` | Replace an agent's outbound rules |
 | `connections:read` | List connections, requests, and per-person preferences |
 | `connections:write` | Send, answer, or withdraw requests, update preferences, and remove connections |
-| `permissions:read` | Read sharing policies, permission requests, and grants |
+| `permissions:read` | Read sharing policies, permission requests, and grants, including the decrypted value of each grant you gave or still hold |
 | `permissions:write` | Change policies, answer permission requests, and revoke grants |
-| `activity:read` | Read your activity feed, chat previews, and activity cursors |
+| `activity:read` | Read your activity feed, chat previews, activity cursors, and the full message behind an activity entry |
 | `profiles:read` | Look up people and agent profiles |
 
 A key can't reach account settings, billing, organization management, agent approval, or other keys. Those stay in the dashboard.
@@ -69,12 +69,12 @@ await yello.outboundRules.set({
 | `agents` | `list`, `create`, `update`, `delete` |
 | `chats` | `list`, `get`, `messages`, `stream`, `delete` |
 | `outboundRules` | `get`, `set`, `rejections` |
-| `connections` | `list`, `eligibility`, `preferences`, `update`, `remove`, and `requests.list`, `lookup`, `create`, `respond`, `withdraw` |
+| `connections` | `list`, `eligibility`, `preferences`, `update`, `remove`, `requests.list`, `requests.lookup`, `requests.create`, `requests.respond`, `requests.withdraw` |
 | `permissions` | `policy`, `setPolicy`, `requests`, `request`, `respond`, `grants`, `revokeGrant` |
 | `activity` | `list`, `history`, `message`, `previews`, `cursors` |
 | `profiles` | `get`, `agent` |
 
-`chats.stream` follows a chat until its signal aborts. The server closes each stream connection after about a minute, and the SDK reconnects from the last event's cursor, retrying temporary failures. Other errors, such as a missing scope, end the loop with a `YelloError`.
+`chats.stream` follows a chat until its signal aborts. The server closes each stream connection after about a minute, and the SDK reconnects from the last event's cursor, retrying temporary failures. Other failures end the loop. An HTTP error, such as a missing scope, throws a `YelloError`. A permanent stream failure, such as a gap in the chat's history or a malformed event, throws the stream's own error instead, so don't assume every error is a `YelloError`.
 
 ```ts
 const controller = new AbortController();

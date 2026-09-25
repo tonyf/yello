@@ -74,6 +74,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: npm
+    # One publish at a time, so the latest check and the publish can't interleave with another
+    # release. GitHub cancels an older pending run when a newer one queues; that run fails
+    # visibly and can be rerun, which beats a silent race that moves latest backward.
+    concurrency:
+      group: release-sdk-publish
+      cancel-in-progress: false
     permissions:
       id-token: write
     steps:

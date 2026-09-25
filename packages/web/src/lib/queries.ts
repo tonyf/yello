@@ -634,7 +634,14 @@ export function useRevokeApiKey() {
 
 	return useMutation({
 		mutationFn: (keyId: string) => parseApiResponse(api["api-keys"][":keyId"].$delete({ param: { keyId } })),
-		onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }),
+		// Drop the key from the list at once and refresh without awaiting, so a slow refetch
+		// can't hold the confirmation open after the key is already gone.
+		onSuccess: (_data, keyId) => {
+			qc.setQueriesData<{ keys: Array<{ id: string }> }>({ queryKey: ["api-keys"] }, (list) =>
+				list ? { ...list, keys: list.keys.filter(({ id }) => id !== keyId) } : list,
+			);
+			void qc.invalidateQueries({ queryKey: ["api-keys"] });
+		},
 	});
 }
 

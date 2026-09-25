@@ -23,6 +23,7 @@ export const analyticsPage = z.enum([
 	"settings_privacy",
 	"settings_organizations",
 	"settings_billing",
+	"settings_api_keys",
 ]);
 
 /** No arbitrary properties, URLs, identifiers, or user-authored text. */

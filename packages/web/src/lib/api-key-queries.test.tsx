@@ -92,4 +92,31 @@ describe("API key queries", () => {
 		expect(client.getQueryState(queryKeys.apiKeys.list(viewerId))?.isInvalidated).toBe(true);
 		client.clear();
 	});
+
+	test("finishes a revoke and drops the key without waiting for the list refresh", async () => {
+		const { client, wrapper } = setup();
+		const kept = { ...summary, id: "00000000-0000-4000-8000-0000000000bb" };
+		let listRequests = 0;
+		fetchMock.mockImplementation(async (_input, init) => {
+			if (init?.method === "DELETE") return new Response(null, { status: 204 });
+
+			listRequests += 1;
+
+			// The refresh after revoking never answers.
+			return listRequests === 1 ? json({ keys: [summary, kept] }) : new Promise<Response>(() => undefined);
+		});
+
+		const { result } = renderHook(() => ({ list: useApiKeys(viewerId), revoke: useRevokeApiKey() }), {
+			wrapper,
+		});
+
+		await waitFor(() => expect(result.current.list.data?.keys).toHaveLength(2));
+		act(() => result.current.revoke.mutate(summary.id));
+
+		await waitFor(() => expect(result.current.revoke.isSuccess).toBe(true));
+
+		expect(result.current.list.data).toEqual({ keys: [kept] });
+		expect(client.getQueryState(queryKeys.apiKeys.list(viewerId))?.fetchStatus).toBe("fetching");
+		client.clear();
+	});
 });

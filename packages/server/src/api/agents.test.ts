@@ -154,9 +154,8 @@ describe("agent lifecycle routes", () => {
 			organizationId: null,
 		};
 
-		const limit = vi.fn().mockResolvedValue([ownedAgent]);
-		const offset = vi.fn(() => ({ limit }));
-		const orderBy = vi.fn(() => ({ offset }));
+		const limit = vi.fn().mockResolvedValue([{ ...ownedAgent, position: "2026-01-01T00:00:00.000000" }]);
+		const orderBy = vi.fn(() => ({ limit }));
 		const where = vi.fn(() => ({ orderBy }));
 		const leftJoin = vi.fn(() => ({ where }));
 		const from = vi.fn(() => ({ leftJoin }));
@@ -166,10 +165,10 @@ describe("agent lifecycle routes", () => {
 
 		expect(response.status).toBe(200);
 		expect(where).toHaveBeenCalledOnce();
-		expect([offset.mock.calls[0], limit.mock.calls[0]]).toEqual([[0], [21]]);
+		expect(limit).toHaveBeenCalledWith(21);
 		expect(await response.json()).toEqual({
 			agents: [{ ...ownedAgent, lastActiveAt: "2026-01-02T00:00:00.000Z" }],
-			pagination: { page: 1, pageSize: 20, hasMore: false },
+			pagination: { pageSize: 20, nextCursor: null },
 		});
 	});
 

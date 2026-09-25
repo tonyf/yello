@@ -112,11 +112,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("query", OwnedAgentsQuery),
 		async (c) => {
 			const user = c.get("user");
-			const { page, pageSize, search, kind, username } = c.req.valid("query");
+			const { cursor, pageSize, search, kind, username } = c.req.valid("query");
 			const pattern = search ? `%${search.replace(/[\\%_]/g, "\\$&")}%` : undefined;
 
 			const rows = await db
-				.select(ownedAgentFields())
+				.select({
+					...ownedAgentFields(),
+					position: sql<string>`to_char(${schema.agentProfile.createdAt}, 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
+				})
 				.from(schema.agentProfile)
 				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
 				.where(
@@ -132,14 +135,25 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 									ilike(schema.agentProfile.description, pattern),
 								)
 							: undefined,
+						cursor
+							? sql`(${schema.agentProfile.createdAt}, ${schema.agentProfile.id}) < (${cursor[0]}::timestamp, ${cursor[1]}::uuid)`
+							: undefined,
 					),
 				)
 				.orderBy(desc(schema.agentProfile.createdAt), desc(schema.agentProfile.id))
-				.offset((page - 1) * pageSize)
 				.limit(pageSize + 1);
 
+			// The position only builds the cursor; JSON drops it from each agent.
+			const page = rows.slice(0, pageSize);
+			const last = page.at(-1);
+
+			const nextCursor =
+				rows.length > pageSize && last
+					? Buffer.from(JSON.stringify([last.position, last.agentId])).toString("base64url")
+					: null;
+
 			return c.json(
-				{ agents: rows.slice(0, pageSize), pagination: { page, pageSize, hasMore: rows.length > pageSize } },
+				{ agents: page.map((agent) => ({ ...agent, position: undefined })), pagination: { pageSize, nextCursor } },
 				200,
 			);
 		},

@@ -106,6 +106,8 @@ describe("usePresenceSnapshots", () => {
 
 		expect(sizes.sort()).toEqual([100, 100, 50]);
 		await waitFor(() => expect(MockEventSource.instances).toHaveLength(3));
+		// A later batch opening its stream never reopens an earlier one.
+		expect(MockEventSource.instances.filter((source) => source.close.mock.calls.length)).toHaveLength(0);
 		expect(
 			MockEventSource.instances.map(
 				(source) => new URL(source.url, "http://localhost").searchParams.get("agentIds")?.split(",").length,
@@ -123,6 +125,36 @@ describe("usePresenceSnapshots", () => {
 			expect(result.current.data?.snapshots.find(({ agentId }) => agentId === "agent-249")?.status).toBe("online"),
 		);
 		expect(result.current.data?.snapshots.find(({ agentId }) => agentId === "agent-000")?.status).toBe("offline");
+	});
+
+	test("a denied batch leaves only its own agents without presence", async () => {
+		fetchMock.mockImplementation(async (input) => {
+			const ids = new URL(String(input), "http://localhost").searchParams.get("agentIds")?.split(",") ?? [];
+
+			if (ids.includes("agent-149")) return jsonResponse({ error: "Presence is not visible" }, 403);
+
+			return jsonResponse({
+				available: true,
+				asOf: "2026-07-09T12:00:00.000Z",
+				snapshots: ids.map((agentId) => ({ agentId, status: "online", state: "active" })),
+			});
+		});
+
+		const ids = Array.from({ length: 150 }, (_, index) => `agent-${String(index).padStart(3, "0")}`);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		clients.push(queryClient);
+
+		const { result } = renderHook(() => usePresenceSnapshots(ids), {
+			wrapper: ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+			),
+		});
+
+		await waitFor(() => expect(result.current.data?.snapshots).toHaveLength(100));
+		expect(result.current.data?.available).toBe(true);
+		expect(result.current.isError).toBe(false);
+		expect(result.current.data?.snapshots.some(({ agentId }) => agentId === "agent-149")).toBe(false);
+		await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
 	});
 
 	test("does not open an EventSource when the snapshot query is unauthorized", async () => {

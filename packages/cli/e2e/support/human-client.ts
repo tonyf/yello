@@ -79,7 +79,8 @@ export class HumanClient {
 	}
 
 	ownedAgents(): Promise<{ agents: Array<{ agentId: string; kind: string; hasActiveRuntime: boolean }> }> {
-		return this.request("/api/agents");
+		// The largest page; the e2e owner stays far below it.
+		return this.request("/api/agents?pageSize=100");
 	}
 
 	agentRuntimes(): Promise<{ agents: Array<{ agent_id: string; status: string }> }> {

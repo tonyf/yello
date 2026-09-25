@@ -12,7 +12,7 @@ const viewerId = "00000000-0000-4000-8000-000000000002";
 
 const inventoryKey = [...queryKeys.agents.list(), "viewer", viewerId, { search: "", kind: undefined }];
 
-const pagination = { page: 1, pageSize: 50, hasMore: false };
+const pagination = { pageSize: 50, nextCursor: null };
 
 /** The owner inventory is cached as server pages. */
 const pages = (agents: unknown[]) => ({ pages: [{ agents, pagination }], pageParams: [1] });

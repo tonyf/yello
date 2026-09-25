@@ -394,7 +394,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
 		expect(await (await request("GET", undefined, { path: "" })).json()).toEqual({
 			agents: [],
-			pagination: { page: 1, pageSize: 20, hasMore: false },
+			pagination: { pageSize: 20, nextCursor: null },
 		});
 	});
 	it("pages the owner inventory newest first and filters it on the server", async () => {
@@ -417,13 +417,28 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 			return { usernames: body.agents.map((agent: { username: string }) => agent.username), ...body.pagination };
 		};
 
-		expect(await names("?pageSize=2")).toMatchObject({ usernames: ["gamma", "beta_1"], hasMore: true });
-		expect(await names("?pageSize=2&page=2")).toMatchObject({ usernames: ["alpha", "researcher"], hasMore: false });
+		const first = await names("?pageSize=2");
+		expect(first).toMatchObject({ usernames: ["gamma", "beta_1"], nextCursor: expect.any(String) });
+		// A newer agent joining between pages neither repeats nor displaces the next page.
+		await db.insert(schema.agentProfile).values({
+			id: "20000000-0000-4000-8000-000000000109",
+			name: "Agent newest",
+			username: "newest",
+			userId: owner,
+			kind: "persistent",
+			createdAt: new Date(base + 60_000),
+			updatedAt: new Date(base),
+		});
+		expect(await names(`?pageSize=2&cursor=${first.nextCursor}`)).toMatchObject({
+			usernames: ["alpha", "researcher"],
+			nextCursor: null,
+		});
 		// LIKE wildcards in the search term match literally.
 		expect(await names("?search=_")).toMatchObject({ usernames: ["beta_1"] });
 		expect(await names("?search=AGENT%20A")).toMatchObject({ usernames: ["alpha"] });
 		expect(await names("?username=researcher")).toMatchObject({ usernames: ["researcher"] });
 		expect(await names("?kind=ephemeral")).toMatchObject({ usernames: [] });
+		expect((await request("GET", undefined, { path: "?cursor=not-a-cursor" })).status).toBe(400);
 		expect((await request("GET", undefined, { path: "?pageSize=101" })).status).toBe(400);
 	});
 	it("reads one live owned agent", async () => {

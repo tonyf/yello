@@ -164,12 +164,13 @@ export function useOwnedAgents(
 		queryFn: ({ pageParam, signal }) =>
 			parseApiResponse(
 				api.agents.$get(
-					{ query: { page: String(pageParam), pageSize: "50", search: search || undefined, kind } },
+					{ query: { cursor: pageParam, pageSize: "50", search: search || undefined, kind } },
 					{ init: { signal } },
 				),
 			),
-		initialPageParam: 1,
-		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
+		// SAFETY: The first page has no cursor; later pages pass the server's opaque cursor back.
+		initialPageParam: undefined as string | undefined,
+		getNextPageParam: (page) => page.pagination.nextCursor ?? undefined,
 		select: (data) => data.pages.flatMap((page) => page.agents),
 		// A new search keeps the same viewer's previous results on screen until its first page arrives.
 		placeholderData: (previous, query) => (query?.queryKey[3] === (viewerId ?? "signed-out") ? previous : undefined),
@@ -314,6 +315,7 @@ export function useActivateAgentAuthRequest() {
 		onSuccess: (_data, variables) => {
 			qc.invalidateQueries({ queryKey: queryKeys.agents.pendingRuntime(variables.agentId) });
 			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+			qc.invalidateQueries({ queryKey: ["agents", "detail"] });
 		},
 	});
 }
@@ -338,6 +340,7 @@ export function useBindPersistentAgentAuthRequest() {
 		onSuccess: (_data, variables) => {
 			qc.invalidateQueries({ queryKey: queryKeys.agents.pendingRuntime(variables.agentId) });
 			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+			qc.invalidateQueries({ queryKey: ["agents", "detail"] });
 		},
 	});
 }
@@ -670,6 +673,7 @@ export function useChatGrants(chatId: string | undefined) {
 					qc.removeQueries({ queryKey: queryKeys.chats.detail(chatId) });
 					void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 					void qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+					void qc.invalidateQueries({ queryKey: ["agents", "detail"] });
 				}
 
 				throw error;

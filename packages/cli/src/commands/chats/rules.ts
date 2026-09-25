@@ -40,9 +40,9 @@ async function ownedAgentId(serverUrl: string, handle: string) {
 	}
 
 	const username = z.object({ username: z.string().nullable().optional() }).parse(session.user).username;
-	const [owner, agent] = handle.split("/");
+	const [owner, agent, ...rest] = handle.split("/");
 
-	if (!agent || owner !== username) throw notOwned;
+	if (!agent || rest.length || owner !== username) throw notOwned;
 	const response = await humanRequest(serverUrl, `/api/agents?username=${encodeURIComponent(agent)}`);
 	const [match] = z.object({ agents: z.array(z.object({ agentId: z.uuid() })) }).parse(await response.json()).agents;
 

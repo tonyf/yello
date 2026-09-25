@@ -202,14 +202,14 @@ describe("current API queries", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	test("loads the owner inventory in pages and partitions it by viewer", async () => {
-		const page = (agentId: string, number: number, hasMore: boolean) =>
+	test("loads the owner inventory by cursor and partitions it by viewer", async () => {
+		const page = (agentId: string, nextCursor: string | null) =>
 			jsonResponse({
 				agents: [{ agentId, name: "Scout", username: "scout", description: null, image: null }],
-				pagination: { page: number, pageSize: 50, hasMore },
+				pagination: { pageSize: 50, nextCursor },
 			});
 
-		fetchMock.mockResolvedValueOnce(page("agent-1", 1, true)).mockResolvedValueOnce(page("agent-2", 2, false));
+		fetchMock.mockResolvedValueOnce(page("agent-1", "cursor-1")).mockResolvedValueOnce(page("agent-2", null));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 		const { result } = renderHook(() => useOwnedAgents("viewer-1"), {
@@ -219,13 +219,13 @@ describe("current API queries", () => {
 		await waitFor(() => expect(result.current.data?.map((agent) => agent.agentId)).toEqual(["agent-1"]));
 		expect(result.current.hasNextPage).toBe(true);
 		expect(fetchMock).toHaveBeenCalledWith(
-			"/api/agents?page=1&pageSize=50",
+			"/api/agents?pageSize=50",
 			expect.objectContaining({ method: "GET", credentials: "include" }),
 		);
 		await act(() => result.current.fetchNextPage());
 		await waitFor(() => expect(result.current.data?.map((agent) => agent.agentId)).toEqual(["agent-1", "agent-2"]));
 		expect(result.current.hasNextPage).toBe(false);
-		expect(fetchMock).toHaveBeenLastCalledWith("/api/agents?page=2&pageSize=50", expect.anything());
+		expect(fetchMock).toHaveBeenLastCalledWith("/api/agents?cursor=cursor-1&pageSize=50", expect.anything());
 		expect(
 			queryClient.getQueryState(["agents", "list", "viewer", "viewer-1", { search: "", kind: undefined }]),
 		).toBeDefined();
@@ -233,7 +233,7 @@ describe("current API queries", () => {
 
 	test("does not reuse or show an owned-agent inventory after the viewer changes", async () => {
 		const page = (agentId: string) =>
-			jsonResponse({ agents: [{ agentId }], pagination: { page: 1, pageSize: 50, hasMore: false } });
+			jsonResponse({ agents: [{ agentId }], pagination: { pageSize: 50, nextCursor: null } });
 
 		let resolveSecond: (response: Response) => void = () => {};
 
@@ -259,7 +259,7 @@ describe("current API queries", () => {
 
 	test("keeps the same viewer's results on screen while a new search loads", async () => {
 		const page = (agentId: string) =>
-			jsonResponse({ agents: [{ agentId }], pagination: { page: 1, pageSize: 50, hasMore: false } });
+			jsonResponse({ agents: [{ agentId }], pagination: { pageSize: 50, nextCursor: null } });
 
 		fetchMock.mockResolvedValueOnce(page("agent-a")).mockResolvedValueOnce(page("agent-b"));
 
@@ -274,7 +274,7 @@ describe("current API queries", () => {
 		rerender({ search: "scout" });
 		expect(result.current.data?.[0]?.agentId).toBe("agent-a");
 		await waitFor(() => expect(result.current.data?.[0]?.agentId).toBe("agent-b"));
-		expect(fetchMock).toHaveBeenLastCalledWith("/api/agents?page=1&pageSize=50&search=scout", expect.anything());
+		expect(fetchMock).toHaveBeenLastCalledWith("/api/agents?pageSize=50&search=scout", expect.anything());
 	});
 
 	test("collects every chat page through RPC", async () => {

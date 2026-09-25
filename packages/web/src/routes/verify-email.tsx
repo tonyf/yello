@@ -73,7 +73,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 								strokeWidth="2"
 								strokeLinecap="round"
 								strokeLinejoin="round"
-								className="text-chart-2"
+								className="text-success-foreground"
 								// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This inline SVG supplies the named status graphic; an img cannot contain its vector paths.
 								role="img"
 							>
@@ -113,7 +113,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 						<p className="mt-2 text-muted-foreground">{errorMessage}</p>
 						<Link
 							to={signInURL}
-							className="mt-6 inline-block text-sm text-primary underline underline-offset-4 hover:no-underline"
+							className="mt-6 inline-block text-sm text-highlight underline underline-offset-4 hover:no-underline"
 						>
 							Back to login
 						</Link>

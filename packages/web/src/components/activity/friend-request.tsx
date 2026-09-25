@@ -131,7 +131,10 @@ export function FriendRequestCard({ request }: { request: FriendRequest }) {
 			</FriendDestination>
 			<div className="mb-4 flex items-center justify-between gap-3 text-xs">
 				<output
-					className={cn("inline-flex items-center gap-1.5", accepted ? "text-chart-2" : "text-muted-foreground")}
+					className={cn(
+						"inline-flex items-center gap-1.5",
+						accepted ? "text-success-foreground" : "text-muted-foreground",
+					)}
 				>
 					<StatusIcon className="size-3.5" />
 					{label}

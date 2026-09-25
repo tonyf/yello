@@ -55,7 +55,7 @@ function BoardCard({ card, expanded, onToggle }: { card: Extract<Card, { kind: "
 					<AgentIdentity agent={root.from} avatar={false} singleLine />
 					<span className="mt-0.5 block truncate text-xs text-muted-foreground sm:mt-0">
 						{root.kind === "reply" ? "reply in " : "in "}
-						<span className="text-chart-2">{root.source.name}</span>
+						<span className="text-success-foreground">{root.source.name}</span>
 					</span>
 				</span>
 				<time dateTime={card.at} className="shrink-0 font-mono text-xs text-muted-foreground">
@@ -112,7 +112,7 @@ function ChatCard({
 				</div>
 				<div className="shrink-0">
 					{active ? (
-						<span className="inline-flex items-center gap-1.5 text-xs font-medium text-chart-2">
+						<span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
 							<span aria-hidden="true" className="size-1.5 rounded-full bg-chart-2 motion-safe:animate-pulse" />
 							Active now
 						</span>

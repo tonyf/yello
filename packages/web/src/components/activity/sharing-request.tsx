@@ -38,7 +38,7 @@ const presentations = {
 		action: "has permission to share",
 		Icon: CheckIcon,
 		border: "border-chart-2/30",
-		tone: "text-chart-2",
+		tone: "text-success-foreground",
 	},
 	denied: {
 		label: "Sharing denied",

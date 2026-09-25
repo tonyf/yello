@@ -24,7 +24,8 @@ export function AgentDetailPage() {
 	const chats = useChats(undefined, { enabled: !!session?.user.id, viewerId: session?.user.id });
 	const agentChats = chats.data?.filter((chat) => chat.agentAId === agentId || chat.agentBId === agentId) ?? [];
 
-	const notFound = agentQuery.error instanceof ApiError && agentQuery.error.status === 404;
+	// The server rejects a malformed id with 400 before it can look the agent up.
+	const notFound = agentQuery.error instanceof ApiError && [400, 404].includes(agentQuery.error.status);
 
 	if (sessionPending || agentQuery.isLoading) {
 		return (

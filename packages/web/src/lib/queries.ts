@@ -184,7 +184,9 @@ export function useOwnedAgent(viewerId: string | undefined, agentId: string) {
 		queryFn: ({ signal }) =>
 			parseApiResponse(api.agents[":agentId"].$get({ param: { agentId } }, { init: { signal } })),
 		enabled: !!viewerId,
-		retry: (failureCount, error) => !(error instanceof ApiError && error.status === 404) && failureCount < 3,
+		// A malformed or unknown id cannot succeed on retry.
+		retry: (failureCount, error) =>
+			!(error instanceof ApiError && (error.status === 400 || error.status === 404)) && failureCount < 3,
 	});
 }
 

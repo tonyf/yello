@@ -245,6 +245,9 @@ export const agentAuthPlugin = [
 		// deadlines can expire a still-open task before that event arrives.
 		agentSessionTTL: 0,
 		agentMaxLifetime: 0,
+		// Every harness session is a runtime, so a per-user cap on active runtimes
+		// blocks session startup. Zero disables Agent Auth's default of 25.
+		maxAgentsPerUser: 0,
 		approvalMethods: ["device_authorization"], // "ciba"?
 		deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 		allowDynamicHostRegistration: true,

@@ -17,5 +17,7 @@
 		"noUnusedParameters": true,
 		"types": ["bun"]
 	},
-	"include": ["src", "test", "tsdown.config.ts"]
+	"include": ["src", "test", "scripts", "tsdown.config.ts"],
+	// Typechecked only by test:pack, against the packed tarball in a clean project.
+	"exclude": ["test/consumer.ts"]
 }

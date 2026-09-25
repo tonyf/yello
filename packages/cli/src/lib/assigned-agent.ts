@@ -130,12 +130,13 @@ async function register(c: Context, auth: Auth, attempt: ProvisioningAttempt): P
 		// Do not disconnect on bootstrap failure: the server may have committed it.
 		await bootstrapEphemeralAgent(c.serverUrl, connected.agentId, attempt.username, attempt.sharing);
 	} catch (error) {
-		// Better Auth's rate limiter refuses a 429 before any endpoint runs. Other
-		// failures may have committed registration, so they keep the uncertain state.
-		if (!(error instanceof AgentAuthSDKError && error.status === 429)) throw error;
+		// Better Auth's rate limiter refuses a 429 before any endpoint runs, and the
+		// SDK only surfaces a status from the register POST itself. Other failures, or
+		// a runtime already saved by the SDK, may have committed, so they stay uncertain.
 		const current = loadAttempt(c);
 
-		if (!current.agentId) c.storage.setProvisioning(c.key, c.serverUrl, { ...current, phase: "ready" });
+		if (!(error instanceof AgentAuthSDKError && error.status === 429) || current.agentId) throw error;
+		c.storage.setProvisioning(c.key, c.serverUrl, { ...current, phase: "ready" });
 		throw new CliError(
 			"Agent registration is rate limited. Wait a minute, then retry the saved attempt.",
 			"registration_rate_limited",

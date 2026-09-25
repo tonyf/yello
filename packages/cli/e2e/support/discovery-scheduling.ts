@@ -154,18 +154,22 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 		expect((await status()).diagnostics.lanes.background.active).toBe(2);
 		const deletedAt = Date.now();
 		expect(await mutations.deleteChat(retainedId)).toMatchObject({ id: retainedId });
+		// Periodic reconciliation runs at least 27 seconds (30 less jitter) after the latest completed traversal,
+		// so retirement before then came from the deletion event. A hint that arrives during a traversal waits
+		// for the next one, so a slow runner can need two full traversals of this large account.
+		const periodic = before.discovery.lastComplete! + 27000;
 		await until(
 			async () => (await status(retainedId)).chats.length === 0,
 			"cross-process invalidation retires ACK-blocked chat",
-			4000,
+			periodic - Date.now(),
 		);
+		expect(Date.now()).toBeLessThan(periodic);
 		const after = await status();
 		expect(after.bufferedBytes).toBe(0);
 		expect(after.diagnostics.lanes.background.active).toBe(2);
 		expect(after.diagnostics.effects.check.inspections).toBe(1);
 		expect(after.diagnostics.effects.initialize).toEqual({ inspections: 4, claims: 2 });
 		expect(after.discovery.lastComplete).toBeGreaterThan(before.discovery.lastComplete!);
-		expect(Date.now() - deletedAt).toBeLessThan(5000);
 		console.log(
 			"discovery scheduling evidence",
 			JSON.stringify({

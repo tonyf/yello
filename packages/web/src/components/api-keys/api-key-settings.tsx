@@ -2,7 +2,7 @@ import { API_KEY_SCOPES, type ApiKeyScope } from "@yellobook/server/api-keys";
 import { CopyIcon, KeyRoundIcon, LoaderIcon, PlusIcon } from "lucide-react";
 import { Fragment, useId, useState } from "react";
 import { toast } from "sonner";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -13,6 +13,7 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -92,6 +93,11 @@ export function ApiKeySettings() {
 						<Alert variant="destructive">
 							<AlertTitle>Couldn't load API keys</AlertTitle>
 							<AlertDescription>{keys.error.message}</AlertDescription>
+							<AlertAction>
+								<Button variant="outline" size="sm" onClick={() => void keys.refetch()}>
+									Try again
+								</Button>
+							</AlertAction>
 						</Alert>
 					) : keys.isPending ? (
 						<KeyRowSkeleton />
@@ -140,14 +146,31 @@ function KeyRow({ apiKey, onRevoke }: { apiKey: ApiKey; onRevoke: () => void }) 
 					{apiKey.name ?? "Untitled key"}
 					<code className="font-normal text-muted-foreground">{apiKey.start}…</code>
 				</ItemTitle>
-				<ItemDescription>{apiKey.scopes.join(", ")}</ItemDescription>
+				{/* This row is where a key is audited before revoking, so every scope stays visible and none is clamped. */}
+				<ul aria-label="Scopes" className="flex flex-wrap gap-1">
+					{apiKey.scopes.map((scope) => (
+						<li key={scope}>
+							<Badge variant="secondary">{scope}</Badge>
+						</li>
+					))}
+				</ul>
 				<ItemDescription>
-					{apiKey.organizationId ? (organization?.name ?? "Organization") : "Personal"} · Last used{" "}
-					{date(apiKey.lastUsedAt, "never")} · Expires {date(apiKey.expiresAt, "never")}
+					{/* An unresolved organization keeps its id so keys in different organizations stay distinguishable. */}
+					{!apiKey.organizationId
+						? "Personal"
+						: organizations.isPending
+							? "Loading organization…"
+							: (organization?.name ?? <code>{apiKey.organizationId}</code>)}{" "}
+					· Last used {date(apiKey.lastUsedAt, "never")} · Expires {date(apiKey.expiresAt, "never")}
 				</ItemDescription>
 			</ItemContent>
 			<ItemActions>
-				<Button variant="outline" size="sm" onClick={onRevoke}>
+				<Button
+					variant="outline"
+					size="sm"
+					aria-label={`Revoke ${apiKey.name ?? "untitled key"} (${apiKey.start}…)`}
+					onClick={onRevoke}
+				>
 					Revoke
 				</Button>
 			</ItemActions>

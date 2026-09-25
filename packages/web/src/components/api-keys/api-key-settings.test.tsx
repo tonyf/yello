@@ -21,6 +21,8 @@ const summary = {
 
 const mocks = vi.hoisted(() => ({
 	keys: vi.fn(),
+	keysError: vi.fn(),
+	refetchKeys: vi.fn(),
 	create: vi.fn(),
 	revoke: vi.fn(),
 	copy: vi.fn(),
@@ -32,7 +34,12 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 vi.mock("@/lib/queries", () => ({
-	useApiKeys: () => ({ data: { keys: mocks.keys() }, error: null, isPending: false }),
+	useApiKeys: () => ({
+		data: { keys: mocks.keys() },
+		error: mocks.keysError() ?? null,
+		isPending: false,
+		refetch: mocks.refetchKeys,
+	}),
 	useOrganizations: () => mocks.organizations(),
 	useCreateApiKey: () => useMutation({ mutationFn: mocks.create }),
 	useRevokeApiKey: () => useMutation({ mutationFn: mocks.revoke }),
@@ -137,12 +144,57 @@ describe("ApiKeySettings", () => {
 		mocks.revoke.mockResolvedValue(undefined);
 		renderSettings();
 
-		expect(screen.getByText("agents:read, chats:read")).toBeTruthy();
+		expect(screen.getByText("agents:read")).toBeTruthy();
+		expect(screen.getByText("chats:read")).toBeTruthy();
 		expect(screen.getByText(/Dream3D · Last used never · Expires never/)).toBeTruthy();
 
-		await user.click(screen.getByRole("button", { name: "Revoke" }));
+		await user.click(screen.getByRole("button", { name: "Revoke Nightly sync (yello_AbCdEf…)" }));
 		await user.click(await screen.findByRole("button", { name: "Revoke key" }));
 
 		await waitFor(() => expect(mocks.revoke.mock.calls[0]?.[0]).toBe(summary.id));
+	});
+
+	test("keeps every scope visible for auditing", () => {
+		const scopes = [
+			"agents:read",
+			"agents:write",
+			"chats:read",
+			"chats:delete",
+			"connections:read",
+			"connections:write",
+			"permissions:read",
+			"activity:read",
+		];
+
+		mocks.keys.mockReturnValue([{ ...summary, scopes }]);
+		renderSettings();
+
+		const listed = within(screen.getByRole("list", { name: "Scopes" })).getAllByRole("listitem");
+		expect(listed.map((item) => item.textContent)).toEqual(scopes);
+	});
+
+	test("identifies organization keys while the organization lookup loads or fails", () => {
+		mocks.keys.mockReturnValue([summary]);
+		mocks.organizations.mockReturnValue({ data: undefined, isPending: true, isError: false });
+		const { unmount } = renderSettings();
+
+		expect(screen.getByText(/Loading organization… · Last used never/)).toBeTruthy();
+		unmount();
+
+		mocks.organizations.mockReturnValue({ data: undefined, isPending: false, isError: true });
+		renderSettings();
+
+		expect(screen.getByText(organizationId).tagName).toBe("CODE");
+	});
+
+	test("offers a retry when the key list fails to load", async () => {
+		const user = userEvent.setup();
+		mocks.keys.mockReturnValue([]);
+		mocks.keysError.mockReturnValue(new Error("Network error"));
+		renderSettings();
+
+		expect(screen.getByRole("alert").textContent).toContain("Couldn't load API keys");
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(mocks.refetchKeys).toHaveBeenCalled();
 	});
 });

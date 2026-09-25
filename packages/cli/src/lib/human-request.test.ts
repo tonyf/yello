@@ -44,6 +44,32 @@ describe("humanRequest", () => {
 		await expect(humanRequest(serverUrl, "/api/api-keys")).rejects.toMatchObject({ code: "request_timeout" });
 	});
 
+	test("reports an error body that stalls past the deadline as request_timeout", async () => {
+		signedIn();
+		respond(
+			new ReadableStream({
+				pull: (controller) => controller.error(new DOMException("The operation timed out.", "TimeoutError")),
+			}),
+			{ status: 500, headers: { "content-type": "application/json" } },
+		);
+
+		await expect(humanRequest(serverUrl, "/api/api-keys")).rejects.toMatchObject({ code: "request_timeout" });
+	});
+
+	test("still reports a readable error body as the server's error", async () => {
+		signedIn();
+		respond(JSON.stringify({ error: "organization_not_found", message: "You are not a member" }), {
+			status: 404,
+			headers: { "content-type": "application/json" },
+		});
+
+		await expect(humanRequest(serverUrl, "/api/api-keys", "POST", {})).rejects.toMatchObject({
+			code: "organization_not_found",
+			message: "You are not a member",
+			status: 404,
+		});
+	});
+
 	test("returns the buffered body, including empty 204 responses", async () => {
 		signedIn();
 		respond(JSON.stringify({ keys: [] }), { status: 200, headers: { "content-type": "application/json" } });

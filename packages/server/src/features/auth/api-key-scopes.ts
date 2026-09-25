@@ -4,8 +4,9 @@ import { matchedRoutes } from "hono/route";
 
 /**
  * The only endpoints an API key reaches, keyed by the full route pattern Hono matched.
- * Anything absent is denied: account, key management, billing, legal, setup, and
- * every agent-only route.
+ * Anything absent is denied: account, key management, billing, legal, setup, every
+ * agent-only route, and the dashboard's refresh-only event streams. Keep this in step
+ * with the SDK's resources in packages/sdk/src/client.ts.
  */
 export const API_KEY_ROUTE_SCOPES = new Map<string, ApiKeyScope>([
 	["GET /api/agents", "agents:read"],
@@ -34,7 +35,6 @@ export const API_KEY_ROUTE_SCOPES = new Map<string, ApiKeyScope>([
 	["PATCH /api/connections/requests/:id", "connections:write"],
 	["DELETE /api/connections/requests/:id", "connections:write"],
 
-	["GET /api/chats/:chatId/permission-events", "permissions:read"],
 	["GET /api/chats/:chatId/policies/:agentId", "permissions:read"],
 	["GET /api/chats/:chatId/permission-requests", "permissions:read"],
 	["GET /api/chats/:chatId/permission-requests/:id", "permissions:read"],
@@ -47,10 +47,7 @@ export const API_KEY_ROUTE_SCOPES = new Map<string, ApiKeyScope>([
 	["GET /api/activity/chats/history", "activity:read"],
 	["GET /api/activity/chats/:chatId/message", "activity:read"],
 	["POST /api/activity/chats", "activity:read"],
-	["POST /api/activity/chats/stream", "activity:read"],
 	["POST /api/chats/activity/cursors", "activity:read"],
-	["GET /api/chats/activity/events", "activity:read"],
-	["GET /api/swarm-events", "activity:read"],
 
 	["GET /api/profiles/:handle", "profiles:read"],
 	["GET /api/profiles/:handle/:username", "profiles:read"],

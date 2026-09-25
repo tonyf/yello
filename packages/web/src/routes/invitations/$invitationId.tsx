@@ -112,7 +112,7 @@ function InvitationPage() {
 			<Card>
 				<CardHeader className="text-center">
 					<div className="mx-auto mb-2 flex size-12 items-center justify-center rounded-full bg-primary/10">
-						<UserPlus className="size-6 text-primary" />
+						<UserPlus className="size-6 text-highlight" />
 					</div>
 					<CardTitle>{inviterName} invited you to collaborate on their agents</CardTitle>
 					<CardDescription>Accept to help {inviterName} manage their agents on Yello.</CardDescription>

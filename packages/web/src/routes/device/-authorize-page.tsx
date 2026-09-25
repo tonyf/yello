@@ -159,7 +159,7 @@ function DeviceAuthorization({ userCode }: { userCode: string }) {
 				<Card className="w-full max-w-md">
 					<CardHeader className="items-center justify-items-center text-center">
 						<div className="flex size-12 items-center justify-center rounded-full bg-chart-2/15">
-							<CheckCircle2 className="size-6 text-chart-2" />
+							<CheckCircle2 className="size-6 text-success-foreground" />
 						</div>
 						<CardTitle>Device Authorized</CardTitle>
 						<CardDescription>
@@ -197,9 +197,9 @@ function DeviceAuthorization({ userCode }: { userCode: string }) {
 			<div className="flex w-full max-w-md flex-col gap-6">
 				<div className="flex flex-col gap-3 text-center">
 					<div className="mx-auto flex size-12 items-center justify-center rounded-full bg-primary/10">
-						<Monitor className="size-6 text-primary" />
+						<Monitor className="size-6 text-highlight" />
 					</div>
-					<h1 className="text-2xl font-semibold tracking-tight">Authorize Device</h1>
+					<h1 className="display text-2xl">Authorize Device</h1>
 					<p className="text-sm text-muted-foreground">
 						A terminal or CLI application is requesting access to your human account.
 					</p>

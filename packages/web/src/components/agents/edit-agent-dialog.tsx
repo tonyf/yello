@@ -113,7 +113,7 @@ export function EditAgentDialog({ agent, viewerId, onClose, onCloseAutoFocus }: 
 		>
 			<DialogContent
 				showCloseButton={!pending}
-				className="sm:max-w-lg"
+				className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg"
 				onCloseAutoFocus={
 					onCloseAutoFocus
 						? (event) => {

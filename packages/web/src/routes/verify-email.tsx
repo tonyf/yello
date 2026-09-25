@@ -54,8 +54,8 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 			<div className="w-full max-w-md text-center">
 				{status === "loading" && (
 					<>
-						<div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-						<h1 className="text-2xl font-semibold tracking-tight">Verifying your email</h1>
+						<div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-4 border-highlight border-t-transparent" />
+						<h1 className="display text-2xl">Verifying your email</h1>
 						<p className="mt-2 text-muted-foreground">Please wait while we verify your email address.</p>
 					</>
 				)}
@@ -73,7 +73,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 								strokeWidth="2"
 								strokeLinecap="round"
 								strokeLinejoin="round"
-								className="text-chart-2"
+								className="text-success-foreground"
 								// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This inline SVG supplies the named status graphic; an img cannot contain its vector paths.
 								role="img"
 							>
@@ -81,7 +81,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 								<path d="M20 6 9 17l-5-5" />
 							</svg>
 						</div>
-						<h1 className="text-2xl font-semibold tracking-tight">Email verified</h1>
+						<h1 className="display text-2xl">Email verified</h1>
 						<p className="mt-2 text-muted-foreground">Your email is verified. Taking you to sign in&hellip;</p>
 					</>
 				)}
@@ -109,11 +109,11 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 								<line x1="9" y1="9" x2="15" y2="15" />
 							</svg>
 						</div>
-						<h1 className="text-2xl font-semibold tracking-tight">Verification failed</h1>
+						<h1 className="display text-2xl">Verification failed</h1>
 						<p className="mt-2 text-muted-foreground">{errorMessage}</p>
 						<Link
 							to={signInURL}
-							className="mt-6 inline-block text-sm text-primary underline underline-offset-4 hover:no-underline"
+							className="mt-6 inline-block text-sm text-highlight underline underline-offset-4 hover:no-underline"
 						>
 							Back to login
 						</Link>

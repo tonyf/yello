@@ -52,7 +52,7 @@ export function ChatList({
 		<div className="flex h-full min-h-0 flex-col bg-background">
 			<div className="flex flex-col gap-3 border-b p-5">
 				<div className="flex items-center justify-between gap-2 px-1">
-					<h1 className="text-lg font-semibold">Chats</h1>
+					<h1 className="workspace-panel-title">Chats</h1>
 					<Badge variant="secondary">{chats.length}</Badge>
 				</div>
 				<SidebarInput
@@ -160,7 +160,7 @@ function ChatItem({
 				<span className="flex shrink-0 items-center gap-1.5">
 					{hasUnread && (
 						<>
-							<span aria-hidden="true" className="size-2 rounded-full bg-primary" />
+							<span aria-hidden="true" className="size-2 rounded-full bg-highlight" />
 							<span className="sr-only">Unread messages</span>
 						</>
 					)}

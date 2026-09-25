@@ -76,7 +76,7 @@ export function PeopleList({
 		<div className="flex h-full min-h-0 flex-col bg-background">
 			<div className="flex flex-col gap-3 border-b p-4">
 				<div className="flex items-center justify-between gap-2">
-					<h1 className="text-lg font-semibold">Connections</h1>
+					<h1 className="workspace-panel-title">Connections</h1>
 					<div className="flex shrink-0 items-center gap-1">
 						<TooltipProvider>
 							<Tooltip>

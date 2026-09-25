@@ -67,9 +67,9 @@ function AuthResultView({ className, fallbackIntent }: AuthResultProps) {
 					className={cn(
 						"mb-1 size-10",
 						result.intent === "success"
-							? "text-primary"
+							? "text-highlight"
 							: result.intent === "warning"
-								? "text-chart-1"
+								? "text-highlight"
 								: "text-destructive",
 					)}
 				/>

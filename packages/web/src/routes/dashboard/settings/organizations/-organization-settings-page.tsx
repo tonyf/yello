@@ -181,7 +181,7 @@ export function OrgSettingsPage() {
 			<OrganizationActivationCallout scope={scope} canManage={canManage} onChoosePlan={() => setTab("billing")} />
 
 			<Tabs value={tab} onValueChange={setTab}>
-				<TabsList className="flex-wrap">
+				<TabsList className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
 					<TabsTrigger value="overview">Overview</TabsTrigger>
 					<TabsTrigger value="members">Members</TabsTrigger>
 					<TabsTrigger value="teams">Teams</TabsTrigger>

@@ -62,9 +62,10 @@ export const API_KEY_ROUTE_SCOPES = new Map<string, ApiKeyScope>([
  * listed parameter route (for example /agents/self against /agents/:agentId) stays denied.
  */
 export function apiKeyRouteScopes(c: Context): ApiKeyScope[] | null {
-	const endpoints = matchedRoutes(c).filter(
-		(route) => route.method === c.req.method && route.path.startsWith("/api/"),
-	);
+	// Hono answers HEAD through the GET route while the request keeps its HEAD method.
+	const method = c.req.method === "HEAD" ? "GET" : c.req.method;
+
+	const endpoints = matchedRoutes(c).filter((route) => route.method === method && route.path.startsWith("/api/"));
 
 	const scopes = endpoints.map((route) => API_KEY_ROUTE_SCOPES.get(`${route.method} ${route.path}`));
 

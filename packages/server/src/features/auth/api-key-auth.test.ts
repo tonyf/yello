@@ -81,6 +81,16 @@ describe("API key authentication", () => {
 		expect(mocks.getAgentSession).not.toHaveBeenCalled();
 	});
 
+	it("checks a HEAD request against the GET route's scope", async () => {
+		mocks.verifyApiKey.mockResolvedValue(key(["agents:read"]));
+
+		expect((await request("/api/agents", { method: "HEAD" })).status).toBe(200);
+
+		mocks.verifyApiKey.mockResolvedValue(key(["agents:write"]));
+		expect((await request("/api/agents", { method: "HEAD" })).status).toBe(403);
+		expect((await request("/api/billing/status", { method: "HEAD" })).status).toBe(403);
+	});
+
 	it("rejects a key without the endpoint's scope", async () => {
 		mocks.verifyApiKey.mockResolvedValue(key(["agents:read"]));
 

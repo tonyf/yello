@@ -98,6 +98,8 @@ describe("user API keys through the real auth provider and PostgreSQL adapter", 
 		expect(start.length).toBeGreaterThan("yello_".length);
 
 		expect((await call("/api/agents", withKey(key))).status).toBe(200);
+		expect((await call("/api/agents", withKey(key, { method: "HEAD" }))).status).toBe(200);
+		expect((await call("/api/agents/self", withKey(key, { method: "HEAD" }))).status).toBe(403);
 		expect(await (await call("/api/agents", withKey(key, { method: "POST" }))).json()).toEqual({
 			error: "Requires scope agents:write",
 		});
@@ -173,6 +175,15 @@ describe("user API keys through the real auth provider and PostgreSQL adapter", 
 		});
 
 		expect(response.status).toBe(404);
+
+		// The plugin registers verify as server-only, so it has no HTTP route to disable.
+		const verify = await call("/api/auth/api-key/verify", {
+			method: "POST",
+			headers: session,
+			body: JSON.stringify({ key: `yello_${"a".repeat(64)}` }),
+		});
+
+		expect(verify.status).toBe(404);
 	});
 
 	test("an org-pinned key runs in its organization until the owner leaves", async () => {

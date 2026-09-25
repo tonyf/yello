@@ -252,14 +252,29 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 			],
 			envFor(receiver.id),
 		);
-		await until(
-			() => codexContents(receiver.host).some((content) => content.includes("held during recovery")),
-			"explicitly recovered modern writer",
-		);
+		// The previous writer may present the message before recovery fences it. Only the recovered writer's receipt reads.
+		let recoveredInput: ReturnType<typeof receipt> | undefined;
+		await until(async () => {
+			const latest = codexContents(receiver.host)
+				.filter((content) => content.includes("held during recovery"))
+				.at(-1);
 
-		const recoveredInput = receipt(
-			codexContents(receiver.host).find((content) => content.includes("held during recovery"))!,
-		);
+			if (!latest) return false;
+			const input = receipt(latest);
+
+			const read = await harness.alice
+				.spawn(["delivery", "read", "--chat", input.chat, "--batch", input.batch, "--receipt", input.receipt], {
+					env: envFor(receiver.id),
+				})
+				.waitForExit();
+
+			if (read.exitCode !== 0) return false;
+			recoveredInput = input;
+
+			return true;
+		}, "explicitly recovered modern writer");
+
+		if (!recoveredInput) throw new Error("No recovered receipt");
 
 		await run(
 			[

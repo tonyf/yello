@@ -625,7 +625,8 @@ export function useCreateApiKey(viewerId: string | undefined) {
 		// leave it missing. Only the exact list is touched, so another account's cached list never gains it.
 		onSuccess: ({ key: _secret, ...created }) => {
 			qc.setQueryData<{ keys: Array<typeof created> }>(queryKeys.apiKeys.list(viewerId), (list) =>
-				list ? { ...list, keys: [...list.keys, created] } : list,
+				// A list refresh that landed first may already hold the key; replace it rather than add a copy.
+				list ? { ...list, keys: [...list.keys.filter(({ id }) => id !== created.id), created] } : list,
 			);
 		},
 		// A failed response can still hide a created key, so refresh the list either way. The refresh is not

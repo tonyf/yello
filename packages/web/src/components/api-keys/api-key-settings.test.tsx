@@ -35,12 +35,16 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 vi.mock("@/lib/queries", () => ({
-	useApiKeys: () => ({
-		data: { keys: mocks.keys() },
-		error: mocks.keysError() ?? null,
-		isPending: false,
-		refetch: mocks.refetchKeys,
-	}),
+	useApiKeys: () => {
+		const keys = mocks.keys();
+
+		return {
+			data: keys && { keys },
+			error: mocks.keysError() ?? null,
+			isPending: false,
+			refetch: mocks.refetchKeys,
+		};
+	},
 	useOrganizations: () => mocks.organizations(),
 	useCreateApiKey: () => useMutation({ mutationFn: mocks.create }),
 	useRevokeApiKey: () => useMutation({ mutationFn: mocks.revoke }),
@@ -211,9 +215,22 @@ describe("ApiKeySettings", () => {
 		expect(screen.getByText(organizationId).tagName).toBe("CODE");
 	});
 
+	test("keeps cached keys on screen when a refresh fails", async () => {
+		const user = userEvent.setup();
+		mocks.keys.mockReturnValue([summary]);
+		mocks.keysError.mockReturnValue(new Error("Network error"));
+		renderSettings();
+
+		expect(screen.getByRole("alert").textContent).toContain("Couldn't refresh API keys");
+		expect(screen.getByRole("button", { name: "Revoke Nightly sync (yello_AbCdEf…)" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Create key" })).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(mocks.refetchKeys).toHaveBeenCalled();
+	});
+
 	test("offers a retry when the key list fails to load", async () => {
 		const user = userEvent.setup();
-		mocks.keys.mockReturnValue([]);
+		mocks.keys.mockReturnValue(undefined);
 		mocks.keysError.mockReturnValue(new Error("Network error"));
 		renderSettings();
 

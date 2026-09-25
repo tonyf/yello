@@ -89,10 +89,11 @@ export function ApiKeySettings() {
 						</CardAction>
 					)}
 				</CardHeader>
-				<CardContent>
-					{keys.error ? (
+				<CardContent className="flex flex-col gap-4">
+					{/* A failed background refresh keeps the last list on screen below the warning. */}
+					{keys.error && (
 						<Alert variant="destructive">
-							<AlertTitle>Couldn't load API keys</AlertTitle>
+							<AlertTitle>{keys.data ? "Couldn't refresh API keys" : "Couldn't load API keys"}</AlertTitle>
 							<AlertDescription>{keys.error.message}</AlertDescription>
 							<AlertAction>
 								<Button variant="outline" size="sm" onClick={() => void keys.refetch()}>
@@ -100,8 +101,9 @@ export function ApiKeySettings() {
 								</Button>
 							</AlertAction>
 						</Alert>
-					) : keys.isPending ? (
-						<KeyRowSkeleton />
+					)}
+					{!keys.data ? (
+						!keys.error && <KeyRowSkeleton />
 					) : keys.data.keys.length ? (
 						<ItemGroup>
 							{keys.data.keys.map((key, index) => (

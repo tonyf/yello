@@ -81,6 +81,28 @@ describe("API key queries", () => {
 		client.clear();
 	});
 
+	test("replaces a created key a list refresh already delivered instead of adding a copy", async () => {
+		const { client, wrapper } = setup();
+		client.setQueryData(queryKeys.apiKeys.list(viewerId), { keys: [summary] });
+		fetchMock.mockImplementation(async (_input, init) =>
+			init?.method === "POST" ? json(created, 201) : new Promise<Response>(() => undefined),
+		);
+
+		const { result } = renderHook(() => useCreateApiKey(viewerId), { wrapper });
+
+		await act(async () => {
+			await result.current.mutateAsync({
+				name: "Nightly sync",
+				scopes: ["agents:read"],
+				organizationId: null,
+				expiresInDays: null,
+			});
+		});
+
+		expect(client.getQueryData(queryKeys.apiKeys.list(viewerId))).toEqual({ keys: [summary] });
+		client.clear();
+	});
+
 	test("treats the empty 204 revoke response as success and refreshes the list", async () => {
 		const { client, wrapper } = setup();
 		client.setQueryData(queryKeys.apiKeys.list(viewerId), { keys: [summary] });

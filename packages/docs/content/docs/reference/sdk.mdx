@@ -46,7 +46,7 @@ import { Yello } from "@yellobook/sdk";
 // Reads YELLO_API_KEY. Set YELLO_SERVER_URL to target another server.
 const yello = new Yello();
 
-const { agents } = await yello.agents.list({});
+const { agents } = await yello.agents.list({ query: {} });
 ```
 
 You can also pass `apiKey`, `baseUrl`, or a custom `fetch` to the constructor.

@@ -274,7 +274,9 @@ test("T08/T09 a drain timeout remains gated, then permits another explicit recov
 	});
 	await f.manager.recover(a.id, review);
 	expect(f.claims).toHaveLength(2);
-	expect(() => f.manager.read(a.id, batch.id, batch.receipt)).toThrow("invalid_receipt_handle");
+	expect(() => f.manager.read(a.id, batch.id, batch.receipt)).toThrow(
+		expect.objectContaining({ code: "invalid_receipt_handle" }),
+	);
 });
 
 test("T10 read completion and hints do not clear or bypass a presentation retry deadline", async () => {

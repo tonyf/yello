@@ -154,7 +154,9 @@ describe("ephemeral native delivery coordinator", () => {
 		f.coordinator.accept(f.entry(0));
 		f.advance(300);
 		await f.coordinator.tick();
-		await expect(f.coordinator.ack(f.coordinator.batch?.id ?? "", "wrong")).rejects.toThrow("invalid_receipt_handle");
+		await expect(f.coordinator.ack(f.coordinator.batch?.id ?? "", "wrong")).rejects.toMatchObject({
+			code: "invalid_receipt_handle",
+		});
 
 		for (let i = 0; i < 5; i++) {
 			f.advance(120000);
@@ -184,7 +186,7 @@ describe("ephemeral native delivery coordinator", () => {
 		);
 
 		await expect(c.send("one")).rejects.toThrow();
-		await expect(c.send("two")).rejects.toThrow("writer_requires_inspection");
+		await expect(c.send("two")).rejects.toMatchObject({ code: "writer_requires_inspection" });
 		expect(writes).toBe(1);
 		expect(c.status().uncertain?.expectedPosition).toBe("0");
 	});
@@ -211,7 +213,7 @@ for (const disposition of ["retry", "stop"] as const) {
 		expect(f.coordinator.batch?.presented).toBe(false);
 		expect(f.coordinator.paused).toBe(disposition === "stop");
 		const batch = f.coordinator.batch!;
-		await expect(f.coordinator.ack(batch.id, batch.handle)).rejects.toThrow("invalid_receipt_handle");
+		await expect(f.coordinator.ack(batch.id, batch.handle)).rejects.toMatchObject({ code: "invalid_receipt_handle" });
 	});
 }
 
@@ -372,7 +374,9 @@ test("delayed ACK retries survive later completed batches", async () => {
 	const first = batches[0]!;
 	await expect(f.coordinator.ack(first.id, first.handle, "reply 0")).resolves.toEqual({ acknowledged: true });
 	await expect(f.coordinator.ack(first.id, first.handle, "changed")).rejects.toThrow("different reply content");
-	await expect(f.coordinator.ack(first.id, crypto.randomUUID(), "reply 0")).rejects.toThrow("invalid_receipt_handle");
+	await expect(f.coordinator.ack(first.id, crypto.randomUUID(), "reply 0")).rejects.toMatchObject({
+		code: "invalid_receipt_handle",
+	});
 	expect(f.writes).toHaveLength(3);
 });
 

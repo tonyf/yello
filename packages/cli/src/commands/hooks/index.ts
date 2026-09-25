@@ -259,9 +259,6 @@ const end = define({
 			if (!release) return;
 
 			try {
-				// Drain the ended session's delivery first, so no stream reconnect under the old identity
-				// reactivates the runtime. Expiry then has its own deadline.
-				await hookSessionEnd(context, AbortSignal.timeout(5000)).catch(() => false);
 				const signal = AbortSignal.timeout(10000);
 				await requestScope
 					.run(signal, () => expireEndedAgent(context.key, values.generation ?? null))
@@ -282,9 +279,14 @@ const end = define({
 			return;
 		}
 
-		// Claude Code cancels plugin SessionEnd hooks after 1.5 seconds whatever their timeout, which
-		// cannot cover a drain and a server round trip. A detached worker does both after Claude exits.
+		// Claude Code finishes SessionEnd hooks before the next SessionStart, so the channel releases
+		// the ended session here: it rotates its generation on receipt, and any later bind, a
+		// same-session resume included, attaches under a new one. Nothing signed under the old
+		// identity can then reactivate the runtime this session leaves behind.
 		const generation = new FileAgentStorage().getNativeAttachment(context.key)?.connection.generation;
+		await hookSessionEnd(context, AbortSignal.timeout(800)).catch(() => false);
+		// Claude Code cancels plugin SessionEnd hooks after 1.5 seconds whatever their timeout, too
+		// soon for a server round trip. A detached worker expires the runtime after Claude exits.
 		const executable = currentCliArguments();
 		spawn(
 			executable[0] ?? process.execPath,

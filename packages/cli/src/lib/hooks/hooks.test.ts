@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
+import { expireEndedAgent } from "./archive-agent";
 import type { NativeAttachment } from "./attachment";
 import { supervisorIsLive, supervisorPath, writeSupervisor } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
@@ -503,6 +504,47 @@ test("a Claude SessionEnd releases its session and keeps the channel for the nex
 	await client.close();
 	await running;
 	claimNativeContext("claude:two")();
+});
+
+test("a Claude session resumed in the same channel keeps its runtime", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory, CLAUDE_PID: "4242" });
+	const storage = new FileAgentStorage();
+	const one = await selected(storage, startup("claude:one"));
+	const path = claudeRegistrationPath(4242);
+	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+	const client = new Client({ name: "host", version: "1" });
+
+	const running = runConnector(
+		{ via: "claude", serverUrl: one.serverUrl, registration: path, hostPid: 4242 },
+		serverTransport,
+	);
+
+	const registration = await waitFile(path);
+	cleanup.push(async () => {
+		await client.close();
+
+		if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
+		await running;
+	});
+	await client.connect(clientTransport);
+	const ended = attach(storage, one, path, registration.generation);
+	expect((await registrationRequest(registration, "bind", one.contextKey, ended)).state).toBe("ready");
+
+	// SessionEnd releases the channel before interactive /resume of the same session rebinds it.
+	expect(
+		await hookSessionEnd({ harness: "claude", key: one.contextKey, sessionId: "one" }, AbortSignal.timeout(5000)),
+	).toBe(true);
+	const released = readRegistration(path);
+	const resumed = attach(storage, one, path, released.generation);
+	expect((await registrationRequest(released, "bind", one.contextKey, resumed)).state).toBe("ready");
+
+	// The detached worker then finds a newer generation and leaves the resumed runtime alone.
+	await expect(expireEndedAgent(one.contextKey, ended.connection.generation, storage)).rejects.toThrow(
+		"assignment changed",
+	);
+	await client.close();
+	await running;
 });
 
 test("fresh Codex thread stays pending until listed and keeps its identity", async () => {

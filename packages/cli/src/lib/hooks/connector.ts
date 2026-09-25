@@ -172,8 +172,9 @@ class NativeConnector {
 	};
 	/**
 	 * Claude keeps one channel across /clear and interactive /resume. The ended
-	 * session's delivery drains before its runtime expires, so no stream
-	 * reconnect under the old identity can reactivate that runtime.
+	 * session's authority rotates before this returns its drain, so the next bind,
+	 * even for the same session, attaches under a new generation, and no stream
+	 * reconnect under the old identity can reactivate the expiring runtime.
 	 */
 	private release = async () => {
 		this.delivery.reset();

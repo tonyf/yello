@@ -38,6 +38,7 @@ packages/cli/skill/
   .codex-plugin/plugin.json    hooks ./hooks/codex.json (the format whose hooks Codex 0.154 loads)
   hooks/claude.json            SessionStart → scripts/yello hooks session-start --via claude (exec form)
                                UserPromptSubmit → scripts/yello hooks prompt-check --via claude
+                               SessionEnd → scripts/yello hooks session-end --via claude
   hooks/codex.json             SessionStart → hooks session-start;
                                SessionEnd → hooks session-end (all through "${PLUGIN_ROOT}/scripts/yello")
   scripts/yello                resolves $YELLO_BIN, PATH, then ~/.local install locations
@@ -56,6 +57,7 @@ The wrapper exists because GUI-launched hosts often lack the shell `PATH`. When 
 4. `/clear` and interactive `/resume` fire `SessionStart` with a new session ID in the same process. The hook binds the same channel. The channel drains delivery, releases the old lease, rotates its registration authority to the new context, and rejects the stale bind, so the hook retries with the rotated copy. Old attachments no longer verify.
 5. A channel that Claude Code restarts without rerunning hooks reads the host record for its PID. It binds itself only when the record's session matches its spawn-time `CLAUDE_CODE_SESSION_ID`, which rules out a stale record from a reused PID.
 6. Bash commands in the session resolve their context from `CLAUDE_CODE_SESSION_ID` and reach the channel through the saved attachment record, generation-checked.
+7. `SessionEnd` fires on exit, `/clear`, and interactive `/resume` (reason `other`, `clear`, `resume`, and so on); a SIGKILL skips it. The hook asks the channel to release that session: delivery drains, the lease is released, the registration returns to unbound with rotated authority, and the channel keeps running for the next `SessionStart`. The hook then calls `POST /api/agents/self/expire` for the runtime that session's own startup provisioned. Persistent and explicitly selected identities are left alone. Expiry keeps the key, grants, profile, and chats, but hides the ephemeral profile from live queries. A resumed session keeps its session ID, so its `SessionStart` makes a signed request that Agent Auth answers by reactivating the same runtime. Releasing before expiring matters: any signed request, including a stream reconnect under the old identity, would reactivate it. Claude Code gives all `SessionEnd` hooks 1.5 seconds unless a hook's `timeout` is higher, so the plugin sets 5.
 
 ### Claude Code stream
 

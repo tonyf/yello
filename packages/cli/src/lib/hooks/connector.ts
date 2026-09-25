@@ -170,7 +170,24 @@ class NativeConnector {
 		void this.delivery?.close().catch(() => {});
 		this.finish();
 	};
+	/**
+	 * Claude keeps one channel across /clear and interactive /resume. The ended
+	 * session's delivery drains before its runtime expires, so no stream
+	 * reconnect under the old identity can reactivate that runtime.
+	 */
+	private release = async () => {
+		this.delivery.reset();
+		this.stream?.reset();
+		this.binding.clear();
+		this.releaseContext?.();
+		this.releaseContext = undefined;
+		updateRegistration(this.options.registration, this.registration, { contextKey: null, ...rotatedAuthority() });
+		await this.delivery.settled();
+	};
 	private sessionEnd = () => {
+		if (this.options.via === "claude") return this.release();
+
+		if (this.options.via !== "codex") return this.stop();
 		// Codex also emits SessionEnd after inactivity. Give a simultaneous archive
 		// operation time to publish its explicit notification before disconnecting.
 		this.sessionEndTimer ??= setTimeout(this.stop, 5000);

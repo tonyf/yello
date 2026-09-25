@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeypair } from "@auth/agent";
 import { FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
-import { expireArchivedAgent } from "./archive-agent";
+import { expireArchivedAgent, expireEndedAgent } from "./archive-agent";
 
 const directories: string[] = [];
 
@@ -244,4 +244,40 @@ test("a changed assignment cannot revoke the old runtime", async () => {
 			return { retired: true };
 		}),
 	).rejects.toThrow("assignment changed");
+});
+
+test("an ended session expires its own runtime and keeps credentials for a resume", async () => {
+	const { storage, contextKey, agentId } = await fixture();
+	let called = 0;
+
+	const expired = await expireEndedAgent(
+		contextKey,
+		storage,
+		async (_storage, _serverUrl, target, _profileId, assertCurrent) => {
+			called++;
+			expect(target).toBe(agentId);
+			assertCurrent();
+
+			return { expired: true };
+		},
+	);
+
+	expect(expired).toBe(true);
+	expect(called).toBe(1);
+	expect(await storage.getAgentConnection(agentId)).not.toBeNull();
+	expect(storage.getNativeAttachment(contextKey)?.identity.agentId).toBe(agentId);
+});
+
+test("an ended session leaves a standalone runtime selected into it active", async () => {
+	const { storage, contextKey } = await fixture("ephemeral", "standalone");
+	let called = false;
+
+	const expired = await expireEndedAgent(contextKey, storage, async () => {
+		called = true;
+
+		return { expired: true };
+	});
+
+	expect(expired).toBe(false);
+	expect(called).toBe(false);
 });

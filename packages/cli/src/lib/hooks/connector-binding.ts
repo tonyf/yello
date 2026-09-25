@@ -126,7 +126,8 @@ export function connectorHandler(
 		closed(): boolean;
 		initialized(): Promise<boolean>;
 		stop(): void;
-		sessionEnd?(): void;
+		/** Codex schedules its close; a Claude channel releases only the ended session. */
+		sessionEnd?(): void | Promise<void>;
 		refresh?(): void;
 		/** The connector owns context transitions; the binding only validates the record it is handed. */
 		bind(record: NativeAttachment | undefined): void;
@@ -148,7 +149,7 @@ export function connectorHandler(
 			if (!admitted(action, body, registration)) return new Response(null, { status: 409 });
 
 			if (action === "/close") {
-				if (registration.via === "codex" && body.sessionEnd === true) native.sessionEnd?.();
+				if (body.sessionEnd === true && native.sessionEnd) await native.sessionEnd();
 				else native.stop();
 
 				return new Response(null, { status: 204 });

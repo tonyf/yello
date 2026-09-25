@@ -136,7 +136,8 @@ const TERMINAL_REGISTRATION_CODES = new Set([
 	"invalid_registration",
 ]);
 
-const TERMINAL_AGENT_STATUSES = new Set(["rejected", "revoked", "expired", "claimed"]);
+// An expired runtime belongs to an ended session. Its next signed request reactivates it.
+const TERMINAL_AGENT_STATUSES = new Set(["rejected", "revoked", "claimed"]);
 
 function activeCapabilities(grants: readonly CapabilityGrant[]): string[] {
 	return grants.flatMap((grant) => (grant.status === "active" ? [grant.capability] : []));
@@ -301,7 +302,7 @@ async function savedAgentIsActive(
 	status: string,
 	binding: SavedLogin,
 ): Promise<boolean> {
-	if (context.preserveAssignment && status !== "active")
+	if (context.preserveAssignment && status !== "active" && status !== "expired")
 		throw new CliError(
 			"The assigned runtime is no longer active. Its credentials are preserved for inspection or cleanup.",
 			"provisioning_not_active",

@@ -191,6 +191,31 @@ async function cleanUpDeletedAgent(deleted: {
 	]);
 }
 
+/**
+ * A harness session ended without discarding its identity. Expiry hides the
+ * ephemeral profile from live queries; if the session resumes, its next signed
+ * request reactivates the same runtime with its grants intact.
+ */
+export async function expireEndedEphemeralAgent(profileId: string, runtimeId: string, userId: string) {
+	const expired = await db.transaction(async (tx) => {
+		const { profile, runtime } = await lockOwnedAgent(tx, profileId, userId);
+
+		if (!runtime || runtime.id !== runtimeId)
+			throw new OwnedAgentError(409, "agent_changed", "Agent runtime changed; refresh and try again");
+
+		if (profile.kind === "persistent" || runtime.status !== "active") return false;
+
+		await tx
+			.update(schema.agentAuth)
+			.set({ status: "expired", updatedAt: new Date() })
+			.where(eq(schema.agentAuth.id, runtime.id));
+
+		return true;
+	});
+
+	return { expired };
+}
+
 /** Serialize harness retirement with owner kind changes on the same runtime/profile locks. */
 export async function retireArchivedEphemeralAgent(
 	profileId: string,

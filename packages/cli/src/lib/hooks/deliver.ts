@@ -3,7 +3,10 @@ import { FileAgentStorage } from "@/lib/agent-storage";
 import type { SessionContext } from "@/lib/session-context";
 import { readRegistration } from "./registration";
 
-/** Codex ends the session; the connector for this thread has no further turns to serve. */
+/**
+ * The session ended. A Codex connector has no further turns to serve; a Claude
+ * connector outlives /clear and interactive /resume, so it only releases this session.
+ */
 export async function hookSessionEnd(context: SessionContext, signal: AbortSignal) {
 	const attachment = new FileAgentStorage().getNativeAttachment(context.key);
 

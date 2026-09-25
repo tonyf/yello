@@ -163,7 +163,8 @@ async function approvedStatus(c: Context, auth: Auth, attempt: ProvisioningAttem
 		status = await waitForReadiness(() => auth.agentStatus(agentId), isAgentAuthenticationRace);
 	}
 
-	if (status.status !== "active")
+	// An ended session's runtime is expired; the profile request that follows reactivates it.
+	if (status.status !== "active" && status.status !== "expired")
 		throw new CliError(
 			`The saved runtime is ${status.status}; it will not be replaced automatically.`,
 			"provisioning_not_active",

@@ -210,7 +210,9 @@ test("SessionEnd leaves a window for an archive event; an explicit close stops i
 		closed: () => false,
 		initialized: async () => true,
 		stop: () => stopped++,
-		sessionEnd: () => sessionEnded++,
+		sessionEnd: () => {
+			sessionEnded++;
+		},
 		bind: () => {},
 	});
 

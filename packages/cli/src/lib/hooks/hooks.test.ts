@@ -10,6 +10,7 @@ import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import type { NativeAttachment } from "./attachment";
 import { supervisorIsLive, supervisorPath, writeSupervisor } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
+import { hookSessionEnd } from "./deliver";
 import { appServerHostsThread, connectionFor } from "./host-connection";
 import { inspectStartup } from "./identity";
 import { parseHookInput } from "./input";
@@ -461,6 +462,48 @@ test.each([false, true])(
 		claimNativeContext("claude:two")();
 	},
 );
+
+test("a Claude SessionEnd releases its session and keeps the channel for the next one", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory, CLAUDE_PID: "4242" });
+	const storage = new FileAgentStorage();
+	const one = await selected(storage, startup("claude:one"));
+	const two = await selected(storage, startup("claude:two"));
+	const path = claudeRegistrationPath(4242);
+	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+	const client = new Client({ name: "host", version: "1" });
+
+	const running = runConnector(
+		{ via: "claude", serverUrl: one.serverUrl, registration: path, hostPid: 4242 },
+		serverTransport,
+	);
+
+	const registration = await waitFile(path);
+	cleanup.push(async () => {
+		await client.close();
+
+		if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
+		await running;
+	});
+	await client.connect(clientTransport);
+	const first = attach(storage, one, path, registration.generation);
+	expect((await registrationRequest(registration, "bind", one.contextKey, first)).state).toBe("ready");
+
+	const ended = { harness: "claude" as const, key: one.contextKey, sessionId: "one" };
+	expect(await hookSessionEnd(ended, AbortSignal.timeout(5000))).toBe(true);
+	// The ended session's delivery and authority are gone; the channel itself keeps running.
+	const released = readRegistration(path);
+	expect(released.contextKey).toBeNull();
+	expect(released.generation).not.toBe(registration.generation);
+	await expect(registrationRequest(registration, "status", "claude:one")).rejects.toThrow();
+	claimNativeContext("claude:one")();
+
+	const second = attach(storage, two, path, released.generation);
+	expect((await registrationRequest(released, "bind", two.contextKey, second)).state).toBe("ready");
+	await client.close();
+	await running;
+	claimNativeContext("claude:two")();
+});
 
 test("fresh Codex thread stays pending until listed and keeps its identity", async () => {
 	const directory = fixture();

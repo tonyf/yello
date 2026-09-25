@@ -201,6 +201,27 @@ describe("reactivation preserves approved grants", () => {
 		expect(await activeGrants(agentId)).toEqual([...capabilities].sort());
 	}, 30_000);
 
+	test("a runtime expired when its session ended reactivates on the resumed session's first request", async () => {
+		const { agentId, agentKeypair } = await register(capabilities);
+		// POST /api/agents/self/expire sets only the status; these runtimes carry no expiry timestamp.
+		await db.update(schema.agentAuth).set({ status: "expired" }).where(eq(schema.agentAuth.id, agentId));
+
+		const agentJwt = await signAgentJWT({ agentKeypair, agentId, audience: issuer, capabilities: ["profile:read"] });
+
+		const response = await auth.handler(
+			new Request(`${issuer}/agent/session`, {
+				method: "GET",
+				headers: { authorization: `Bearer ${agentJwt}`, accept: "application/json" },
+			}),
+		);
+
+		expect(response.status).toBe(200);
+		expect(await db.query.agentAuth.findFirst({ where: { id: { eq: agentId } } })).toMatchObject({
+			status: "active",
+		});
+		expect(await activeGrants(agentId)).toEqual([...capabilities].sort());
+	}, 30_000);
+
 	test("closing registration keeps the host budget for existing runtimes", async () => {
 		const narrowed = ["profile:read"];
 		const { agentId, agentKeypair } = await register(narrowed);

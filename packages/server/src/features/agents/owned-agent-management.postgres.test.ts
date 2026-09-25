@@ -322,6 +322,34 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		expect(cleanup.streams).toHaveBeenCalledWith(chatId);
 		expect(cleanup.avatar).toHaveBeenCalledWith("/api/media/avatars/test.webp");
 	});
+	it("expires an ephemeral runtime when its session ends and keeps the identity for resume", async () => {
+		expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(200);
+		const response = await request("POST", { profileId }, { agent: true, path: "self/expire" });
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ expired: true });
+		expect(await getProfile()).toMatchObject({ kind: "ephemeral", agentAuthId: runtimeId });
+		expect(await getRuntime()).toMatchObject({
+			status: "expired",
+			publicKey: `key-${runtimeId}`,
+			kid: `kid-${runtimeId}`,
+		});
+		expect(await db.select().from(schema.chat)).toHaveLength(1);
+		expect(cleanup.streams).not.toHaveBeenCalled();
+	});
+	it("leaves a persistent runtime active when its session ends", async () => {
+		const response = await request("POST", { profileId }, { agent: true, path: "self/expire" });
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ expired: false });
+		expect(await getRuntime()).toMatchObject({ status: "active" });
+	});
+	it("cannot expire a different profile's runtime", async () => {
+		const response = await request("POST", { profileId: peerId }, { agent: true, path: "self/expire" });
+
+		expect(response.status).toBe(404);
+		expect(await getRuntime()).toMatchObject({ status: "active" });
+	});
 	it("cannot archive a different profile", async () => {
 		const response = await request("POST", { profileId: peerId }, { agent: true, path: "self/archive" });
 

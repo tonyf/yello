@@ -380,6 +380,9 @@ export class ConnectorDelivery {
 
 		throw new CliError("Unknown delivery command.", "invalid_arguments");
 	}
+	settled() {
+		return this.lifecycle.settled();
+	}
 	async close() {
 		await this.lifecycle.close();
 	}

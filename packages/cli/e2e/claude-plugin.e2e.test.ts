@@ -108,11 +108,15 @@ liveTest(
 			expect(startup.result).toContain(record.identity.handle);
 			// The channel exits with its Claude process and removes its registration.
 			expect(existsSync(attachment.connection.registration)).toBe(false);
+			// SessionEnd expires the runtime this session provisioned; its credentials stay for the resume.
+			expect(api.state.expirations).toEqual([{ profileId: attachment.identity.profileId }]);
+			expect(await storage.getAgentConnection(record.identity.agentId)).not.toBeNull();
 			const resumed = await claude("resume", ["--resume", sessionId]);
 			expect(resumed.log).toContain("Yello: ready.");
 			expect(storage.getStartup(key)?.identity?.handle).toBe(record.identity.handle);
 			expect(storage.getNativeAttachment(key)?.connection.generation).not.toBe(attachment.connection.generation);
 			expect(api.state.registrations).toBe(1);
+			expect(api.state.expirations).toHaveLength(2);
 		} finally {
 			api.close();
 			rmSync(root, { recursive: true, force: true });

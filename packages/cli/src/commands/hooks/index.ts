@@ -1,5 +1,6 @@
 import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
+import { expireEndedAgent } from "@/lib/hooks/archive-agent";
 import { superviseCodex } from "@/lib/hooks/codex-supervisor";
 import { runConnector } from "@/lib/hooks/connector";
 import { hookSessionEnd } from "@/lib/hooks/deliver";
@@ -231,13 +232,20 @@ const deliver = define({
 
 const end = define({
 	name: "session-end",
-	description: "Close this thread's Yello connector when Codex ends the session (SessionEnd hook input)",
+	description:
+		"Release this thread's Yello connector when Codex or Claude Code ends the session (SessionEnd hook input)",
 	args: { via: viaArg },
 	run: async ({ values }) => {
-		codexOnly(values.via, {});
-		const signal = AbortSignal.timeout(2500);
-		const { context } = parseHookInput(await readHookInput(signal), "codex", ["SessionEnd"]);
+		const via = hookHost(values.via);
+
+		if (via === "pi") throw new CliError("Use --via codex or --via claude.", "invalid_arguments");
+		const signal = AbortSignal.timeout(via === "claude" ? 4000 : 2500);
+		const { context } = parseHookInput(await readHookInput(signal), via, ["SessionEnd"]);
 		await hookSessionEnd(context, signal).catch(() => false);
+
+		// Claude Code has no archive event. The ended session's runtime expires here, after its
+		// delivery drained, and reactivates on its first request if the session is resumed.
+		if (via === "claude") await requestScope.run(signal, () => expireEndedAgent(context.key)).catch(() => false);
 	},
 });
 

@@ -144,6 +144,8 @@ const ACTIONS = new Map<string, string>(
 		unsupported_platform: "Run the native integration in WSL on Windows.",
 		registration_outcome_unknown:
 			"The saved registration has an uncertain outcome. Inspect the account before creating another identity.",
+		registration_rate_limited:
+			"Yello is rate limiting new agent registrations. Wait a minute, then resume this thread to retry its saved startup attempt.",
 		provisioning_not_active:
 			"The saved runtime needs attention. Resume its provisioning explicitly before retrying this hook.",
 	}),

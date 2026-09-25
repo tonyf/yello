@@ -54,7 +54,7 @@ async function expireRemote(
  * The runtime this thread's own startup provisioned. A persistent or explicitly
  * selected identity outlives the thread, so it resolves to nothing.
  */
-function provisionedRuntime(contextKey: string, storage: FileAgentStorage) {
+function provisionedRuntime(contextKey: string, storage: FileAgentStorage, endedGeneration?: string | null) {
 	const attachment = storage.getNativeAttachment(contextKey);
 	const startup = storage.getStartup(contextKey);
 	const assignment = storage.getAssignment(contextKey);
@@ -88,7 +88,8 @@ function provisionedRuntime(contextKey: string, storage: FileAgentStorage) {
 			(attachment && !current) ||
 			assignment?.revision !== revision ||
 			assignment?.runtimeId !== agentId ||
-			assignment?.cleared
+			assignment?.cleared ||
+			(endedGeneration !== undefined && (current?.connection.generation ?? null) !== endedGeneration)
 		)
 			throw new Error("The thread's agent assignment changed before retirement.");
 	};
@@ -119,13 +120,16 @@ export async function expireArchivedAgent(
 /**
  * Expire the runtime provisioned for this ended session. Its credentials stay
  * saved: resuming the session signs a request that reactivates the same runtime.
+ * `endedGeneration` is the attachment's connector generation when the session
+ * ended; a resume that attached again since then keeps its runtime.
  */
 export async function expireEndedAgent(
 	contextKey: string,
+	endedGeneration: string | null,
 	storage = new FileAgentStorage(),
 	expire: typeof expireRemote = expireRemote,
 ) {
-	const runtime = provisionedRuntime(contextKey, storage);
+	const runtime = provisionedRuntime(contextKey, storage, endedGeneration);
 
 	if (!runtime) return false;
 	const { serverUrl, agentId, profileId, assertCurrent } = runtime;

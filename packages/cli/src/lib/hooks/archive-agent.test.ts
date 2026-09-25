@@ -252,6 +252,7 @@ test("an ended session expires its own runtime and keeps credentials for a resum
 
 	const expired = await expireEndedAgent(
 		contextKey,
+		storage.getNativeAttachment(contextKey)!.connection.generation,
 		storage,
 		async (_storage, _serverUrl, target, _profileId, assertCurrent) => {
 			called++;
@@ -272,12 +273,28 @@ test("an ended session leaves a standalone runtime selected into it active", asy
 	const { storage, contextKey } = await fixture("ephemeral", "standalone");
 	let called = false;
 
-	const expired = await expireEndedAgent(contextKey, storage, async () => {
+	const expired = await expireEndedAgent(contextKey, null, storage, async () => {
 		called = true;
 
 		return { expired: true };
 	});
 
 	expect(expired).toBe(false);
+	expect(called).toBe(false);
+});
+
+test("an ended session keeps a runtime that a resume attached again", async () => {
+	const { storage, contextKey } = await fixture();
+	const ended = storage.getNativeAttachment(contextKey)!;
+	storage.setNativeAttachment({ ...ended, connection: { ...ended.connection, generation: crypto.randomUUID() } });
+	let called = false;
+
+	await expect(
+		expireEndedAgent(contextKey, ended.connection.generation, storage, async () => {
+			called = true;
+
+			return { expired: true };
+		}),
+	).rejects.toThrow("assignment changed");
 	expect(called).toBe(false);
 });

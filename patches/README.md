@@ -9,8 +9,6 @@ the fixes and passes the regressions.
   request. Both SSE and polling use the same completion check.
 - `@better-auth/agent-auth`: Expired active grants must not hide pending or renewed
   grants in status responses or prevent approval from issuing a new grant.
-- `@better-auth/agent-auth`: The runtime quota counts only unexpired agents, so an
-  expired runtime no longer consumes one of `maxAgentsPerUser`.
 - `@better-auth/agent-auth`: Reactivating an expired runtime leaves its capability
   grants alone. Upstream rebuilds them from the host's `default_capabilities` with
   `clearExisting`, which deletes every grant the owner approved and replaces it

@@ -18,7 +18,6 @@ export function provisioningServer() {
 		registrations: 0,
 		delaySession: false,
 		failRegistration: false,
-		registrationLimit: false,
 		registrationRateLimit: false,
 		failBootstrap: false,
 		failPreflight: false,
@@ -166,12 +165,6 @@ export function provisioningServer() {
 						return Response.json(
 							{ message: "Too many requests. Please try again later." },
 							{ status: 429, headers: { "X-Retry-After": "60" } },
-						);
-
-					if (state.registrationLimit)
-						return Response.json(
-							{ error: "agent_limit_reached", message: "SECRET-MUST-NOT-REACH-HOOK" },
-							{ status: 400 },
 						);
 
 					return state.failRegistration

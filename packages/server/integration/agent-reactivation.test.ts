@@ -68,9 +68,8 @@ describe("reactivation preserves approved grants", () => {
 	});
 
 	beforeEach(async () => {
-		// Each test registers its own runtime. Clearing them keeps the suite under
-		// maxAgentsPerUser however many tests it grows to, and the grant rows go
-		// with them through the cascade.
+		// Each test registers its own runtime. Clearing them isolates the tests, and
+		// the grant rows go with them through the cascade.
 		await db.delete(schema.agentAuth).where(eq(schema.agentAuth.hostId, hostId));
 		await db
 			.update(schema.agentHost)

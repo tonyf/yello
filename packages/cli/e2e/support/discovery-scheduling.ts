@@ -65,6 +65,7 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 	};
 
 	const t0 = Date.now();
+	let probing = false;
 	const trace = (label: string, extra?: unknown) =>
 		console.log("DIAGT", Date.now() - t0, label, extra === undefined ? "" : JSON.stringify(extra));
 	try {
@@ -135,9 +136,28 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 		for (const peer of peers)
 			controlChats.push(await harness.aliceHuman.createChat(receiverIdentity.profileId, peer.id));
 		trace("control chats created");
+		probing = true;
+		const probe = async (label: string, op: () => Promise<unknown>) => {
+			while (probing) {
+				const start = Date.now();
+				await op().catch((error) => trace(`${label} probe error`, String(error)));
+				const took = Date.now() - start;
+				if (took > 500) trace(`${label} stall`, { took, endedAt: Date.now() - t0 });
+				await Bun.sleep(100);
+			}
+		};
+		const probes = [
+			probe("db", () => sql`SELECT 1`),
+			probe("server", () => fetch(`${harness.serverOrigin}/api/auth/ok`).then((r) => r.text())),
+		];
+		const stopProbes = async () => {
+			probing = false;
+			await Promise.all(probes);
+		};
 		const background = controlChats.slice(0, 2).map((chat) => chat.id);
 		const foreground = controlChats[2]!.id;
 		// Excluded metadata has no storage authority. Inspecting it would expose a reset error.
+		trace("insert start");
 		await sql`
 			WITH peers AS (
 				INSERT INTO agent_profile (id, name, username, user_id, kind, visibility, created_at, updated_at)
@@ -187,6 +207,7 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 		expect(after.diagnostics.effects.initialize).toEqual({ inspections: 4, claims: 2 });
 		expect(after.discovery.lastComplete).toBeGreaterThan(before.discovery.lastComplete!);
 		expect(Date.now() - deletedAt).toBeLessThan(5000);
+		await stopProbes();
 		console.log(
 			"discovery scheduling evidence",
 			JSON.stringify({
@@ -198,6 +219,7 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 			}),
 		);
 	} finally {
+		probing = false;
 		release();
 
 		for (const { id, host } of native) {

@@ -621,7 +621,8 @@ export function useCreateApiKey() {
 	return useMutation({
 		mutationFn: (json: Parameters<(typeof api)["api-keys"]["$post"]>[0]["json"]) =>
 			parseApiResponse(api["api-keys"].$post({ json })),
-		onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }),
+		// A failed response can still hide a created key, so refresh the list either way.
+		onSettled: () => qc.invalidateQueries({ queryKey: ["api-keys"] }),
 	});
 }
 

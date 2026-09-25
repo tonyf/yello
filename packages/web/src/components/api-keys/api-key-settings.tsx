@@ -25,7 +25,15 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import {
+	Field,
+	FieldDescription,
+	FieldError,
+	FieldGroup,
+	FieldLabel,
+	FieldLegend,
+	FieldSet,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import {
@@ -169,6 +177,9 @@ function CreateApiKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
 	function close(next: boolean) {
 		if (next) return onOpenChange(true);
+
+		// Dismissing mid-request would drop a created key's one-time secret.
+		if (create.isPending) return;
 		onOpenChange(false);
 		create.reset();
 		setName("");
@@ -273,7 +284,11 @@ function CreateApiKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 							<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
 								<Field>
 									<FieldLabel htmlFor={`${id}-organization`}>Acts in</FieldLabel>
-									<Select value={organizationId} onValueChange={setOrganizationId}>
+									<Select
+										value={organizationId}
+										onValueChange={setOrganizationId}
+										disabled={organizations.isPending}
+									>
 										<SelectTrigger id={`${id}-organization`}>
 											<SelectValue />
 										</SelectTrigger>
@@ -286,7 +301,23 @@ function CreateApiKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 											))}
 										</SelectContent>
 									</Select>
-									<FieldDescription>An organization key stops working if you leave it.</FieldDescription>
+									{organizations.isError ? (
+										<FieldError>
+											<div className="flex flex-col items-start gap-2">
+												<p>Couldn't load your organizations, so only Personal is available.</p>
+												<Button
+													type="button"
+													variant="outline"
+													size="sm"
+													onClick={() => void organizations.refetch()}
+												>
+													Try again
+												</Button>
+											</div>
+										</FieldError>
+									) : (
+										<FieldDescription>An organization key stops working if you leave it.</FieldDescription>
+									)}
 								</Field>
 								<Field>
 									<FieldLabel htmlFor={`${id}-expiry`}>Expires</FieldLabel>
@@ -314,7 +345,7 @@ function CreateApiKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 						</FieldGroup>
 					</div>
 					<DialogFooter>
-						<Button type="button" variant="outline" onClick={() => close(false)}>
+						<Button type="button" variant="outline" disabled={create.isPending} onClick={() => close(false)}>
 							Cancel
 						</Button>
 						<Button type="submit" disabled={create.isPending || !name.trim() || !scopes.length}>

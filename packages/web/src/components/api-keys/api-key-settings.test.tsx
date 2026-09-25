@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 	create: vi.fn(),
 	revoke: vi.fn(),
 	copy: vi.fn(),
+	organizations: vi.fn(),
 }));
 
 vi.mock("@/lib/auth-client", () => ({
@@ -32,7 +33,7 @@ vi.mock("@/lib/auth-client", () => ({
 
 vi.mock("@/lib/queries", () => ({
 	useApiKeys: () => ({ data: { keys: mocks.keys() }, error: null, isPending: false }),
-	useOrganizations: () => ({ data: [{ id: organizationId, name: "Dream3D" }] }),
+	useOrganizations: () => mocks.organizations(),
 	useCreateApiKey: () => useMutation({ mutationFn: mocks.create }),
 	useRevokeApiKey: () => useMutation({ mutationFn: mocks.revoke }),
 }));
@@ -48,6 +49,11 @@ function renderSettings() {
 describe("ApiKeySettings", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		mocks.organizations.mockReturnValue({
+			data: [{ id: organizationId, name: "Dream3D" }],
+			isPending: false,
+			isError: false,
+		});
 	});
 
 	test("creates a scoped key and reveals the secret once", async () => {
@@ -85,6 +91,44 @@ describe("ApiKeySettings", () => {
 
 		await user.click(screen.getByRole("button", { name: "Done" }));
 		await waitFor(() => expect(screen.queryByText(secret)).toBeNull());
+	});
+
+	test("stays open while creation is in flight and still reveals the secret", async () => {
+		const user = userEvent.setup();
+		mocks.keys.mockReturnValue([]);
+		let resolve: (value: unknown) => void = () => undefined;
+		mocks.create.mockReturnValue(new Promise((settle) => (resolve = settle)));
+		renderSettings();
+
+		await user.click(screen.getByRole("button", { name: "Create key" }));
+		const dialog = screen.getByRole("dialog");
+		await user.type(within(dialog).getByLabelText("Name"), "Nightly sync");
+		await user.click(within(dialog).getByRole("checkbox", { name: "agents:read" }));
+		await user.click(within(dialog).getByRole("button", { name: "Create key" }));
+
+		await waitFor(() =>
+			expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true),
+		);
+		await user.keyboard("{Escape}");
+		expect(screen.getByRole("dialog")).toBeTruthy();
+
+		resolve({ ...summary, key: secret });
+		await screen.findByRole("heading", { name: "Copy your API key" });
+		expect(screen.getByLabelText("Nightly sync")).toHaveProperty("value", secret);
+	});
+
+	test("explains an organization lookup failure and retries it", async () => {
+		const user = userEvent.setup();
+		const refetch = vi.fn();
+		mocks.keys.mockReturnValue([]);
+		mocks.organizations.mockReturnValue({ data: undefined, isPending: false, isError: true, refetch });
+		renderSettings();
+
+		await user.click(screen.getByRole("button", { name: "Create key" }));
+
+		expect(screen.getByRole("alert").textContent).toContain("Couldn't load your organizations");
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(refetch).toHaveBeenCalled();
 	});
 
 	test("lists keys without secrets and revokes after confirmation", async () => {

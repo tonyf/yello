@@ -78,11 +78,11 @@ describe.skipIf(!databaseUrl?.match(/\/yello_agent_bind_test(?:\?|$)/))("SDK aga
 		const updated = await yello.agents.update({ param: { agentId: created.id }, json: { name: "Renamed" } });
 		expect(updated).toMatchObject({ id: created.id, name: "Renamed" });
 
-		const { agents } = await yello.agents.list({});
+		const { agents } = await yello.agents.list({ query: {} });
 		expect(agents.map((agent) => agent.agentId)).toContain(created.id);
 
 		await yello.agents.delete({ param: { agentId: created.id } });
-		expect((await yello.agents.list({})).agents.map((agent) => agent.agentId)).not.toContain(created.id);
+		expect((await yello.agents.list({ query: {} })).agents.map((agent) => agent.agentId)).not.toContain(created.id);
 	});
 
 	test("surfaces missing scopes as YelloError", async () => {

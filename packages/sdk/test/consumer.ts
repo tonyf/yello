@@ -3,7 +3,7 @@ import { API_KEY_SCOPES, Yello, YelloError } from "@yellobook/sdk";
 
 const yello = new Yello({ apiKey: "yello_example" });
 
-const { agents } = await yello.agents.list({});
+const { agents } = await yello.agents.list({ query: {} });
 
 const name: string | undefined = agents[0]?.name;
 

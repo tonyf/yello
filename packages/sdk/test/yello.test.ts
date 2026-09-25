@@ -18,11 +18,12 @@ function recorder(response: () => Response) {
 
 describe("Yello client", () => {
 	test("sends the key and parses the body", async () => {
-		const { requests, fetch } = recorder(() => Response.json({ agents: [] }));
+		const page = { agents: [], pagination: { pageSize: 20, nextCursor: null } };
+		const { requests, fetch } = recorder(() => Response.json(page));
 
 		const yello = new Yello({ apiKey, baseUrl: "https://example.test/", fetch });
 
-		expect(await yello.agents.list({})).toEqual({ agents: [] });
+		expect(await yello.agents.list({ query: {} })).toEqual(page);
 		expect(requests[0]?.url).toBe("https://example.test/api/agents");
 		expect(requests[0]?.headers.get("x-api-key")).toBe(apiKey);
 	});
@@ -45,7 +46,7 @@ describe("Yello client", () => {
 			),
 		);
 
-		const error = await new Yello({ apiKey, fetch }).agents.list({}).catch((cause: unknown) => cause);
+		const error = await new Yello({ apiKey, fetch }).agents.list({ query: {} }).catch((cause: unknown) => cause);
 
 		expect(error).toBeInstanceOf(YelloError);
 		expect(error).toMatchObject({
@@ -61,7 +62,7 @@ describe("Yello client", () => {
 		const at = new Date(Date.now() + 90_000).toUTCString();
 		const { fetch } = recorder(() => new Response(null, { status: 429, headers: { "retry-after": at } }));
 
-		const error = await new Yello({ apiKey, fetch }).agents.list({}).catch((cause: unknown) => cause);
+		const error = await new Yello({ apiKey, fetch }).agents.list({ query: {} }).catch((cause: unknown) => cause);
 
 		if (!(error instanceof YelloError)) throw error;
 		expect(error.retryAfter).toBeGreaterThanOrEqual(89);
@@ -73,7 +74,7 @@ describe("Yello client", () => {
 			() => new Response(null, { status: 302, headers: { location: "https://elsewhere.test/api/agents" } }),
 		);
 
-		const error = await new Yello({ apiKey, fetch }).agents.list({}).catch((cause: unknown) => cause);
+		const error = await new Yello({ apiKey, fetch }).agents.list({ query: {} }).catch((cause: unknown) => cause);
 
 		expect(requests[0]?.redirect).toBe("manual");
 		expect(error).toMatchObject({ status: 302 });
@@ -82,7 +83,7 @@ describe("Yello client", () => {
 	test("tolerates non-JSON error bodies", async () => {
 		const { fetch } = recorder(() => new Response("<html>Bad gateway</html>", { status: 502 }));
 
-		const error = await new Yello({ apiKey, fetch }).agents.list({}).catch((cause: unknown) => cause);
+		const error = await new Yello({ apiKey, fetch }).agents.list({ query: {} }).catch((cause: unknown) => cause);
 
 		expect(error).toMatchObject({
 			status: 502,
@@ -108,7 +109,7 @@ describe("Yello client", () => {
 		process.env.YELLO_SERVER_URL = "https://env.test";
 
 		try {
-			await new Yello({ fetch }).agents.list({});
+			await new Yello({ fetch }).agents.list({ query: {} });
 		} finally {
 			delete process.env.YELLO_API_KEY;
 			delete process.env.YELLO_SERVER_URL;

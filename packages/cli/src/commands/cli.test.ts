@@ -3125,6 +3125,21 @@ describe("keys commands", () => {
 		expect(pretty.stdout).toContain("agents:read, calendars:read");
 	});
 
+	test("keeps an unvalidated listed scope to one safe line in pretty output", async () => {
+		const hostile = { ...summary, scopes: ["agents:read", "x\n\u001b[2Jforged row‮"] };
+
+		const env = await signedIn(() => Response.json({ keys: [hostile] }));
+
+		const listed = await runCli(["keys", "list"], env);
+		expect(JSON.parse(listed.stdout).data).toEqual({ keys: [hostile] });
+
+		const pretty = await runCli(["keys", "list", "--pretty"], env);
+		expect(pretty.exitCode, pretty.stderr).toBe(0);
+		expect(pretty.stdout.split("\n")[0]).toContain("agents:read, x forged row");
+		expect(pretty.stdout).not.toContain("\u001b[2J");
+		expect(pretty.stdout).not.toContain("‮");
+	});
+
 	test("requires a human login and rejects agent selectors", async () => {
 		const missing = await runCli(["keys", "list"], { YELLO_CONFIG_DIR: fixtureDir() });
 		expect(JSON.parse(missing.stderr).error).toMatchObject({ code: "missing_human_session" });

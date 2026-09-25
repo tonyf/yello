@@ -15,9 +15,9 @@ import { humanRequest } from "@/lib/human-agent-bootstrap";
 import { CliError, prettyArg, printSuccess, printTextLine } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
 
-// Key names are user text; keep them to one line with no terminal control sequences.
-const label = (key: { id: string; name: string | null }) =>
-	terminalSafeText((key.name ?? key.id).replace(/\r\n?|\n|\u2028|\u2029/g, " "));
+// Key names are user text, and listed scopes are unvalidated strings; keep both to one line
+// with no terminal control sequences in pretty output.
+const oneLine = (text: string) => terminalSafeText(text.replace(/\r\n?|\n|\u2028|\u2029/g, " "));
 
 // A key made by a newer server can carry a scope this CLI predates. Listing only shows
 // scopes, so it keeps unknown ones rather than failing to list keys the user may need to revoke.
@@ -82,7 +82,7 @@ const create = define({
 		// one line (even with 2>&1) can lose it. It bypasses console so instrumentation never
 		// records it; the context follows on stderr.
 		await printTextLine(created.key);
-		console.error(`${bold(label(created))} · ${created.scopes.join(", ")}`);
+		console.error(`${bold(oneLine(created.name ?? created.id))} · ${created.scopes.join(", ")}`);
 		console.error(dim("Store this key now; Yello cannot show it again. Use it as YELLO_API_KEY."));
 	},
 });
@@ -104,7 +104,7 @@ const list = define({
 		}
 
 		for (const key of keys) {
-			console.log(`${bold(label(key))} ${key.start ?? ""}… · ${key.scopes.join(", ")}`);
+			console.log(`${bold(oneLine(key.name ?? key.id))} ${key.start ?? ""}… · ${oneLine(key.scopes.join(", "))}`);
 			console.log(
 				dim(
 					`  id: ${key.id} · ${key.organizationId ? `org: ${key.organizationId}` : "personal"} · last used: ${key.lastUsedAt ?? "never"} · expires: ${key.expiresAt ?? "never"}`,

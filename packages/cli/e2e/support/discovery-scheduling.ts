@@ -64,8 +64,12 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 		return z.object({ data: z.record(z.string(), z.unknown()) }).parse(result.json).data;
 	};
 
+	const t0 = Date.now();
+	const trace = (label: string, extra?: unknown) =>
+		console.log("DIAGT", Date.now() - t0, label, extra === undefined ? "" : JSON.stringify(extra));
 	try {
 		const mutations = await harness.mutationClient();
+		trace("mutation client");
 
 		for (const { id, host } of native) {
 			const started = await harness.alice.run(
@@ -83,6 +87,7 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 			);
 		}
 
+		trace("sessions started");
 		const receiver = native[0]!,
 			sender = native[1]!;
 
@@ -94,12 +99,24 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 
 		const status = async (chat?: string) =>
 			Status.parse(await run(["delivery", "status", ...(chat ? ["--chat", chat] : [])], receiver.id));
+		const snap = async (label: string, chat?: string) => {
+			const st = await status(chat);
+			trace(label, {
+				total: st.total,
+				chats: chat ? st.chats : undefined,
+				discovery: st.discovery,
+				lanes: st.diagnostics.lanes,
+				effects: st.diagnostics.effects,
+			});
+			return st;
+		};
 
 		await until(
 			async () => (await status(retainedId)).chats[0]?.state === "waiting_for_ack",
 			"retained input is presented",
 		);
 		expect((await status()).readConnections).toBe(0);
+		trace("retained presented");
 		await run(["delivery", "pause"], receiver.id);
 		const peers = [];
 
@@ -117,6 +134,7 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 
 		for (const peer of peers)
 			controlChats.push(await harness.aliceHuman.createChat(receiverIdentity.profileId, peer.id));
+		trace("control chats created");
 		const background = controlChats.slice(0, 2).map((chat) => chat.id);
 		const foreground = controlChats[2]!.id;
 		// Excluded metadata has no storage authority. Inspecting it would expose a reset error.
@@ -130,14 +148,16 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 			INSERT INTO chat ("agentAId", "agentBId")
 			SELECT LEAST(id, ${receiverIdentity.profileId}::uuid), GREATEST(id, ${receiverIdentity.profileId}::uuid) FROM peers
 		`;
+		trace("excluded rows inserted");
 		const gate = harness.blockChatStorage(background);
 		release = gate.release;
 		await run(
 			["delivery", "listen", "--peer", senderIdentity.profileId, "--peer", peers[0]!.id, "--peer", peers[1]!.id],
 			receiver.id,
 		);
+		trace("listen returned");
 		await until(async () => {
-			const current = await status();
+			const current = await snap("wait slots");
 
 			return (
 				current.total === 10004 &&
@@ -145,17 +165,18 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 				gate.entered().every((count) => count > 0)
 			);
 		}, "10,000 excluded rows and both blocked background slots");
-		const before = await status();
+		const before = await snap("before");
 		expect(before.diagnostics.effects.initialize).toEqual({ inspections: 3, claims: 1 });
 		expect(before.diagnostics.effects.lookup.inspections).toBe(0);
 		expect(before.diagnostics.lanes.background.queued).toBe(0);
 		await run(["chats", "send", foreground, "foreground passes blocked initialization"], receiver.id);
 		expect((await status()).diagnostics.effects.initialize).toEqual({ inspections: 4, claims: 2 });
 		expect((await status()).diagnostics.lanes.background.active).toBe(2);
+		await snap("pre-delete", retainedId);
 		const deletedAt = Date.now();
 		expect(await mutations.deleteChat(retainedId)).toMatchObject({ id: retainedId });
 		await until(
-			async () => (await status(retainedId)).chats.length === 0,
+			async () => (await snap("wait retire", retainedId)).chats.length === 0,
 			"cross-process invalidation retires ACK-blocked chat",
 			4000,
 		);

@@ -28,6 +28,8 @@ liveTest(
 		mkdirSync(config, { recursive: true, mode: 0o700 });
 		mkdirSync(cwd);
 		const api = provisioningServer();
+		// Slower than Claude Code's 1.5-second SessionEnd budget: only a detached worker can finish.
+		api.state.expireDelay = 2500;
 		new FileHumanCredentialStorage(join(config, "state.json")).set(api.origin, {
 			accessToken: "test-only-human",
 			tokenType: "Bearer",
@@ -108,7 +110,10 @@ liveTest(
 			expect(startup.result).toContain(record.identity.handle);
 			// The channel exits with its Claude process and removes its registration.
 			expect(existsSync(attachment.connection.registration)).toBe(false);
-			// SessionEnd expires the runtime this session provisioned; its credentials stay for the resume.
+
+			// SessionEnd's detached worker expires the runtime this session provisioned; credentials stay for the resume.
+			for (const deadline = Date.now() + 10000; !api.state.expirations.length && Date.now() < deadline;)
+				await Bun.sleep(100);
 			expect(api.state.expirations).toEqual([{ profileId: attachment.identity.profileId }]);
 			expect(await storage.getAgentConnection(record.identity.agentId)).not.toBeNull();
 			const resumed = await claude("resume", ["--resume", sessionId]);
@@ -116,6 +121,9 @@ liveTest(
 			expect(storage.getStartup(key)?.identity?.handle).toBe(record.identity.handle);
 			expect(storage.getNativeAttachment(key)?.connection.generation).not.toBe(attachment.connection.generation);
 			expect(api.state.registrations).toBe(1);
+
+			for (const deadline = Date.now() + 10000; api.state.expirations.length < 2 && Date.now() < deadline;)
+				await Bun.sleep(100);
 			expect(api.state.expirations).toHaveLength(2);
 		} finally {
 			api.close();

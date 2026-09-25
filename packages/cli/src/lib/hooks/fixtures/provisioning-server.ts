@@ -36,6 +36,7 @@ export function provisioningServer() {
 		organizations: [] as Array<{ id: string; name: string }>,
 		afterBootstrap: () => {},
 		expirations: [] as Array<{ profileId: string }>,
+		expireDelay: 0,
 	};
 
 	const capabilities: Array<{ capability: string; status: string }> = DEFAULT_AGENT_CAPABILITIES.map((capability) => ({
@@ -189,6 +190,7 @@ export function provisioningServer() {
 				}
 
 				case "/api/agents/self/expire": {
+					await Bun.sleep(state.expireDelay);
 					state.expirations.push((await request.json()) as { profileId: string });
 
 					return Response.json({ expired: state.profileKind === "ephemeral" });

@@ -21,7 +21,7 @@
 						"type": "command",
 						"command": "${CLAUDE_PLUGIN_ROOT}/scripts/yello",
 						"args": ["hooks", "session-end", "--via", "claude"],
-						"timeout": 5
+						"timeout": 2
 					}
 				]
 			}

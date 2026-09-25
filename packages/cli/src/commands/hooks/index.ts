@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
+import { currentCliArguments } from "@/lib/current-cli";
 import { expireEndedAgent } from "@/lib/hooks/archive-agent";
 import { superviseCodex } from "@/lib/hooks/codex-supervisor";
 import { runConnector } from "@/lib/hooks/connector";
@@ -10,6 +12,7 @@ import { claudeRegistrationPath, piRegistrationPath } from "@/lib/hooks/native-p
 import { promptCheck } from "@/lib/hooks/prompt-check";
 import { hookOutput, sessionStartup } from "@/lib/hooks/startup";
 import { CliError, errorDocument, printSuccess } from "@/lib/json-output";
+import { childEnvironment } from "@/lib/paths";
 import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import { resolveSessionContext } from "@/lib/session-context";
@@ -234,18 +237,52 @@ const end = define({
 	name: "session-end",
 	description:
 		"Release this thread's Yello connector when Codex or Claude Code ends the session (SessionEnd hook input)",
-	args: { via: viaArg },
+	args: {
+		via: viaArg,
+		context: { type: "string", description: "Internal: the ended Claude session, retired by a detached worker" },
+	},
 	run: async ({ values }) => {
 		const via = hookHost(values.via);
 
 		if (via === "pi") throw new CliError("Use --via codex or --via claude.", "invalid_arguments");
-		const signal = AbortSignal.timeout(via === "claude" ? 4000 : 2500);
-		const { context } = parseHookInput(await readHookInput(signal), via, ["SessionEnd"]);
-		await hookSessionEnd(context, signal).catch(() => false);
 
-		// Claude Code has no archive event. The ended session's runtime expires here, after its
-		// delivery drained, and reactivates on its first request if the session is resumed.
-		if (via === "claude") await requestScope.run(signal, () => expireEndedAgent(context.key)).catch(() => false);
+		if (values.context !== undefined) {
+			if (via !== "claude") throw new CliError("--context is Claude only.", "invalid_arguments");
+			// The worker outlives Claude Code. It drains the ended session's delivery before the
+			// runtime expires; the first request of a resumed session reactivates it.
+			const context = resolveSessionContext(undefined, { CLAUDE_CODE_SESSION_ID: values.context });
+			const signal = AbortSignal.timeout(30000);
+			await hookSessionEnd(context, signal).catch(() => false);
+			await requestScope.run(signal, () => expireEndedAgent(context.key)).catch(() => false);
+
+			return;
+		}
+
+		const signal = AbortSignal.timeout(via === "claude" ? 1000 : 2500);
+		const { context } = parseHookInput(await readHookInput(signal), via, ["SessionEnd"]);
+
+		if (via === "codex") {
+			await hookSessionEnd(context, signal).catch(() => false);
+
+			return;
+		}
+
+		// Claude Code cancels plugin SessionEnd hooks after 1.5 seconds whatever their timeout, which
+		// cannot cover a drain and a server round trip. A detached worker does both after Claude exits.
+		const executable = currentCliArguments();
+		spawn(
+			executable[0] ?? process.execPath,
+			[
+				...executable.slice(1),
+				"hooks",
+				"session-end",
+				"--via",
+				"claude",
+				"--context",
+				context.key.slice("claude:".length),
+			],
+			{ detached: true, stdio: "ignore", env: childEnvironment() },
+		).unref();
 	},
 });
 

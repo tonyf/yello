@@ -1,9 +1,8 @@
 import { type AuthType, setupAuth } from "@server/features/auth";
 import { handleAuthRequest } from "@server/features/auth/auth-handler";
 import { requireLegalAcceptance } from "@server/features/auth/legal-middleware";
-import { openApiDocumentation } from "@server/openapi";
+import { openApiHandler } from "@server/openapi";
 import { Hono } from "hono";
-import { openAPIRouteHandler } from "hono-openapi";
 import { activity } from "./activity";
 import agents from "./agents";
 import { analytics } from "./analytics";
@@ -48,12 +47,7 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/chats", permissions)
 	.route("/chats", outboundRules);
 
-const app = routes.get(
-	"/openapi",
-	openAPIRouteHandler(routes, {
-		documentation: openApiDocumentation,
-	}),
-);
+const app = routes.get("/openapi", openApiHandler(routes));
 
 export type ApiType = typeof app;
 

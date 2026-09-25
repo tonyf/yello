@@ -70,6 +70,9 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      - name: Check the packed SDK in a clean consumer project
+        run: bun run --cwd packages/sdk test:pack
+
       - name: Build
         env:
           VITE_APP_VERSION: ${{ github.sha }}
@@ -198,6 +201,7 @@ jobs:
           bun test packages/server/integration/agent-approval.test.ts
           bun test packages/server/integration/agent-reactivation.test.ts
           bun test packages/server/integration/api-keys.test.ts
+          bun test packages/sdk/test/integration.test.ts
 
       - name: Check discovery pagination query plans
         env:

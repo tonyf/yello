@@ -57,9 +57,16 @@ const events = <A extends { query: { cursor?: string; position?: string } }>(
 
 			if (wait === undefined) throw failure;
 
+			// Whichever settles first detaches the other, so reconnects never accumulate listeners.
 			await new Promise<void>((resolve) => {
-				const timer = setTimeout(resolve, wait);
-				signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+				const finish = () => {
+					clearTimeout(timer);
+					signal.removeEventListener("abort", finish);
+					resolve();
+				};
+
+				const timer = setTimeout(finish, wait);
+				signal.addEventListener("abort", finish, { once: true });
 			});
 		}
 	};

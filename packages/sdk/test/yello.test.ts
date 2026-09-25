@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Yello, YelloError } from "../src";
 
 const apiKey = `yello_${"a".repeat(64)}`;
@@ -121,16 +121,26 @@ describe("Yello client", () => {
 
 		const cursors: string[] = [];
 
+		const signal = AbortSignal.timeout(10_000);
+
+		const added = spyOn(signal, "addEventListener");
+
+		const removed = spyOn(signal, "removeEventListener");
+
 		const follow = async () => {
-			for await (const event of yello.chats.stream(
-				{ param: { chatId: "chat" }, query: {} },
-				AbortSignal.timeout(10_000),
-			))
+			for await (const event of yello.chats.stream({ param: { chatId: "chat" }, query: {} }, signal))
 				cursors.push(event.cursor);
 		};
 
 		expect(await follow().catch((cause: unknown) => cause)).toMatchObject({ status: 403 });
 		expect(cursors).toEqual(["c1", "c2"]);
+		// Each reconnect wait detaches its abort listener once the timer fires.
+		const attached = new Set(added.mock.calls.map(([, listener]) => listener));
+
+		for (const [, listener] of removed.mock.calls) attached.delete(listener);
+
+		expect(added).toHaveBeenCalled();
+		expect([...attached]).toEqual([]);
 		expect(requests.map((request) => new URL(request.url).searchParams.get("cursor"))).toEqual([
 			null,
 			"c1",

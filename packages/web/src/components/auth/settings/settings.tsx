@@ -2,9 +2,10 @@
 
 import type { SettingsView } from "@better-auth-ui/core";
 import { useAuth, useAuthenticate } from "@better-auth-ui/react";
-import { Building2Icon, CreditCardIcon, Shield, User2, LockKeyhole } from "lucide-react";
+import { Building2Icon, CreditCardIcon, KeyRoundIcon, Shield, User2, LockKeyhole } from "lucide-react";
 import { useMemo } from "react";
 import { PrivacySettings } from "@/components/analytics-consent";
+import { ApiKeySettings } from "@/components/api-keys/api-key-settings";
 import { BillingSettings } from "@/components/billing/billing-settings";
 import { OrganizationSettings } from "@/components/organizations/organization-settings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -12,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { AccountSettings } from "./account/account-settings";
 import { SecuritySettings } from "./security/security-settings";
 
-export type AppSettingsView = SettingsView | "organizations" | "billing" | "privacy";
+export type AppSettingsView = SettingsView | "organizations" | "billing" | "privacy" | "api-keys";
 
 export type SettingsProps = {
 	className?: string;
@@ -102,6 +103,14 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 						Privacy
 					</TabsTrigger>
 					<TabsTrigger
+						value="api-keys"
+						className="gap-1"
+						onClick={() => navigate({ to: `${basePaths.settings}/api-keys` })}
+					>
+						<KeyRoundIcon className="text-muted-foreground" />
+						API keys
+					</TabsTrigger>
+					<TabsTrigger
 						value="organizations"
 						className="gap-1"
 
@@ -151,6 +160,10 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 
 			<TabsContent value="security" tabIndex={-1}>
 				<SecuritySettings />
+			</TabsContent>
+
+			<TabsContent value="api-keys" tabIndex={-1}>
+				<ApiKeySettings />
 			</TabsContent>
 
 			<TabsContent value="organizations" tabIndex={-1}>

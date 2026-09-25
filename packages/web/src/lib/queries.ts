@@ -70,6 +70,9 @@ export const queryKeys = {
 		status: (viewerId?: string, organizationId?: string | null) =>
 			["billing", "status", viewerId ?? "signed-out", organizationId ?? "personal"] as const,
 	},
+	apiKeys: {
+		list: (viewerId?: string) => ["api-keys", "list", viewerId ?? "signed-out"] as const,
+	},
 	agents: {
 		list: () => ["agents", "list"] as const,
 		detail: (agentId: string) => ["agents", "detail", agentId] as const,
@@ -597,6 +600,37 @@ export function useDeleteChat() {
 			qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 			qc.removeQueries({ queryKey: queryKeys.chats.detail(chatId) });
 		},
+	});
+}
+
+// ---------------------------------------------------------------------------
+// API keys (SDK access; the secret is only in the create response)
+// ---------------------------------------------------------------------------
+
+export function useApiKeys(viewerId: string | undefined) {
+	return useQuery({
+		queryKey: queryKeys.apiKeys.list(viewerId),
+		queryFn: ({ signal }) => parseApiResponse(api["api-keys"].$get({}, { init: { signal } })),
+		enabled: !!viewerId,
+	});
+}
+
+export function useCreateApiKey() {
+	const qc = useQueryClient();
+
+	return useMutation({
+		mutationFn: (json: Parameters<(typeof api)["api-keys"]["$post"]>[0]["json"]) =>
+			parseApiResponse(api["api-keys"].$post({ json })),
+		onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }),
+	});
+}
+
+export function useRevokeApiKey() {
+	const qc = useQueryClient();
+
+	return useMutation({
+		mutationFn: (keyId: string) => parseApiResponse(api["api-keys"][":keyId"].$delete({ param: { keyId } })),
+		onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }),
 	});
 }
 

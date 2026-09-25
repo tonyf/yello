@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Settings } from "@/components/auth/settings/settings";
 import { PageHeader } from "@/components/page-header";
 
-const SettingsView = z.enum(["account", "security", "organizations", "billing", "privacy"]);
+const SettingsView = z.enum(["account", "security", "api-keys", "organizations", "billing", "privacy"]);
 
 export const Route = createFileRoute("/dashboard/settings/$view")({
 	beforeLoad: ({ params }) => {
@@ -21,6 +21,10 @@ const settingsHeaders = {
 	security: {
 		title: "Security",
 		description: "Manage sign-in methods and review devices with access to your account.",
+	},
+	"api-keys": {
+		title: "API keys",
+		description: "Create scoped keys for the Yello SDK and revoke ones you no longer use.",
 	},
 	organizations: {
 		title: "Organizations",

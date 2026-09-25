@@ -12,8 +12,9 @@ on:
 permissions:
   contents: read
 
+# One release at a time, so the latest check before publishing sees every earlier release.
 concurrency:
-  group: release-sdk-${{ github.ref_name }}
+  group: release-sdk
   cancel-in-progress: false
 
 jobs:
@@ -24,7 +25,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      dist-tag: ${{ steps.pack.outputs.dist-tag }}
+      version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +35,7 @@ jobs:
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24
+          node-version: 24.21.0
 
       - name: Check the tag matches the package version
         env:
@@ -50,20 +51,13 @@ jobs:
           bun test
           bun run test:pack
 
-      # npm publish moves `latest` unless told otherwise, so a prerelease such as 0.2.0-beta.1
-      # goes to `next`. Build metadata after `+` may contain hyphens, so only the part before it
-      # decides whether the version is a prerelease.
       - name: Pack the release tarball
         id: pack
         working-directory: packages/sdk
         run: |
           mkdir -p "$RUNNER_TEMP/sdk"
           npm pack --pack-destination "$RUNNER_TEMP/sdk"
-          version="$(node -p "require('./package.json').version")"
-          case "${version%%+*}" in
-            *-*) echo "dist-tag=next" >> "$GITHUB_OUTPUT" ;;
-            *) echo "dist-tag=latest" >> "$GITHUB_OUTPUT" ;;
-          esac
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -86,16 +80,24 @@ jobs:
           name: sdk-tarball
           path: sdk
 
-      # Trusted publishing needs Node 22.14+ and npm 11.5.1+.
+      # Trusted publishing needs npm 11.5.1+. Node 24.21.0 bundles npm 11.19.0, so this job
+      # installs nothing from the registry while it can mint the OIDC token.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24
+          node-version: 24.21.0
           registry-url: https://registry.npmjs.org
 
-      - name: Update npm for trusted publishing
-        run: npm install --global npm@11
-
+      # npm publish moves `latest` unless told otherwise. A prerelease goes to `next`, and a stable
+      # version older than the current `latest` (a backport) goes to `maintenance`, so `latest`
+      # never moves backward. Build metadata after `+` may contain hyphens, so it's ignored.
       - name: Publish the tested tarball
         env:
-          DIST_TAG: ${{ needs.build.outputs.dist-tag }}
-        run: npm publish sdk/*.tgz --tag "$DIST_TAG" --ignore-scripts
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          release="${VERSION%%+*}"
+          current="$(npm view @yellobook/sdk dist-tags.latest)"
+          case "$release" in
+            *-*) tag=next ;;
+            *) if [ "$(printf '%s\n%s\n' "$current" "$release" | sort -V | tail -n1)" = "$release" ]; then tag=latest; else tag=maintenance; fi ;;
+          esac
+          npm publish sdk/*.tgz --tag "$tag" --ignore-scripts

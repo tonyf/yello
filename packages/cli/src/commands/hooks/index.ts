@@ -3,11 +3,9 @@ import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { currentCliArguments } from "@/lib/current-cli";
-import { expireEndedAgent } from "@/lib/hooks/archive-agent";
 import { superviseCodex } from "@/lib/hooks/codex-supervisor";
 import { runConnector } from "@/lib/hooks/connector";
-import { hookSessionEnd } from "@/lib/hooks/deliver";
-import { startupLease } from "@/lib/hooks/identity";
+import { hookSessionEnd, retireEndedSession } from "@/lib/hooks/deliver";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
 import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
 import { claudeRegistrationPath, piRegistrationPath } from "@/lib/hooks/native-paths";
@@ -252,20 +250,7 @@ const end = define({
 		if (values.context !== undefined) {
 			if (via !== "claude") throw new CliError("--context is Claude only.", "invalid_arguments");
 			const context = resolveSessionContext(undefined, { CLAUDE_CODE_SESSION_ID: values.context });
-			// The startup lease serializes this worker with a SessionStart resuming the same session:
-			// whichever runs second sees the other's result.
-			const release = await startupLease(context.key, AbortSignal.timeout(10000)).catch(() => undefined);
-
-			if (!release) return;
-
-			try {
-				const signal = AbortSignal.timeout(10000);
-				await requestScope
-					.run(signal, () => expireEndedAgent(context.key, values.generation ?? null))
-					.catch(() => false);
-			} finally {
-				release();
-			}
+			await retireEndedSession(context.key, values.generation ?? null);
 
 			return;
 		}

@@ -93,6 +93,30 @@ describe("API key queries", () => {
 		client.clear();
 	});
 
+	test("treats a key already revoked elsewhere as revoked", async () => {
+		const { client, wrapper } = setup();
+		client.setQueryData(queryKeys.apiKeys.list(viewerId), { keys: [summary] });
+		fetchMock.mockResolvedValue(json({ error: "api_key_not_found", message: "API key not found" }, 404));
+		const { result } = renderHook(() => useRevokeApiKey(), { wrapper });
+
+		await act(async () => {
+			await result.current.mutateAsync(summary.id);
+		});
+
+		expect(client.getQueryData(queryKeys.apiKeys.list(viewerId))).toEqual({ keys: [] });
+		client.clear();
+	});
+
+	test("still fails a revoke the server refuses", async () => {
+		const { wrapper } = setup();
+		fetchMock.mockResolvedValue(json({ error: "internal_error", message: "Something went wrong" }, 500));
+		const { result } = renderHook(() => useRevokeApiKey(), { wrapper });
+
+		await act(async () => {
+			await expect(result.current.mutateAsync(summary.id)).rejects.toMatchObject({ status: 500 });
+		});
+	});
+
 	test("finishes a revoke and drops the key without waiting for the list refresh", async () => {
 		const { client, wrapper } = setup();
 		const kept = { ...summary, id: "00000000-0000-4000-8000-0000000000bb" };

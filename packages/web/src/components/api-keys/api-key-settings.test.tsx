@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-q
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { ApiError } from "@/lib/api-client";
 import { ApiKeySettings } from "./api-key-settings";
 
 const organizationId = "00000000-0000-4000-8000-000000000002";
@@ -138,6 +139,27 @@ describe("ApiKeySettings", () => {
 		expect(refetch).toHaveBeenCalled();
 	});
 
+	test("tells a refused creation apart from one whose outcome is unknown", async () => {
+		const user = userEvent.setup();
+		mocks.keys.mockReturnValue([]);
+		renderSettings();
+
+		await user.click(screen.getByRole("button", { name: "Create key" }));
+		const dialog = screen.getByRole("dialog");
+		await user.type(within(dialog).getByLabelText("Name"), "Nightly sync");
+		await user.click(within(dialog).getByRole("checkbox", { name: "agents:read" }));
+
+		mocks.create.mockRejectedValueOnce(new ApiError("You are not a member of that organization", 404));
+		await user.click(within(dialog).getByRole("button", { name: "Create key" }));
+		expect((await within(dialog).findByRole("alert")).textContent).toContain("Couldn't create the key");
+
+		mocks.create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+		await user.click(within(dialog).getByRole("button", { name: "Create key" }));
+		await waitFor(() =>
+			expect(within(dialog).getByRole("alert").textContent).toContain("The key may have been created"),
+		);
+	});
+
 	test("lists keys without secrets and revokes after confirmation", async () => {
 		const user = userEvent.setup();
 		mocks.keys.mockReturnValue([summary]);
@@ -147,6 +169,7 @@ describe("ApiKeySettings", () => {
 		expect(screen.getByText("agents:read")).toBeTruthy();
 		expect(screen.getByText("chats:read")).toBeTruthy();
 		expect(screen.getByText(/Dream3D · Last used never · Expires never/)).toBeTruthy();
+		expect(screen.getAllByRole("listitem").filter((item) => item.dataset.slot === "item")).toHaveLength(1);
 
 		await user.click(screen.getByRole("button", { name: "Revoke Nightly sync (yello_AbCdEf…)" }));
 		await user.click(await screen.findByRole("button", { name: "Revoke key" }));

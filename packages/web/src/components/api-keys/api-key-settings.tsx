@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/item";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ApiError } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import { useApiKeys, useCreateApiKey, useOrganizations, useRevokeApiKey } from "@/lib/queries";
 
@@ -140,40 +141,43 @@ function KeyRow({ apiKey, onRevoke }: { apiKey: ApiKey; onRevoke: () => void }) 
 	const organization = organizations.data?.find(({ id }) => id === apiKey.organizationId);
 
 	return (
-		<Item>
-			<ItemContent>
-				<ItemTitle>
-					{apiKey.name ?? "Untitled key"}
-					<code className="font-normal text-muted-foreground">{apiKey.start}…</code>
-				</ItemTitle>
-				{/* This row is where a key is audited before revoking, so every scope stays visible and none is clamped. */}
-				<ul aria-label="Scopes" className="flex flex-wrap gap-1">
-					{apiKey.scopes.map((scope) => (
-						<li key={scope}>
-							<Badge variant="secondary">{scope}</Badge>
-						</li>
-					))}
-				</ul>
-				<ItemDescription>
-					{/* An unresolved organization keeps its id so keys in different organizations stay distinguishable. */}
-					{!apiKey.organizationId
-						? "Personal"
-						: organizations.isPending
-							? "Loading organization…"
-							: (organization?.name ?? <code>{apiKey.organizationId}</code>)}{" "}
-					· Last used {date(apiKey.lastUsedAt, "never")} · Expires {date(apiKey.expiresAt, "never")}
-				</ItemDescription>
-			</ItemContent>
-			<ItemActions>
-				<Button
-					variant="outline"
-					size="sm"
-					aria-label={`Revoke ${apiKey.name ?? "untitled key"} (${apiKey.start}…)`}
-					onClick={onRevoke}
-				>
-					Revoke
-				</Button>
-			</ItemActions>
+		// ItemGroup is a list; each key is one of its items.
+		<Item asChild>
+			<li>
+				<ItemContent>
+					<ItemTitle>
+						{apiKey.name ?? "Untitled key"}
+						<code className="font-normal text-muted-foreground">{apiKey.start}…</code>
+					</ItemTitle>
+					{/* This row is where a key is audited before revoking, so every scope stays visible and none is clamped. */}
+					<ul aria-label="Scopes" className="flex flex-wrap gap-1">
+						{apiKey.scopes.map((scope) => (
+							<li key={scope}>
+								<Badge variant="secondary">{scope}</Badge>
+							</li>
+						))}
+					</ul>
+					<ItemDescription>
+						{/* An unresolved organization keeps its id so keys in different organizations stay distinguishable. */}
+						{!apiKey.organizationId
+							? "Personal"
+							: organizations.isPending
+								? "Loading organization…"
+								: (organization?.name ?? <code>{apiKey.organizationId}</code>)}{" "}
+						· Last used {date(apiKey.lastUsedAt, "never")} · Expires {date(apiKey.expiresAt, "never")}
+					</ItemDescription>
+				</ItemContent>
+				<ItemActions>
+					<Button
+						variant="outline"
+						size="sm"
+						aria-label={`Revoke ${apiKey.name ?? "untitled key"} (${apiKey.start}…)`}
+						onClick={onRevoke}
+					>
+						Revoke
+					</Button>
+				</ItemActions>
+			</li>
 		</Item>
 	);
 }
@@ -359,12 +363,7 @@ function CreateApiKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 									</Select>
 								</Field>
 							</div>
-							{create.error && (
-								<Alert variant="destructive">
-									<AlertTitle>Couldn't create the key</AlertTitle>
-									<AlertDescription>{create.error.message}</AlertDescription>
-								</Alert>
-							)}
+							{create.error && <CreationError error={create.error} />}
 						</FieldGroup>
 					</div>
 					<DialogFooter>
@@ -379,6 +378,27 @@ function CreateApiKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 				</form>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+/** Only a refusal (4xx) proves no key exists; a lost or failed response may hide a created one. */
+function CreationError({ error }: { error: Error }) {
+	if (error instanceof ApiError && error.status < 500)
+		return (
+			<Alert variant="destructive">
+				<AlertTitle>Couldn't create the key</AlertTitle>
+				<AlertDescription>{error.message}</AlertDescription>
+			</Alert>
+		);
+
+	return (
+		<Alert variant="destructive">
+			<AlertTitle>The key may have been created</AlertTitle>
+			<AlertDescription>
+				Yello didn't confirm the new key, so its secret can't be shown. Check your keys for one you don't recognize
+				and revoke it before trying again.
+			</AlertDescription>
+		</Alert>
 	);
 }
 

@@ -633,7 +633,14 @@ export function useRevokeApiKey() {
 	const qc = useQueryClient();
 
 	return useMutation({
-		mutationFn: (keyId: string) => parseApiResponse(api["api-keys"][":keyId"].$delete({ param: { keyId } })),
+		mutationFn: async (keyId: string) => {
+			try {
+				await parseApiResponse(api["api-keys"][":keyId"].$delete({ param: { keyId } }));
+			} catch (error) {
+				// A 404 means the key was already revoked elsewhere; the outcome the user asked for holds.
+				if (!(error instanceof ApiError && error.status === 404)) throw error;
+			}
+		},
 		// Drop the key from the list at once and refresh without awaiting, so a slow refetch
 		// can't hold the confirmation open after the key is already gone.
 		onSuccess: (_data, keyId) => {

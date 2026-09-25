@@ -23,7 +23,8 @@
 		}
 	},
 	"files": [
-		"dist"
+		"dist",
+		"THIRD-PARTY-NOTICES"
 	],
 	"publishConfig": {
 		"access": "public"

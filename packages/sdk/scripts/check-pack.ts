@@ -15,6 +15,12 @@ try {
 
 	if (!tarball) throw new Error("bun pm pack produced no tarball");
 
+	// dist/ bundles Hono, whose MIT license must travel with every copy.
+	const packed = await Bun.$`tar -tzf ${path.join(project, tarball)}`.text();
+
+	if (!packed.split("\n").includes("package/THIRD-PARTY-NOTICES"))
+		throw new Error("The tarball omits THIRD-PARTY-NOTICES for bundled dependencies.");
+
 	await Bun.write(
 		path.join(project, "package.json"),
 		JSON.stringify({ type: "module", dependencies: { "@yellobook/sdk": `file:./${tarball}`, typescript: "^5.9.3" } }),

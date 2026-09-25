@@ -69,7 +69,7 @@ function AuthResultView({ className, fallbackIntent }: AuthResultProps) {
 						result.intent === "success"
 							? "text-highlight"
 							: result.intent === "warning"
-								? "text-chart-1"
+								? "text-highlight"
 								: "text-destructive",
 					)}
 				/>

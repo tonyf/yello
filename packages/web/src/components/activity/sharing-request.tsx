@@ -31,7 +31,7 @@ const presentations = {
 		action: "wants to share",
 		Icon: ShieldCheckIcon,
 		border: "border-chart-1/30",
-		tone: "text-chart-1",
+		tone: "text-highlight",
 	},
 	approved: {
 		label: "Sharing approved",

@@ -1,4 +1,7 @@
-/** Gate real S2 requests for selected chats without changing CLI or server admission. */
+/** Gate real S2 record reads and appends for selected chats without changing CLI or server admission.
+ * Stream configuration passes through: the server's retention worker reconfigures new chats on its own
+ * schedule, and blocking it would stall unrelated work instead of the delivery path under test.
+ */
 export class StorageGate {
 	private readonly gates = new Map<string, { promise: Promise<void>; resolve(): void; entered: number }>();
 	private readonly server;
@@ -11,9 +14,10 @@ export class StorageGate {
 			fetch: async (request) => {
 				const url = new URL(request.url);
 				const path = decodeURIComponent(url.pathname);
+				const records = /\/records(\/tail)?$/.test(path);
 
 				for (const [chatId, gate] of this.gates) {
-					if (!path.includes(`chats/${chatId}/`)) continue;
+					if (!records || !path.includes(`chats/${chatId}/`)) continue;
 					gate.entered++;
 					await gate.promise;
 				}

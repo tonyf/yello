@@ -146,6 +146,8 @@ const ACTIONS = new Map<string, string>(
 			"The saved registration has an uncertain outcome. Inspect the account before creating another identity.",
 		agent_limit_reached:
 			"The account has reached its active-agent limit. Free capacity, then resume this thread's saved startup attempt.",
+		registration_rate_limited:
+			"Yello is rate limiting new agents from this network. Wait a minute, then resume this thread to retry its saved startup attempt.",
 		provisioning_not_active:
 			"The saved runtime needs attention. Resume its provisioning explicitly before retrying this hook.",
 	}),

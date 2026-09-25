@@ -516,21 +516,47 @@ test("a rejected registration reports the quota and resumes the same attempt whe
 	expect(f.api.state.registrations).toBe(3);
 });
 
-test("a rejected registration can be cancelled without remote revocation", async () => {
+test("a rate-limited registration is retried by the next hook instead of becoming uncertain", async () => {
 	const f = fixture();
-	f.api.state.registrationLimit = true;
-	await f.run();
-	const record = f.storage.getStartup("codex:one")!;
+	f.api.state.registrationRateLimit = true;
+	const failed = await f.run();
+	expect(warning(failed.stdout)).toContain("Startup failure: registration_rate_limited");
+	expect(failed.stdout).not.toContain("registration_outcome_unknown");
+	const record = f.storage.getStartup("codex:one");
+	const key = `explicit:${record?.attemptId}`;
+	expect(f.storage.getProvisioning(key, f.api.origin)?.phase).toBe("ready");
+	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+	const status = await f.run({ args: ["agent", "status", "--no-pretty"], env });
 
-	const cancelled = await f.run({
-		args: ["agent", "create", "--resume", record.attemptId, "--cancel", "--no-pretty"],
+	expect(JSON.parse(status.stdout).data.startup).toMatchObject({
+		provisioningPhase: "ready",
+		failure: { code: "registration_rate_limited", status: 429 },
 	});
-
-	expect(cancelled.exitCode, cancelled.stderr).toBe(0);
-	expect(f.storage.getProvisioning(`explicit:${record.attemptId}`, f.api.origin)?.phase).toBe("cancelled");
-	expect(f.api.state.registrations).toBe(1);
-	expect(f.api.requests).not.toContain("/api/auth/agent/revoke");
+	f.api.state.registrationRateLimit = false;
+	await f.expectReady(await f.run());
+	expect(f.storage.getStartup("codex:one")?.attemptId).toBe(record?.attemptId);
+	expect(f.storage.getProvisioning(key, f.api.origin)?.phase).toBe("complete");
+	expect(f.api.state.registrations).toBe(2);
 });
+
+test.each(["registrationLimit", "registrationRateLimit"] as const)(
+	"a %s rejection can be cancelled without remote revocation",
+	async (rejection) => {
+		const f = fixture();
+		f.api.state[rejection] = true;
+		await f.run();
+		const record = f.storage.getStartup("codex:one")!;
+
+		const cancelled = await f.run({
+			args: ["agent", "create", "--resume", record.attemptId, "--cancel", "--no-pretty"],
+		});
+
+		expect(cancelled.exitCode, cancelled.stderr).toBe(0);
+		expect(f.storage.getProvisioning(`explicit:${record.attemptId}`, f.api.origin)?.phase).toBe("cancelled");
+		expect(f.api.state.registrations).toBe(1);
+		expect(f.api.requests).not.toContain("/api/auth/agent/revoke");
+	},
+);
 
 test("uncertain registration is never repeated and server error content stays out of hook output", async () => {
 	const f = fixture();

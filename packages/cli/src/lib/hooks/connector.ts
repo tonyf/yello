@@ -177,14 +177,14 @@ class NativeConnector {
 	 * reconnect under the old identity can reactivate the expiring runtime.
 	 */
 	private release = async () => {
-		this.delivery.reset();
+		const drained = this.delivery.reset();
 		this.stream?.reset();
 		this.binding.clear();
 		this.releaseContext?.();
 		this.releaseContext = undefined;
 		const ended = this.registration.generation;
 		updateRegistration(this.options.registration, this.registration, { contextKey: null, ...rotatedAuthority() });
-		await this.delivery.settled();
+		await drained;
 		// Only now can nothing signed under the ended identity still be in flight.
 		writeFileSync(drainedMarker(this.options.registration, ended), "", { mode: 0o600 });
 	};

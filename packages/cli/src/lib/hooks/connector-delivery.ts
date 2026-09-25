@@ -87,7 +87,7 @@ export class ConnectorDelivery {
 		this.lifecycle.bind(record);
 	}
 	reset() {
-		this.lifecycle.reset();
+		return this.lifecycle.reset();
 	}
 	invalidate(cause: unknown) {
 		this.lifecycle.fail(cause);
@@ -379,9 +379,6 @@ export class ConnectorDelivery {
 		}
 
 		throw new CliError("Unknown delivery command.", "invalid_arguments");
-	}
-	settled() {
-		return this.lifecycle.settled();
 	}
 	async close() {
 		await this.lifecycle.close();

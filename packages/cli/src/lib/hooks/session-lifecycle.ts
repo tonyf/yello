@@ -185,8 +185,11 @@ export class SessionLifecycle<T, R> {
 		}
 	}
 
+	/** Resolves once the released resources have closed; a later bind does not delay it. */
 	reset() {
 		this.drainTo({ kind: "unbound" });
+
+		return this.pending;
 	}
 	fail(cause: unknown) {
 		this.drainTo({ kind: "failed", code: cause instanceof CliError ? cause.code : "delivery_unavailable" });

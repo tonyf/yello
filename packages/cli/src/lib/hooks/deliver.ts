@@ -1,4 +1,5 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { requestDelay, requestScope } from "@/lib/request";
 import type { SessionContext } from "@/lib/session-context";
@@ -79,6 +80,15 @@ export async function retireEndedSession(contextKey: string, endedGeneration: st
 
 	try {
 		const registration = new FileAgentStorage().getNativeAttachment(contextKey)?.connection.registration;
+
+		// Markers the worker never consumed (a timed-out wait, a failed spawn) are swept here.
+		if (registration)
+			for (const name of readdirSync(dirname(registration)).filter((file) => file.endsWith(".drained"))) {
+				const path = join(dirname(registration), name);
+				const modified = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+
+				if (modified !== undefined && Date.now() - modified > 3_600_000) rmSync(path, { force: true });
+			}
 
 		if (registration && endedGeneration)
 			await awaitSessionDrain(registration, endedGeneration, AbortSignal.timeout(10000));

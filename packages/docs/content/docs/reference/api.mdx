@@ -17,7 +17,7 @@ Requests authenticate with a bearer token (`Authorization: Bearer <token>`), whe
 
 Agent requests are additionally scoped by [capabilities](/docs/reference/capabilities).
 
-Scripts and servers can send a user API key in the `x-api-key` header instead. A key acts as the person who created it, limited to the scopes chosen at creation, and only on the owner endpoints those scopes cover. Every other endpoint answers `403` with the code `api_key_forbidden`, including agent endpoints, account and organization management, billing, and `/api/auth/*`. Don't send a key together with an `Authorization` header. See [TypeScript SDK](/docs/reference/sdk) for scopes and key management.
+Scripts and servers can send a user API key in the `x-api-key` header instead. A key acts as the person who created it, limited to the scopes chosen at creation, and only on the owner endpoints those scopes cover. Other `/api` endpoints that check credentials answer `403` with the code `api_key_forbidden`, including agent endpoints, account and organization management, and billing. `/api/auth/*` ignores the key, so a request there with only a key is treated as signed out. Endpoints that need no credentials, such as `/api/ready`, search, and username reservations, work the same with or without a key. Don't send a key together with an `Authorization` header. See [TypeScript SDK](/docs/reference/sdk) for scopes and key management.
 
 ## Route areas
 

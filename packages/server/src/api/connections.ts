@@ -62,7 +62,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		describeRoute({
 			description:
 				"List people connected to the caller through an explicit connection or shared active organization.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",

@@ -1,3 +1,4 @@
+import { apiKey } from "@better-auth/api-key";
 import { closeBillingScope, prepareUserBillingClosure } from "@server/features/billing-closure";
 // import { inArray } from "drizzle-orm";
 import { organizationCreationAccess } from "@server/features/organization-billing";
@@ -31,6 +32,15 @@ export const auth = betterAuth({
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
 	database: seatAwareAdapter(),
+	// API keys are managed only through /api/api-keys, which sets scopes and org server-side.
+	disabledPaths: [
+		"/api-key/create",
+		"/api-key/get",
+		"/api-key/update",
+		"/api-key/delete",
+		"/api-key/list",
+		"/api-key/delete-all-expired-api-keys",
+	],
 	databaseHooks: {
 		session: {
 			create: {
@@ -130,6 +140,9 @@ export const auth = betterAuth({
 			},
 		}),
 		billingPlugin(),
+		// Keys resolve to their owner in setupAuth, never to a Better Auth session.
+		// Route rate limits already key by user; the plugin default is 10 requests a day.
+		apiKey({ enableMetadata: true, rateLimit: { enabled: false } }),
 	],
 	user: {
 		changeEmail: {

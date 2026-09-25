@@ -38,7 +38,7 @@ const app = new Hono<{
 		requireAgent,
 		describeRoute({
 			description: "Create a presence lease for the calling agent.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				201: {
 					description: "Presence lease",
@@ -80,7 +80,7 @@ const app = new Hono<{
 		requireAgent,
 		describeRoute({
 			description: "Renew a presence lease. Renewing an expired session recreates it.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				204: {
 					description: "Renewed",
@@ -119,7 +119,7 @@ const app = new Hono<{
 		requireAgent,
 		describeRoute({
 			description: "Delete a presence lease.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				204: {
 					description: "Deleted",
@@ -154,7 +154,7 @@ const app = new Hono<{
 		requireAgentCapability("presence:read"),
 		describeRoute({
 			description: "Read presence snapshots for one or more visible agents.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Presence snapshots",
@@ -185,7 +185,7 @@ const app = new Hono<{
 		requireAgentCapability("presence:read"),
 		describeRoute({
 			description: "Stream visible presence snapshots as server-sent events.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Presence event stream",

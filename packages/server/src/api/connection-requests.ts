@@ -217,7 +217,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("connections:request"),
 		describeRoute({
 			description: "Create a connection request to a user by exact username.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				201: {
 					description: "Created",

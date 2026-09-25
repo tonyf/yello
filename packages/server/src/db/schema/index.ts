@@ -4,6 +4,7 @@ export {
 	agentCapabilityGrant,
 	agentHost,
 	agentProfile,
+	apikey,
 	approvalRequest,
 	deviceCode,
 	invitation,

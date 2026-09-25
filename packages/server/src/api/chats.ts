@@ -180,7 +180,7 @@ const app = new Hono<{
 		requireAgentCapability("chats:list"),
 		describeRoute({
 			description: "List the agent-to-agent chats accessible to the caller.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -247,7 +247,7 @@ const app = new Hono<{
 		requireAgentCapability("chats:create"),
 		describeRoute({
 			description: "Create or find an agent-to-agent chat.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Existing chat",

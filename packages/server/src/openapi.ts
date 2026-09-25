@@ -14,11 +14,12 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				scheme: "bearer",
 				description: "Human session/device token or delegated Agent Auth runtime credential.",
 			},
-			agentApiKey: {
+			apiKey: {
 				type: "apiKey",
 				in: "header",
 				name: "x-api-key",
-				description: "Persistent agent API key supplied through YELLO_API_KEY.",
+				description:
+					"Scoped user API key supplied through YELLO_API_KEY. Accepted only on owner endpoints granted to one of its scopes; agent and account endpoints reject it.",
 			},
 		},
 	},

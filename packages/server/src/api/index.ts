@@ -7,6 +7,7 @@ import { openAPIRouteHandler } from "hono-openapi";
 import { activity } from "./activity";
 import agents from "./agents";
 import { analytics } from "./analytics";
+import apiKeys from "./api-keys";
 import billing from "./billing";
 import chats from "./chats";
 import connections from "./connections";
@@ -35,6 +36,7 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/activity", activity)
 	.route("/setup", setup)
 	.route("/agents", agents)
+	.route("/api-keys", apiKeys)
 	.route("/profiles", profiles)
 	.route("/connections", connections)
 	.route("/chats", chats)

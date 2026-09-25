@@ -108,7 +108,8 @@ export class Yello {
 			fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
 				const headers = new Headers(init?.headers);
 				headers.set(API_KEY_HEADER, apiKey);
-				const response = await fetch(input, { ...init, headers });
+				// Never follow a redirect: fetch would forward the key to the new origin.
+				const response = await fetch(input, { ...init, headers, redirect: "manual" });
 
 				if (!response.ok) throw await YelloError.from(response);
 

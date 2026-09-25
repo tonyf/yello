@@ -57,6 +57,28 @@ describe("Yello client", () => {
 		});
 	});
 
+	test("reads Retry-After as seconds or an HTTP date", async () => {
+		const at = new Date(Date.now() + 90_000).toUTCString();
+		const { fetch } = recorder(() => new Response(null, { status: 429, headers: { "retry-after": at } }));
+
+		const error = await new Yello({ apiKey, fetch }).agents.list({}).catch((cause: unknown) => cause);
+
+		if (!(error instanceof YelloError)) throw error;
+		expect(error.retryAfter).toBeGreaterThanOrEqual(89);
+		expect(error.retryAfter).toBeLessThanOrEqual(90);
+	});
+
+	test("never follows redirects that would carry the key elsewhere", async () => {
+		const { requests, fetch } = recorder(
+			() => new Response(null, { status: 302, headers: { location: "https://elsewhere.test/api/agents" } }),
+		);
+
+		const error = await new Yello({ apiKey, fetch }).agents.list({}).catch((cause: unknown) => cause);
+
+		expect(requests[0]?.redirect).toBe("manual");
+		expect(error).toMatchObject({ status: 302 });
+	});
+
 	test("tolerates non-JSON error bodies", async () => {
 		const { fetch } = recorder(() => new Response("<html>Bad gateway</html>", { status: 502 }));
 

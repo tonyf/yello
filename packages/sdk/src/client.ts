@@ -1,6 +1,6 @@
 import type { ApiType } from "@yellobook/server";
 import { API_KEY_HEADER } from "@yellobook/server/api-keys";
-import { directionalEvents } from "@yellobook/server/directional-protocol";
+import { DirectionalStreamError, directionalEvents } from "@yellobook/server/directional-protocol";
 import { type ClientRequestOptions, type ClientResponse, hc, parseResponse } from "hono/client";
 import { YelloError } from "./errors";
 
@@ -19,13 +19,68 @@ const json =
 	async (args: A) =>
 		parseResponse(await request(args));
 
-const events = <A>(request: (args: A, options?: ClientRequestOptions) => Promise<Pick<Response, "body">>) =>
+// The server closes each stream connection after 55 seconds, so following a chat means
+// reconnecting from the last cursor, as `yello chats read --follow` does.
+const events = <A extends { query: { cursor?: string; position?: string } }>(
+	request: (args: A, options?: ClientRequestOptions) => Promise<Pick<Response, "body">>,
+) =>
 	async function* (args: A, signal: AbortSignal) {
-		yield* directionalEvents(
-			await request(args, { init: { signal, headers: { accept: "text/event-stream" } } }),
-			signal,
-		);
+		let { cursor, position } = args.query;
+		let failures = 0;
+
+		while (!signal.aborted) {
+			let failure: unknown;
+
+			try {
+				const response = await request(
+					{ ...args, query: { ...args.query, cursor, position } },
+					{ init: { signal, headers: { accept: "text/event-stream" } } },
+				);
+
+				for await (const event of directionalEvents(response, signal)) {
+					cursor = event.cursor;
+
+					// Delivery mode resumes from `position`, which the server applies over the cursor.
+					if (position !== undefined) position = String(BigInt(event.entry.position) + 1n);
+					failures = 0;
+					yield event;
+				}
+
+				failures = 0;
+			} catch (error) {
+				if (signal.aborted) return;
+				failure = error;
+				failures += 1;
+			}
+
+			const wait = reconnectDelay(failure, failures);
+
+			if (wait === undefined) throw failure;
+
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, wait);
+				signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+			});
+		}
 	};
+
+/**
+ * Milliseconds to wait before reconnecting, or undefined when the failure is permanent.
+ * A clean close (no failure) reconnects after the base delay.
+ */
+function reconnectDelay(failure: unknown, failures: number): number | undefined {
+	const transient =
+		failure === undefined ||
+		failure instanceof TypeError ||
+		(failure instanceof DirectionalStreamError && failure.retryable) ||
+		(failure instanceof YelloError && ([408, 425, 429].includes(failure.status) || failure.status >= 500));
+
+	if (!transient) return undefined;
+
+	const backoff = Math.min(30_000, 1000 * 2 ** Math.min(Math.max(0, failures - 1), 5)) + Math.random() * 500;
+
+	return Math.max(backoff, failure instanceof YelloError ? (failure.retryAfter ?? 0) * 1000 : 0);
+}
 
 /**
  * Owner operations on Yello, authenticated with a scoped user API key. Methods take
@@ -76,7 +131,10 @@ export class Yello {
 			list: json(this.#rpc.chats.$get),
 			get: json(chat.$get),
 			messages: json(chat.messages.$get),
-			/** Follow a chat's messages as they commit, until `signal` aborts. */
+			/**
+			 * Follow a chat's messages as they commit, until `signal` aborts. Reconnects from the
+			 * last cursor when the server closes the connection or a transient failure occurs.
+			 */
 			stream: events(chat.messages.stream.$get),
 			delete: json(chat.$delete),
 		};

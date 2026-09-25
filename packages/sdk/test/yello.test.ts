@@ -96,6 +96,73 @@ describe("Yello client", () => {
 		expect(requests[0]?.headers.get("x-api-key")).toBe(apiKey);
 	});
 
+	test("follows a chat across bounded connections from the last cursor", async () => {
+		const entry = (position: string) => ({
+			direction: { agentId: crypto.randomUUID(), streamId: "s", generation: crypto.randomUUID() },
+			position,
+			timestamp: new Date().toISOString(),
+			record: null,
+		});
+
+		const sse = (cursor: string, position: string) =>
+			new Response(`event: receipt\nid: ${cursor}\ndata: ${JSON.stringify(entry(position))}\n\n`);
+
+		const responses = [
+			() => sse("c1", "0"),
+			() => new Response("unavailable", { status: 503 }),
+			() => sse("c2", "1"),
+		];
+
+		const { requests, fetch } = recorder(
+			() => responses[requests.length - 1]?.() ?? new Response("", { status: 403 }),
+		);
+
+		const yello = new Yello({ apiKey, baseUrl: "https://example.test", fetch });
+
+		const cursors: string[] = [];
+
+		const follow = async () => {
+			for await (const event of yello.chats.stream(
+				{ param: { chatId: "chat" }, query: {} },
+				AbortSignal.timeout(10_000),
+			))
+				cursors.push(event.cursor);
+		};
+
+		expect(await follow().catch((cause: unknown) => cause)).toMatchObject({ status: 403 });
+		expect(cursors).toEqual(["c1", "c2"]);
+		expect(requests.map((request) => new URL(request.url).searchParams.get("cursor"))).toEqual([
+			null,
+			"c1",
+			"c1",
+			"c2",
+		]);
+	}, 15_000);
+
+	test("advances the delivery position when it reconnects", async () => {
+		const frame = JSON.stringify({
+			direction: { agentId: crypto.randomUUID(), streamId: "s", generation: crypto.randomUUID() },
+			position: "7",
+			timestamp: new Date().toISOString(),
+			record: null,
+		});
+
+		const { requests, fetch } = recorder(() =>
+			requests.length === 1
+				? new Response(`event: record\nid: c8\ndata: ${frame}\n\n`)
+				: new Response("", { status: 403 }),
+		);
+
+		const stream = new Yello({ apiKey, baseUrl: "https://example.test", fetch }).chats.stream(
+			{ param: { chatId: "chat" }, query: { mode: "delivery", position: "7" } },
+			AbortSignal.timeout(10_000),
+		);
+
+		await Array.fromAsync(stream).catch(() => undefined);
+
+		expect(new URL(requests[1]?.url ?? "").searchParams.get("position")).toBe("8");
+	}, 15_000);
+
 	test("refuses to start without a key", () => {
 		expect(() => new Yello({})).toThrow("YELLO_API_KEY");
 	});

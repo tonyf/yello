@@ -225,6 +225,17 @@ describe("durable retention reconciliation", () => {
 		const [job] = await db.select().from(s.chatRetention);
 		expect(job.attempts).toBe(0);
 	});
+	it("runs trigger-queued work when the session is ahead of UTC", async () => {
+		await client.exec("SET TimeZone = 'Asia/Kolkata'");
+
+		try {
+			await processChatRetentions();
+			await db.update(s.chat).set({ storage: layout }).where(eq(s.chat.id, chatId));
+			expect(await processChatRetentions()).toBe(1);
+		} finally {
+			await client.exec("RESET TimeZone");
+		}
+	});
 	it("removes queued work with its chat", async () => {
 		await db.delete(s.chat).where(eq(s.chat.id, chatId));
 		expect(await db.select().from(s.chatRetention)).toHaveLength(0);

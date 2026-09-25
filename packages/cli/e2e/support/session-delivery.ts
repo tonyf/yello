@@ -235,8 +235,18 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 			envFor(receiver.id),
 		);
 
-		// A message sent around an explicit recovery must still reach the recovered writer exactly once.
+		// Recovery fences a writer that already presented a batch. The recovered writer must present it again
+		// under a new receipt, and only that receipt may complete it.
 		await run(["chats", "send", String(replacement.id), "held during recovery"], envFor(one.id));
+
+		const held = () =>
+			codexContents(receiver.host)
+				.filter((content) => content.includes("held during recovery"))
+				.map(receipt);
+
+		await until(() => held().length > 0, "writer presents before recovery");
+		const fencedInput = held()[0]!;
+		const recovered = () => held().find((input) => input.receipt !== fencedInput.receipt);
 		const inspected = await run(["delivery", "inspect", "--chat", String(replacement.id)], envFor(receiver.id));
 		const owner = z.object({ ownerId: z.string() }).parse(inspected.owner);
 		await run(
@@ -252,14 +262,31 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 			],
 			envFor(receiver.id),
 		);
-		await until(
-			() => codexContents(receiver.host).some((content) => content.includes("held during recovery")),
-			"explicitly recovered modern writer",
-		);
+		await until(() => recovered() !== undefined, "explicitly recovered modern writer");
 
-		const recoveredInput = receipt(
-			codexContents(receiver.host).find((content) => content.includes("held during recovery"))!,
-		);
+		const recoveredInput = recovered()!;
+		expect(recoveredInput.batch).toBe(fencedInput.batch);
+
+		const fenced = await harness.alice
+			.spawn(
+				[
+					"delivery",
+					"ack",
+					"--chat",
+					fencedInput.chat,
+					"--batch",
+					fencedInput.batch,
+					"--receipt",
+					fencedInput.receipt,
+				],
+				{
+					env: envFor(receiver.id),
+				},
+			)
+			.waitForExit();
+
+		expect(fenced.exitCode).not.toBe(0);
+		expect(JSON.parse(fenced.stderr)).toMatchObject({ ok: false, error: { code: "invalid_receipt_handle" } });
 
 		await run(
 			[

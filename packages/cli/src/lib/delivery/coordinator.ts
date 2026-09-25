@@ -322,7 +322,10 @@ export class DeliveryCoordinator {
 		this.assertCurrent();
 
 		if (!this.batch?.presented || this.batch.id !== batch || this.batch.handle !== handle)
-			throw new Error("invalid_receipt_handle");
+			throw new CliError(
+				"This receipt is not for the batch currently presented. Use the latest delivered receipt.",
+				"invalid_receipt_handle",
+			);
 
 		return this.batch;
 	}
@@ -409,7 +412,8 @@ export class DeliveryCoordinator {
 
 		if (signal) assertCommandActive(signal);
 
-		if (this.paused) throw new Error("writer_requires_inspection");
+		if (this.paused)
+			throw new CliError("Inspect this chat before another writer operation.", "writer_requires_inspection");
 
 		const operation: AppendOperation = {
 			ownerId: this.writer.ownerId,

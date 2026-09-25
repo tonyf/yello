@@ -8,7 +8,7 @@ export const chatRetention = pgTable(
 		chatId: uuid()
 			.primaryKey()
 			.references(() => chat.id, { onDelete: "cascade" }),
-		nextCheckAt: timestamp().defaultNow().notNull(),
+		nextCheckAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 		attempts: integer().default(0).notNull(),
 		// Set by the worker that holds the job; cleared on completion and by re-enqueue.
 		leaseToken: uuid(),

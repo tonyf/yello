@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "d6ff29de-b0f8-4daa-b015-cc457646844e",
+  "id": "a59a20ad-47ba-4c1e-8b1d-90a5afb56dd5",
   "prevIds": [
     "48fa8524-581b-40ff-af7b-1f7d266c74e1"
   ],
@@ -2857,7 +2857,7 @@
       "table": "chat_retention"
     },
     {
-      "type": "timestamp",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2878,19 +2878,6 @@
       "generated": null,
       "identity": null,
       "name": "attempts",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "chat_retention"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "leaseToken",
       "entityType": "columns",
       "schema": "public",
       "table": "chat_retention"

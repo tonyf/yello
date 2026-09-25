@@ -65,6 +65,8 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 	};
 
 	try {
+		// The receiver's discovery feed connects after this point.
+		const beforeFeed = Date.now();
 		const mutations = await harness.mutationClient();
 
 		for (const { id, host } of native) {
@@ -154,16 +156,18 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 		expect((await status()).diagnostics.lanes.background.active).toBe(2);
 		const deletedAt = Date.now();
 		expect(await mutations.deleteChat(retainedId)).toMatchObject({ id: retainedId });
-		// Periodic reconciliation runs at least 27 seconds (30 less jitter) after the latest completed traversal,
-		// so retirement before then came from the deletion event. A hint that arrives during a traversal waits
+		// Without the deletion event, retirement waits for periodic reconciliation (at least 27 seconds, 30 less
+		// jitter, after the latest completed traversal) or for the feed to reconnect after the server's 60-second
+		// stream expiry. Retirement before both came from the event. A hint that arrives during a traversal waits
 		// for the next one, so a slow runner can need two full traversals of this large account.
-		const periodic = before.discovery.lastComplete! + 27000;
+		const eventOnly = Math.min(before.discovery.lastComplete! + 27000, beforeFeed + 60000);
+		expect(eventOnly).toBeGreaterThan(Date.now());
 		await until(
 			async () => (await status(retainedId)).chats.length === 0,
 			"cross-process invalidation retires ACK-blocked chat",
-			periodic - Date.now(),
+			eventOnly - Date.now(),
 		);
-		expect(Date.now()).toBeLessThan(periodic);
+		expect(Date.now()).toBeLessThan(eventOnly);
 		const after = await status();
 		expect(after.bufferedBytes).toBe(0);
 		expect(after.diagnostics.lanes.background.active).toBe(2);

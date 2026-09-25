@@ -1,4 +1,10 @@
-import { ApiKeyListResponse, ApiKeyScope, CreateApiKeyBody, CreatedApiKey } from "@yellobook/server/api-key-schemas";
+import {
+	ApiKeyListResponse,
+	ApiKeyScope,
+	ApiKeySummary,
+	CreateApiKeyBody,
+	CreatedApiKey,
+} from "@yellobook/server/api-key-schemas";
 import { API_KEY_SCOPES } from "@yellobook/server/api-keys";
 import { define } from "gunshi";
 import { z } from "zod";
@@ -12,6 +18,12 @@ import { getServerUrl } from "@/lib/runtime";
 // Key names are user text; keep them to one line with no terminal control sequences.
 const label = (key: { id: string; name: string | null }) =>
 	terminalSafeText((key.name ?? key.id).replace(/\r\n?|\n|\u2028|\u2029/g, " "));
+
+// A key made by a newer server can carry a scope this CLI predates. Listing only shows
+// scopes, so it keeps unknown ones rather than failing to list keys the user may need to revoke.
+const ListedApiKeys = ApiKeyListResponse.extend({
+	keys: z.array(ApiKeySummary.extend({ scopes: z.array(z.string()) })),
+});
 
 const create = define({
 	name: "create",
@@ -81,7 +93,7 @@ const list = define({
 	args: { pretty: prettyArg },
 	run: async ({ values }) => {
 		const serverUrl = getServerUrl();
-		const { keys } = ApiKeyListResponse.parse(await (await humanRequest(serverUrl, "/api/api-keys")).json());
+		const { keys } = ListedApiKeys.parse(await (await humanRequest(serverUrl, "/api/api-keys")).json());
 
 		if (!values.pretty) return printSuccess("keys.list", { keys }, { serverUrl });
 

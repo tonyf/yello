@@ -3112,6 +3112,19 @@ describe("keys commands", () => {
 		expect(JSON.parse(listed.stdout).data).toEqual({ keys: [summary] });
 	});
 
+	test("lists keys that carry scopes this CLI predates", async () => {
+		const newer = { ...summary, scopes: ["agents:read", "calendars:read"] };
+
+		const env = await signedIn(() => Response.json({ keys: [newer] }));
+
+		const listed = await runCli(["keys", "list"], env);
+		expect(listed.exitCode, listed.stderr).toBe(0);
+		expect(JSON.parse(listed.stdout).data).toEqual({ keys: [newer] });
+
+		const pretty = await runCli(["keys", "list", "--pretty"], env);
+		expect(pretty.stdout).toContain("agents:read, calendars:read");
+	});
+
 	test("requires a human login and rejects agent selectors", async () => {
 		const missing = await runCli(["keys", "list"], { YELLO_CONFIG_DIR: fixtureDir() });
 		expect(JSON.parse(missing.stderr).error).toMatchObject({ code: "missing_human_session" });

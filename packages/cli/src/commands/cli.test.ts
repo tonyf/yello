@@ -3053,8 +3053,10 @@ describe("keys commands", () => {
 
 		const created = await runCli(["keys", "create", "--name", "CI", "--scope", "agents:read", "--pretty"], env);
 		expect(created.exitCode, created.stderr).toBe(0);
-		expect(created.stdout).toContain(`yello_${"k".repeat(64)}`);
-		expect(created.stdout).not.toContain("\u001b[2J");
+		// The secret is stdout's only line so `| head -n1` keeps it; the label goes to stderr.
+		expect(created.stdout).toBe(`yello_${"k".repeat(64)}\n`);
+		expect(created.stderr).toContain("evil forged row");
+		expect(created.stderr).not.toContain("\u001b[2J");
 	});
 
 	test("list and revoke use the key management routes", async () => {

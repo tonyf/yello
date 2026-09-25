@@ -30,7 +30,7 @@ export type HelpContext = {
 
 /** Display clusters for the root command list; anything unlisted lands in a trailing cluster. */
 const ROOT_CLUSTERS = [
-	["login", "logout", "whoami"],
+	["login", "logout", "whoami", "keys"],
 	["profile", "connections", "chats"],
 	["onboard", "skill", "update"],
 ];

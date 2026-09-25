@@ -10,6 +10,10 @@
 			"types": "./src/protocol/api-keys.ts",
 			"default": "./src/protocol/api-keys.ts"
 		},
+		"./api-key-schemas": {
+			"types": "./src/schemas/api-keys.ts",
+			"default": "./src/schemas/api-keys.ts"
+		},
 		"./capabilities": {
 			"types": "./src/protocol/capabilities.ts",
 			"default": "./src/protocol/capabilities.ts"

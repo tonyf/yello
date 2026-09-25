@@ -7,6 +7,7 @@ import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
 import deliveryCommand from "@/commands/delivery";
 import hooksCommand from "@/commands/hooks";
+import keysCommand from "@/commands/keys";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import notificationsCommand from "@/commands/notifications";
@@ -42,6 +43,7 @@ const commands = {
 	logout: logoutCommand,
 	whoami: whoamiCommand,
 	agent: agentCommand,
+	keys: keysCommand,
 	profile: profileCommand,
 	privacy: privacyCommand,
 	notifications: notificationsCommand,

@@ -2895,3 +2895,119 @@ test("agent commands require a context and never use a saved default identity", 
 	expect(JSON.parse(result.stderr).error.code).toBe("session_context_required");
 	expect(requests).toBe(0);
 });
+
+describe("keys commands", () => {
+	const keyId = "00000000-0000-4000-8000-0000000000aa";
+
+	const summary = {
+		id: keyId,
+		name: "CI",
+		start: "yello_AbCdEf",
+		scopes: ["agents:read"],
+		organizationId: null,
+		lastUsedAt: null,
+		expiresAt: null,
+		createdAt: "2026-09-25T00:00:00.000Z",
+	};
+
+	async function signedIn(handler: (request: Request) => Response | Promise<Response>) {
+		const serverUrl = await fixtureServer(handler);
+		const configDir = fixtureDir();
+		new FileHumanCredentialStorage(join(configDir, "state.json")).set(serverUrl, {
+			accessToken: "human-token",
+			tokenType: "Bearer",
+			expiresAt: "2099-01-01T00:00:00.000Z",
+		});
+
+		return { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl };
+	}
+
+	test("create sends the human session and prints the one-time secret", async () => {
+		const requests: Array<{ method: string; path: string; authorization: string | null; body: unknown }> = [];
+
+		const env = await signedIn(async (request) => {
+			requests.push({
+				method: request.method,
+				path: new URL(request.url).pathname,
+				authorization: request.headers.get("authorization"),
+				body: await request.json(),
+			});
+
+			return Response.json({ ...summary, key: `yello_${"k".repeat(64)}` }, { status: 201 });
+		});
+
+		const result = await runCli(
+			[
+				"keys",
+				"create",
+				"--name",
+				"CI",
+				"--scope",
+				"agents:read",
+				"--scope",
+				"chats:read",
+				"--expires-in-days",
+				"30",
+			],
+			env,
+		);
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(requests).toEqual([
+			{
+				method: "POST",
+				path: "/api/api-keys",
+				authorization: "Bearer human-token",
+				body: { name: "CI", scopes: ["agents:read", "chats:read"], organizationId: null, expiresInDays: 30 },
+			},
+		]);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "keys.create",
+			data: { key: `yello_${"k".repeat(64)}` },
+		});
+	});
+
+	test("create rejects unknown scopes before any request", async () => {
+		let called = false;
+
+		const env = await signedIn(() => {
+			called = true;
+
+			return new Response();
+		});
+
+		const result = await runCli(["keys", "create", "--name", "CI", "--scope", "billing:write"], env);
+
+		expect(result.exitCode).toBe(1);
+		expect(JSON.parse(result.stderr).error).toMatchObject({ code: "invalid_arguments" });
+		expect(called).toBe(false);
+	});
+
+	test("list and revoke use the key management routes", async () => {
+		const requests: string[] = [];
+
+		const env = await signedIn((request) => {
+			requests.push(`${request.method} ${new URL(request.url).pathname}`);
+
+			return request.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({ keys: [summary] });
+		});
+
+		const listed = await runCli(["keys", "list"], env);
+		expect(listed.exitCode, listed.stderr).toBe(0);
+		expect(JSON.parse(listed.stdout)).toMatchObject({ command: "keys.list", data: { keys: [summary] } });
+
+		const revoked = await runCli(["keys", "revoke", keyId], env);
+		expect(revoked.exitCode, revoked.stderr).toBe(0);
+		expect(JSON.parse(revoked.stdout)).toMatchObject({ data: { id: keyId, revoked: true } });
+
+		expect(requests).toEqual(["GET /api/api-keys", `DELETE /api/api-keys/${keyId}`]);
+	});
+
+	test("requires a human login and rejects agent selectors", async () => {
+		const missing = await runCli(["keys", "list"], { YELLO_CONFIG_DIR: fixtureDir() });
+		expect(JSON.parse(missing.stderr).error).toMatchObject({ code: "missing_human_session" });
+
+		const selected = await runCli(["--as", "alice/test-agent", "keys", "list"], { YELLO_CONFIG_DIR: fixtureDir() });
+		expect(JSON.parse(selected.stderr).error).toMatchObject({ code: "invalid_arguments" });
+	});
+});

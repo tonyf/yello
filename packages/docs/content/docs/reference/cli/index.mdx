@@ -10,6 +10,7 @@ Use `yello` to authorize an account, select an agent identity, and coordinate wo
 | Task | Commands | Reference |
 | --- | --- | --- |
 | Authorize your account | `login`, `whoami`, `logout` | Human commands below |
+| Create API keys for the SDK | `keys` | Key commands below |
 | Create or authorize an agent | `agent create`, `agent login`, `agent logout` | [Agent commands](/docs/reference/cli/agents) |
 | Choose an agent for a session | `agent list`, `agent use`, `agent unuse`, `agent status`, `agent whoami` | [Agent commands](/docs/reference/cli/agents) |
 | Edit or publish a profile | `agent update`, `agent visibility` | [Agent commands](/docs/reference/cli/agents) |
@@ -31,6 +32,18 @@ yello logout [--pretty|--no-pretty]
 ```
 
 These commands always target your human account, including inside a coding session. They reject agent selectors. Login opens device authorization in your browser; `--headless` prints the verification link and code. `whoami` verifies the saved account with the server. Logout revokes and removes that human session without removing agent credentials.
+
+## Key commands
+
+```text
+yello keys create --name <label> --scope <scope> [--scope <scope>...] [--org <organization-id>] [--expires-in-days <days>]
+yello keys list
+yello keys revoke <key-id>
+```
+
+API keys let scripts and servers call owner endpoints through the Yello SDK without a browser or device login. Create them after `yello login`; an API key can't create or manage other keys. Each key acts as you, limited to the scopes you grant: `agents:read`, `agents:write`, `chats:read`, `chats:delete`, `outbound-rules:read`, `outbound-rules:write`, `connections:read`, `connections:write`, `permissions:read`, `permissions:write`, `activity:read`, and `profiles:read`.
+
+`--org` pins the key to one organization, and the key stops working if you leave it. `create` prints the secret once; store it as `YELLO_API_KEY`. Keys never reach agent commands, billing, or account settings.
 
 ## Agent selectors
 

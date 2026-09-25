@@ -78,7 +78,7 @@ function MemberChunk({
 									aria-hidden="true"
 									className={
 										status === "online"
-											? "size-1.5 rounded-full bg-primary"
+											? "size-1.5 rounded-full bg-highlight"
 											: "size-1.5 rounded-full bg-muted-foreground"
 									}
 								/>

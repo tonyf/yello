@@ -54,7 +54,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 			<div className="w-full max-w-md text-center">
 				{status === "loading" && (
 					<>
-						<div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+						<div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-4 border-highlight border-t-transparent" />
 						<h1 className="display text-2xl">Verifying your email</h1>
 						<p className="mt-2 text-muted-foreground">Please wait while we verify your email address.</p>
 					</>

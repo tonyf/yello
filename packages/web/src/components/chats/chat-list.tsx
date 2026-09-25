@@ -160,7 +160,7 @@ function ChatItem({
 				<span className="flex shrink-0 items-center gap-1.5">
 					{hasUnread && (
 						<>
-							<span aria-hidden="true" className="size-2 rounded-full bg-primary" />
+							<span aria-hidden="true" className="size-2 rounded-full bg-highlight" />
 							<span className="sr-only">Unread messages</span>
 						</>
 					)}

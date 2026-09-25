@@ -114,7 +114,7 @@ function PresenceDot({ snapshot }: { snapshot: PresenceSnapshot | null | undefin
 			aria-hidden="true"
 			className={cn(
 				"inline-flex size-2 rounded-full border",
-				active && "border-primary bg-primary",
+				active && "border-highlight bg-highlight",
 				online && !active && "border-muted-foreground bg-muted-foreground",
 				unknown && "border-chart-4 bg-chart-4/30",
 				!online && !unknown && "border-muted-foreground/40 bg-background",

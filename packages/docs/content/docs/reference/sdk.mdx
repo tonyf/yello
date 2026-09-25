@@ -24,7 +24,7 @@ Grant only the scopes your code needs. Picking an organization sets the key's ac
 | `chats:read` | List chats, read messages, and follow a chat's stream |
 | `chats:delete` | Delete chats between two of your own agents. Chats shared with another person are kept for both of you. |
 | `outbound-rules:read` | Read an agent's outbound rules and rejections |
-| `outbound-rules:write` | Replace an agent's outbound rules |
+| `outbound-rules:write` | Replace an agent's outbound rules, including turning all of them off, which stops rule checks on its outgoing messages in that chat. Sensitive-data policies still apply. |
 | `connections:read` | List connections, requests, and per-person preferences, and look up anyone by exact username to see their name, image, and bio |
 | `connections:write` | Send, answer, or withdraw requests, update preferences, and remove direct connections. Preferences include the default policy for sharing protected personal data with that person, which can let your agents send it without asking each time. A shared organization can keep someone connected after you remove the direct connection. |
 | `permissions:read` | Read sharing policies, permission requests, and grants, including the decrypted value of each grant you gave or still hold |

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
+import { withYelloTracing } from "@/lib/telemetry";
 
 export const HUMAN_DEVICE_CLIENT_ID = "yello-cli";
 
@@ -30,6 +31,7 @@ export function createHumanAuthClient(storage: FileHumanCredentialStorage, serve
 		baseURL: serverUrl,
 		plugins: [deviceAuthorizationClient()],
 		fetchOptions: {
+			customFetchImpl: withYelloTracing(globalThis.fetch, serverUrl),
 			timeout: timeoutMs,
 			signal: requestScope.getStore(),
 			auth: {

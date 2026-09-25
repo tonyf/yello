@@ -28,7 +28,13 @@ async function throwResponse(response: Response, fallback: string): Promise<neve
 		.object({ message: z.string().optional().catch(undefined), error: z.string().optional().catch(undefined) })
 		.safeParse(details).data;
 
-	throw new CliError(body?.message || fallback, body?.error || `http_${response.status}`, response.status, details);
+	throw new CliError(
+		body?.message || fallback,
+		body?.error || `http_${response.status}`,
+		response.status,
+		details,
+		response.headers.get("x-request-id") ?? undefined,
+	);
 }
 
 function humanHeaders(storage: FileHumanCredentialStorage, serverUrl: string): HeadersInit {
@@ -59,7 +65,7 @@ export async function humanRequest(
 	};
 
 	if (body !== undefined) init.body = JSON.stringify(body);
-	const response = await requestWithTimeout(`${serverUrl}${path}`, init);
+	const response = await requestWithTimeout(`${serverUrl}${path}`, init, serverUrl);
 
 	if (!response.ok) await throwResponse(response, "Unable to update or inspect agent sharing.");
 
@@ -122,15 +128,19 @@ export async function prepareAgentHost(options: PrepareAgentHostOptions): Promis
 async function authorizeHost(options: PrepareAgentHostOptions): Promise<void> {
 	const storage = new FileHumanCredentialStorage();
 
-	const response = await requestWithTimeout(`${options.serverUrl}/api/auth/host/create`, {
-		method: "POST",
-		headers: humanHeaders(storage, options.serverUrl),
-		body: JSON.stringify({
-			name: options.name,
-			public_key: options.host.keypair.publicKey,
-			default_capabilities: options.capabilities,
-		}),
-	});
+	const response = await requestWithTimeout(
+		`${options.serverUrl}/api/auth/host/create`,
+		{
+			method: "POST",
+			headers: humanHeaders(storage, options.serverUrl),
+			body: JSON.stringify({
+				name: options.name,
+				public_key: options.host.keypair.publicKey,
+				default_capabilities: options.capabilities,
+			}),
+		},
+		options.serverUrl,
+	);
 
 	if (!response.ok) await throwResponse(response, "Unable to authorize this CLI host.");
 }
@@ -143,11 +153,15 @@ export async function bootstrapEphemeralAgent(
 ): Promise<void> {
 	const storage = new FileHumanCredentialStorage();
 
-	const response = await requestWithTimeout(`${serverUrl}/api/agents/ephemeral/bootstrap`, {
-		method: "POST",
-		headers: humanHeaders(storage, serverUrl),
-		body: JSON.stringify({ agentId, username, ...sharing }),
-	});
+	const response = await requestWithTimeout(
+		`${serverUrl}/api/agents/ephemeral/bootstrap`,
+		{
+			method: "POST",
+			headers: humanHeaders(storage, serverUrl),
+			body: JSON.stringify({ agentId, username, ...sharing }),
+		},
+		serverUrl,
+	);
 
 	if (!response.ok) await throwResponse(response, "Unable to create the agent profile.");
 }

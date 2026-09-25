@@ -1,5 +1,6 @@
 import type { AgentSession, AgentSessionUser } from "@better-auth/agent-auth";
 import { db } from "@server/db";
+import { setRequestCorrelation } from "@server/infra/telemetry";
 import type { AgentProfile } from "@server/schemas/agents";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
@@ -44,6 +45,8 @@ export const setupAuth = createMiddleware<{
 	c.set("user", agentSession?.user ?? humanSession?.user ?? null);
 	c.set("agent", null);
 	c.set("agentSession", agentSession);
+
+	if (agentSession) setRequestCorrelation({ runtime_agent_id: agentSession.agent.id });
 	c.set("activeOrganizationId", activeOrganizationId ?? null);
 
 	await next();

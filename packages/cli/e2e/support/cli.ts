@@ -181,6 +181,8 @@ export class CliClient {
 				HOME: this.configDirectory,
 				// Exercise the machine-readable agent contract regardless of the host environment.
 				AI_AGENT: "yello-cli-e2e",
+				// Dedicated correlation tests capture telemetry locally; golden fixtures must not reach production Sentry.
+				YELLO_SENTRY_DSN: "",
 				YELLO_SERVER_URL: this.serverUrl,
 				YELLO_CONFIG_DIR: this.configDirectory,
 				YELLO_AGENT_SESSION: this.sessionName,

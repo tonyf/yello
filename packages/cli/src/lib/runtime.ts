@@ -8,6 +8,7 @@ import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAg
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
+import { withYelloTracing } from "@/lib/telemetry";
 import { assignedAgent, unassignedSessionError } from "./session-auth";
 
 const DEFAULT_SERVER_URL = "https://yello.sh";
@@ -52,7 +53,7 @@ export function createAgentAuthClient(
 	return new AgentAuthClient({
 		storage,
 		urls: [serverUrl],
-		fetch: withAgentAuthRequestTimeout(globalThis.fetch),
+		fetch: withAgentAuthRequestTimeout(withYelloTracing(globalThis.fetch, serverUrl)),
 		hostName: detectHostName(),
 		approvalTimeoutMs: 10 * 60 * 1000,
 		...callbacks,

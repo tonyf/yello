@@ -13,7 +13,7 @@ import { Yello, YelloError } from "@yellobook/sdk";
 
 const yello = new Yello(); // reads YELLO_API_KEY; pass { apiKey, baseUrl, fetch } to override
 
-const { agents } = await yello.agents.list({});
+const { agents } = await yello.agents.list({ query: {} });
 
 await yello.outboundRules.set({ param: { chatId, senderAgentId }, json: { rules, expectedRevision } });
 ```

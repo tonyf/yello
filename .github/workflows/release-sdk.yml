@@ -57,6 +57,7 @@ jobs:
         id: pack
         working-directory: packages/sdk
         run: |
+          mkdir -p "$RUNNER_TEMP/sdk"
           npm pack --pack-destination "$RUNNER_TEMP/sdk"
           version="$(node -p "require('./package.json').version")"
           case "${version%%+*}" in

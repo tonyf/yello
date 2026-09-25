@@ -424,7 +424,8 @@ function RevokeApiKeyDialog({
 	const revoke = useRevokeApiKey(viewerId);
 
 	return (
-		<AlertDialog open={!!apiKey} onOpenChange={(open) => !open && onClose()}>
+		// Escape and outside clicks wait for an in-flight revoke, so its outcome is always shown.
+		<AlertDialog open={!!apiKey} onOpenChange={(open) => !open && !revoke.isPending && onClose()}>
 			<AlertDialogContent>
 				<AlertDialogHeader>
 					<AlertDialogTitle>Revoke {apiKey?.name ?? "this key"}?</AlertDialogTitle>

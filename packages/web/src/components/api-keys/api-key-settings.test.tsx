@@ -164,6 +164,23 @@ describe("ApiKeySettings", () => {
 		);
 	});
 
+	test("keeps the revoke confirmation open while the revoke is in flight", async () => {
+		const user = userEvent.setup();
+		mocks.keys.mockReturnValue([summary]);
+		let resolve: (value: unknown) => void = () => undefined;
+		mocks.revoke.mockReturnValue(new Promise((settle) => (resolve = settle)));
+		renderSettings();
+
+		await user.click(screen.getByRole("button", { name: "Revoke Nightly sync (yello_AbCdEf…)" }));
+		await user.click(await screen.findByRole("button", { name: "Revoke key" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Keep" })).toHaveProperty("disabled", true));
+		await user.keyboard("{Escape}");
+		expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+		resolve(undefined);
+		await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+	});
+
 	test("lists keys without secrets and revokes after confirmation", async () => {
 		const user = userEvent.setup();
 		mocks.keys.mockReturnValue([summary]);

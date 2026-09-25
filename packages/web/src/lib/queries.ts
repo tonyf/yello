@@ -621,6 +621,12 @@ export function useCreateApiKey() {
 	return useMutation({
 		mutationFn: (json: Parameters<(typeof api)["api-keys"]["$post"]>[0]["json"]) =>
 			parseApiResponse(api["api-keys"].$post({ json })),
+		// Show the new key in the list at once, without its secret, so a slow refresh can't leave it missing.
+		onSuccess: ({ key: _secret, ...created }) => {
+			qc.setQueriesData<{ keys: Array<typeof created> }>({ queryKey: ["api-keys"] }, (list) =>
+				list ? { ...list, keys: [...list.keys, created] } : list,
+			);
+		},
 		// A failed response can still hide a created key, so refresh the list either way. The refresh is not
 		// awaited: returning it would hold the mutation pending, and the one-time secret hidden, until it lands.
 		onSettled: () => {

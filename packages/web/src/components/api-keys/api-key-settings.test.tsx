@@ -172,6 +172,7 @@ describe("ApiKeySettings", () => {
 		expect(screen.getAllByRole("listitem").filter((item) => item.dataset.slot === "item")).toHaveLength(1);
 
 		await user.click(screen.getByRole("button", { name: "Revoke Nightly sync (yello_AbCdEf…)" }));
+		expect((await screen.findByRole("alertdialog")).textContent).toContain("starts with yello_AbCdEf…");
 		await user.click(await screen.findByRole("button", { name: "Revoke key" }));
 
 		await waitFor(() => expect(mocks.revoke.mock.calls[0]?.[0]).toBe(summary.id));

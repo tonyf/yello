@@ -411,7 +411,8 @@ function RevokeApiKeyDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClos
 				<AlertDialogHeader>
 					<AlertDialogTitle>Revoke {apiKey?.name ?? "this key"}?</AlertDialogTitle>
 					<AlertDialogDescription>
-						Anything using this key loses access immediately. This can't be undone.
+						Anything using the key that starts with <code>{apiKey?.start}…</code> loses access immediately. This
+						can't be undone.
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogFooter>

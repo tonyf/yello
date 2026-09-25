@@ -72,6 +72,8 @@ describe("API key queries", () => {
 		await waitFor(() => expect(result.current.create.data).toEqual(created));
 
 		expect(client.getQueryState(queryKeys.apiKeys.list(viewerId))?.fetchStatus).toBe("fetching");
+		// The list shows the new key, without its secret, before the refresh lands.
+		expect(result.current.list.data).toEqual({ keys: [summary] });
 		client.clear();
 	});
 

@@ -183,6 +183,48 @@ describe("durable retention reconciliation", () => {
 			await stop();
 		}
 	});
+	it("leases work so slow storage never holds the database", async () => {
+		const storage = Promise.withResolvers<{ retentionPolicy: { ageSecs: number } }>();
+		provider.getConfig.mockReturnValueOnce(storage.promise);
+		const running = processChatRetentions();
+		await vi.waitFor(() => expect(provider.getConfig).toHaveBeenCalled());
+
+		const [leased] = await db.select().from(s.chatRetention);
+		expect(leased.leaseToken).not.toBeNull();
+		expect(leased.nextCheckAt.getTime()).toBeGreaterThan(Date.now());
+		expect(await processChatRetentions()).toBe(0);
+
+		storage.resolve({ retentionPolicy: { ageSecs: 604800 } });
+		expect(await running).toBe(1);
+		const [done] = await db.select().from(s.chatRetention);
+		expect(done.attempts).toBe(0);
+		expect(done.leaseToken).toBeNull();
+		expect(done.nextCheckAt.getTime()).toBeGreaterThan(Date.now() + 60_000);
+	});
+	it("keeps a re-enqueue that lands during reconfiguration", async () => {
+		const storage = Promise.withResolvers<{ retentionPolicy: { ageSecs: number } }>();
+		provider.getConfig.mockReturnValueOnce(storage.promise);
+		const running = processChatRetentions();
+		await vi.waitFor(() => expect(provider.getConfig).toHaveBeenCalled());
+		await db.update(s.chat).set({ storage: layout }).where(eq(s.chat.id, chatId));
+
+		storage.resolve({ retentionPolicy: { ageSecs: 604800 } });
+		// The stale completion leaves the re-enqueued job due, so the same drain processes it again.
+		expect(await running).toBe(2);
+		expect(provider.getConfig).toHaveBeenCalledTimes(4);
+	});
+	it("keeps a re-enqueue that lands before a failed attempt backs off", async () => {
+		const storage = Promise.withResolvers<never>();
+		provider.getConfig.mockReturnValueOnce(storage.promise);
+		const running = processChatRetentions();
+		await vi.waitFor(() => expect(provider.getConfig).toHaveBeenCalled());
+		await db.update(s.chat).set({ storage: layout }).where(eq(s.chat.id, chatId));
+
+		storage.reject(new Error("S2 unavailable"));
+		expect(await running).toBe(2);
+		const [job] = await db.select().from(s.chatRetention);
+		expect(job.attempts).toBe(0);
+	});
 	it("runs trigger-queued work when the session is ahead of UTC", async () => {
 		await client.exec("SET TimeZone = 'Asia/Kolkata'");
 

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "4e23ccb6-881e-4de5-9a2f-c2acc5f2d22a",
+  "id": "f9674b63-ce07-4eb3-81ce-8ef24c8e20f4",
   "prevIds": [
     "deba9623-903b-439b-af16-62b30623448c",
     "ed7a0023-f6f8-4745-bcc0-0733e647a559"
@@ -3332,6 +3332,19 @@
       "generated": null,
       "identity": null,
       "name": "fencingToken",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_event_inbox"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "leaseExpiresAt",
       "entityType": "columns",
       "schema": "public",
       "table": "agent_event_inbox"

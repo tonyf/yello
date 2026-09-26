@@ -37,6 +37,8 @@ export const agentEventInbox = pgTable("agent_event_inbox", {
 	ownerId: uuid(),
 	context: text(),
 	fencingToken: uuid(),
+	/** The owner renews this while it runs; after it lapses, another session may claim the inbox. */
+	leaseExpiresAt: timestamp({ withTimezone: true }),
 });
 
 /** Publish idempotency: one delivery per owner, event, and agent. A null position is an append in doubt. */

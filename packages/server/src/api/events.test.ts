@@ -611,6 +611,49 @@ describe("event inbox", () => {
 		).toBe(403);
 	});
 
+	it("lets another session claim once the owner's lease lapses or the owner releases it", async () => {
+		await subscribe(alpha, { type: "gmail" });
+
+		const claim = async (ownerId: string) =>
+			call(
+				"/inbox/owner",
+				{ agent: alpha },
+				{ method: "POST", body: { ownerId, context: ownerId, expectedOwnerId: null } },
+			);
+
+		const first = crypto.randomUUID();
+		const proof = (await (await claim(first)).json()) as { fencingToken: string };
+
+		const heartbeat = () =>
+			call(
+				"/inbox/owner/check",
+				{ agent: alpha },
+				{ method: "POST", body: { ownerId: first, fencingToken: proof.fencingToken } },
+			);
+
+		expect((await claim(crypto.randomUUID())).status).toBe(409);
+
+		// A lapsed lease is claimable; the heartbeat renews it until then.
+		await db.update(s.agentEventInbox).set({ leaseExpiresAt: new Date(Date.now() - 1000) });
+		expect((await heartbeat()).status).toBe(200);
+		expect((await claim(crypto.randomUUID())).status).toBe(409);
+
+		await db.update(s.agentEventInbox).set({ leaseExpiresAt: new Date(Date.now() - 1000) });
+		const second = crypto.randomUUID();
+		const secondProof = (await (await claim(second)).json()) as { fencingToken: string };
+		expect((await heartbeat()).status).toBe(403);
+
+		const release = await call(
+			"/inbox/owner/release",
+			{ agent: alpha },
+			{ method: "POST", body: { ownerId: second, fencingToken: secondProof.fencingToken } },
+		);
+
+		expect(await release.json()).toEqual({ released: true });
+		expect((await state(alpha)).owner).toBeNull();
+		expect((await claim(crypto.randomUUID())).status).toBe(200);
+	});
+
 	it("creates the inbox stream with its retention when the agent first subscribes", async () => {
 		await subscribe(alpha, { type: "gmail" });
 		await subscribe(alpha, { type: "slack" });

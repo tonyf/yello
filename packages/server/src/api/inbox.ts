@@ -5,7 +5,8 @@ import {
 	EventError,
 	inboxState,
 	openInbox,
-	requireInboxOwner,
+	releaseInbox,
+	renewInboxLease,
 } from "@server/features/events/inbox";
 import { listSubscriptions, subscribe, unsubscribe } from "@server/features/events/router";
 import { EventSubscription, InboxState } from "@server/protocol/events";
@@ -94,13 +95,23 @@ const app = new Hono<{ Variables: AgentAuthType }>()
 
 	.post(
 		"/owner/check",
-		describeRoute({ description: "Verify delivery ownership before presenting events, without changing it." }),
+		describeRoute({
+			description:
+				"Verify delivery ownership before presenting events. This is also the owner's heartbeat: it renews the claim's lease.",
+		}),
 		validator("json", InboxProof),
 		async (c) => {
-			await requireInboxOwner(c.get("agent").id, c.req.valid("json"));
+			await renewInboxLease(c.get("agent").id, c.req.valid("json"));
 
 			return c.json({ active: true });
 		},
+	)
+
+	.post(
+		"/owner/release",
+		describeRoute({ description: "Give up delivery ownership so another session can claim the inbox at once." }),
+		validator("json", InboxProof),
+		async (c) => c.json(await releaseInbox(c.get("agent").id, c.req.valid("json"))),
 	)
 
 	.post(

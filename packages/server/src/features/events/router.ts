@@ -1,5 +1,5 @@
 import { db } from "@server/db";
-import { eventDelivery, eventSubscription } from "@server/db/schema";
+import { agentProfile, eventDelivery, eventSubscription } from "@server/db/schema";
 import { publishDiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
 import { outboundRuleAccess } from "@server/features/communication-rules/billing";
 import {
@@ -21,7 +21,8 @@ const RouteChoice = z.enum(["matches", "does_not_match", "insufficient_context"]
 
 /**
  * Instructions are evaluated by the same TypeSafe model and plan entitlement as outbound rules,
- * so a subscription can only carry one when its owner could author an outbound rule.
+ * so a subscription can only carry one when its owner could author an outbound rule. The agent's row
+ * lock serializes subscribes, so concurrent requests can't pass the limit together.
  */
 export async function subscribe(
 	agent: AgentProfile,
@@ -29,20 +30,9 @@ export async function subscribe(
 ) {
 	if (agent.kind !== "persistent") throw new EventError("persistent_agent_required", 403);
 
-	if (input.instruction) {
-		if (!ruleAuthoringAvailable()) throw new EventError("event_instructions_unavailable", 503);
-
-		const access = await outboundRuleAccess({
-			userId: agent.userId,
-			organizationId: agent.organizationId,
-		});
-
-		if (access.status === "billing_unavailable") throw new EventError("event_instruction_billing_unavailable", 503);
-
-		if (access.status !== "included") throw new EventError("event_instruction_plan_required", 403);
-	}
-
 	return db.transaction(async (tx) => {
+		await tx.select({ id: agentProfile.id }).from(agentProfile).where(eq(agentProfile.id, agent.id)).for("update");
+
 		const [existing] = await tx
 			.select()
 			.from(eventSubscription)
@@ -57,7 +47,18 @@ export async function subscribe(
 				),
 			);
 
+		// Subscribing again succeeds even if the plan or provider has since lapsed.
 		if (existing) return existing;
+
+		if (input.instruction) {
+			if (!ruleAuthoringAvailable()) throw new EventError("event_instructions_unavailable", 503);
+			const access = await outboundRuleAccess({ userId: agent.userId, organizationId: agent.organizationId });
+
+			if (access.status === "billing_unavailable")
+				throw new EventError("event_instruction_billing_unavailable", 503);
+
+			if (access.status !== "included") throw new EventError("event_instruction_plan_required", 403);
+		}
 
 		const [{ total = 0 } = {}] = await tx
 			.select({ total: count() })
@@ -66,14 +67,11 @@ export async function subscribe(
 
 		if (total >= MAX_EVENT_SUBSCRIPTIONS) throw new EventError("subscription_limit");
 
-		// A concurrent identical subscribe wins the unique rule index; this one then returns nothing.
 		const [created] = await tx
 			.insert(eventSubscription)
 			.values({ agentId: agent.id, ...input })
-			.onConflictDoNothing()
 			.returning();
 
-		if (!created) throw new EventError("subscription_changed");
 		await ensureInbox(agent.id, tx);
 
 		return created;

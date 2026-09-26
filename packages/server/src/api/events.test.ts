@@ -338,13 +338,16 @@ describe("event subscriptions", () => {
 		expect(await response.json()).toEqual({ error: "subscription_limit" });
 	});
 
-	it("needs the rule provider for instructions", async () => {
+	it("needs the rule provider for new instructions, but not to repeat an existing one", async () => {
+		const existing = await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
 		vi.stubEnv("TYPESAFE_API_KEY", "");
+
+		expect((await subscribe(alpha, { type: "gmail", instruction: "Only invoices" })).id).toBe(existing.id);
 
 		const response = await call(
 			"/inbox/subscriptions",
 			{ agent: alpha },
-			{ method: "POST", body: { type: "gmail", key: null, instruction: "Only invoices" } },
+			{ method: "POST", body: { type: "gmail", key: null, instruction: "Only receipts" } },
 		);
 
 		expect(response.status).toBe(503);

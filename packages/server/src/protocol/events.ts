@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { Position } from "./directional";
+import { DirectionalStreamError, Position } from "./directional";
+import { sseFrames } from "./sse";
 
 export const MAX_EVENT_SUBSCRIPTIONS = 20;
 
@@ -97,3 +98,25 @@ export const InboxState = z.object({
 });
 
 export type InboxState = z.infer<typeof InboxState>;
+
+/** Decode `GET /api/inbox/stream`. A server `error` frame throws a DirectionalStreamError carrying its code. */
+export async function* inboxEvents(response: Pick<Response, "body">, signal: AbortSignal): AsyncGenerator<InboxEntry> {
+	for await (const frame of sseFrames(response, signal)) {
+		const lines = frame.split("\n");
+
+		const event = lines
+			.find((line) => line.startsWith("event:"))
+			?.slice(6)
+			.trim();
+
+		const data = lines
+			.filter((line) => line.startsWith("data:"))
+			.map((line) => line.slice(5).trimStart())
+			.join("\n");
+
+		if (event === "error")
+			throw new DirectionalStreamError(z.object({ error: z.string() }).parse(JSON.parse(data)).error);
+
+		if (event === "record") yield InboxEntry.parse(JSON.parse(data));
+	}
+}

@@ -325,12 +325,16 @@ export class ConnectorDelivery {
 		if (action === "read") {
 			const input = ReadBatchInput.parse(payload);
 
-			return manager.read(input.chat, input.batch, input.receipt);
+			return input.chat
+				? manager.read(input.chat, input.batch, input.receipt)
+				: manager.readInbox(input.batch, input.receipt);
 		}
 
 		const input = AcknowledgeBatchInput.parse(payload);
 
-		return manager.ack(input.chat, input.batch, input.receipt, input.reply, signal);
+		return input.chat
+			? manager.ack(input.chat, input.batch, input.receipt, input.reply, signal)
+			: manager.ackInbox(input.batch, input.receipt);
 	}
 	private async dispatch(
 		manager: SessionDeliveryManager,
@@ -357,14 +361,20 @@ export class ConnectorDelivery {
 		if (action === "read") {
 			const input = ReadBatchInput.parse(payload);
 
-			return manager.read(input.chat, input.batch, input.receipt);
+			return input.chat
+				? manager.read(input.chat, input.batch, input.receipt)
+				: manager.readInbox(input.batch, input.receipt);
 		}
 
 		if (action === "ack") {
 			const input = AcknowledgeBatchInput.parse(payload);
 
-			return manager.ack(input.chat, input.batch, input.receipt, input.reply, signal);
+			return input.chat
+				? manager.ack(input.chat, input.batch, input.receipt, input.reply, signal)
+				: manager.ackInbox(input.batch, input.receipt);
 		}
+
+		if (action === "inbox.claim") return manager.claimInbox();
 
 		if (action === "send") {
 			const input = Send.parse(payload);

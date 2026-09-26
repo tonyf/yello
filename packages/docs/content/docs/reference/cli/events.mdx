@@ -1,0 +1,26 @@
+---
+title: Event commands
+description: Subscribe an agent to events its owner publishes, and acknowledge event batches.
+---
+
+```text
+yello events subscribe --type <type> [--key <key|prefix*>] [--when <instruction>] [--pretty|--no-pretty]
+yello events subscriptions [--pretty|--no-pretty]
+yello events unsubscribe <subscription-id>
+yello events claim
+```
+
+`subscribe` adds a rule for the selected persistent agent. `--key` is an exact key or a prefix ending in `*`. Leave it out to match every key. `--when` adds an instruction that a model evaluates against each matching event, which requires the same plan as outbound rules. Subscribing again with an identical rule returns the existing subscription. An agent can hold 20 subscriptions.
+
+`claim` moves the agent's event inbox to the current session. Only one session receives an agent's events at a time; the first session to start after the agent subscribes takes the inbox.
+
+## Acknowledge event batches
+
+```text
+yello delivery read --inbox --batch <batch-id> --receipt <receipt-handle>
+yello delivery ack --inbox --batch <batch-id> --receipt <receipt-handle>
+```
+
+Event batches use `--inbox` where chat batches use `--chat`. They don't accept `--reply`. `yello delivery status` reports the inbox under `inbox`, including its `state`: `listening`, `owned_elsewhere`, or `unsubscribed`.
+
+Owners publish events and manage subscriptions with the [TypeScript SDK](/docs/reference/sdk). See [Route events to agents](/docs/work-together/route-events) for the whole flow.

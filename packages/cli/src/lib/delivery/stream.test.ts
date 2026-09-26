@@ -165,6 +165,32 @@ test("batch frames carry everything needed to acknowledge, and long or multiline
 	expect(capped).toMatch(/… \(\+\d+ messages omitted, read_batch for full text\)\nack: /);
 });
 
+test("event frames list each event on one line and carry the inbox acknowledgment", async () => {
+	const { stream } = fixture();
+	const client = await connect(stream.ticket().url, stream.ticket().protocols);
+	await client.next();
+
+	await stream.submit({
+		kind: "event",
+		receiverId: "receiver",
+		batchId: "events-1",
+		receipt: "receipt-1",
+		events: [
+			{ at: "t1", type: "gmail", key: "gmail-42", subscriptionId: "s1", payload: '{"subject":"Hi"}' },
+			{ at: "t2", type: "gmail", key: "gmail-43", subscriptionId: "s1", payload: JSON.stringify("x".repeat(700)) },
+		],
+		ack: "yello delivery ack --inbox --batch events-1 --receipt receipt-1",
+		content: "channel envelope",
+	});
+
+	expect((await client.next()).split("\n")).toEqual([
+		"YELLO events batch=events-1 receipt=receipt-1 events=2",
+		'[t1] gmail gmail-42: {"subject":"Hi"}',
+		`[t2] gmail gmail-43: "${"x".repeat(599)}… (+102 chars, read_batch for full text)`,
+		"ack: acknowledge_batch(inbox: true, batch, receipt) or yello delivery ack --inbox --batch events-1 --receipt receipt-1",
+	]);
+});
+
 test("notices become frames, probes send nothing, and a detached stream rejects with a retry", async () => {
 	const { stream } = fixture();
 

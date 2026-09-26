@@ -6,16 +6,16 @@ import { CLI_VERSION } from "@/lib/version";
 import type { DeliveryCoordinator } from "./coordinator";
 import { DELIVERY_INSTRUCTIONS } from "./envelope";
 import { DeliveryFailure } from "./errors";
+import type { InboxLane } from "./inbox-lane";
 import type { NativeAdapter, NativeCallOptions, NativePresentation, PresentationResult } from "./offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "./schemas";
 import type { DeliveryStream } from "./stream";
 
+type BatchResult = Awaited<ReturnType<DeliveryCoordinator["read" | "ack"] | InboxLane["read" | "ack"]>>;
+
 export type ChannelActions = {
-	read(input: z.infer<typeof ReadBatchInput>): Promise<Awaited<ReturnType<DeliveryCoordinator["read" | "ack"]>>>;
-	acknowledge(
-		input: z.infer<typeof AcknowledgeBatchInput>,
-		signal?: AbortSignal,
-	): Promise<Awaited<ReturnType<DeliveryCoordinator["read" | "ack"]>>>;
+	read(input: z.infer<typeof ReadBatchInput>): Promise<BatchResult>;
+	acknowledge(input: z.infer<typeof AcknowledgeBatchInput>, signal?: AbortSignal): Promise<BatchResult>;
 	closed(): void;
 };
 
@@ -69,13 +69,15 @@ export class ClaudeAdapter implements NativeAdapter {
 			tools: [
 				{
 					name: "read_batch",
-					description: "Read this receiver's pending Yello batch.",
+					description:
+						"Read this receiver's pending Yello batch: pass chat for a chat batch, or inbox: true for events.",
 					inputSchema: { ...z.toJSONSchema(ReadBatchInput), type: "object" as const },
 					annotations: { readOnlyHint: true },
 				},
 				{
 					name: "acknowledge_batch",
-					description: "Acknowledge receipt even when ignoring a batch.",
+					description:
+						"Acknowledge receipt even when ignoring a batch: pass chat for a chat batch, or inbox: true for events.",
 					inputSchema: { ...z.toJSONSchema(AcknowledgeBatchInput), type: "object" as const },
 					annotations: { destructiveHint: false, idempotentHint: true },
 				},
@@ -148,7 +150,9 @@ export class ClaudeAdapter implements NativeAdapter {
 						receiver_id: presentation.receiverId,
 						...(presentation.kind === "probe"
 							? { connection_generation: presentation.connectionGeneration }
-							: { chat_id: presentation.chatId }),
+							: presentation.kind === "event"
+								? { inbox: "true" }
+								: { chat_id: presentation.chatId }),
 					};
 
 		if (presentation.kind === "notice" && presentation.chatId) meta.chat_id = presentation.chatId;

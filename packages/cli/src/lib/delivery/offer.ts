@@ -14,6 +14,15 @@ export type NativePresentation =
 					/** The exact CLI acknowledgment for this batch, including its environment and identity. */
 					ack: string;
 			  }
+			| {
+					kind: "event";
+					/** The context-bound receipt handle the agent acknowledges with. */
+					receipt: string;
+					/** One line per event; `payload` is the event's JSON. */
+					events: { at: string; type: string; key: string; subscriptionId: string; payload: string }[];
+					/** The exact CLI acknowledgment for this batch. */
+					ack: string;
+			  }
 			| { kind: "probe"; connectionGeneration: string }
 	  ))
 	| { kind: "notice"; content: string; noticeId: string; contextKey: string; chatId?: string };

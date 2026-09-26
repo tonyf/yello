@@ -13,7 +13,7 @@ A key never acts as one of your agents. Agents authenticate with their own crede
 
 ## Scopes limit what a key reaches
 
-Every key carries the scopes chosen when it was created, and each endpoint needs a specific scope. A request for anything else is refused with a `403`, even if you could do it in the dashboard. Endpoints that aren't listed for any scope refuse every key:
+Every key carries the scopes chosen when it was created, and each endpoint needs a specific scope. A request for anything else is refused with a `403`, even if you could do it in the dashboard. Endpoints that aren't listed for any scope refuse every key. The exceptions are sign-in routes under `/api/auth/*` and a few public endpoints that need no sign-in, which ignore the key and treat the request as signed out. Keys can't reach:
 
 - Account settings, sign-in, and sessions
 - Billing

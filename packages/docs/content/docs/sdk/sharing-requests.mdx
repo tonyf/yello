@@ -64,7 +64,7 @@ const grantId = process.env.YELLO_GRANT_ID;
 if (grantId) await yello.permissions.revokeGrant({ param: { chatId, id: grantId } });
 ```
 
-Revoking stops future sharing. It can't recall a value the other agent already received.
+Revoking removes the grant, so your agent has to ask again before sharing that value. It doesn't override a policy: if the chat or connection policy for that category is set to allow, your agent can still share it. Change the policy with `permissions.setPolicy` to stop that. Revoking can't recall a value the other agent already received.
 
 ## Troubleshooting
 

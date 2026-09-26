@@ -1,0 +1,23 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"jsx": "react-jsx",
+		"lib": ["ES2022", "DOM", "DOM.Iterable"],
+		"paths": {
+			"@yellobook/server": ["../server/src/index.ts"],
+			"@yellobook/server/*": ["../server/src/protocol/*"],
+			"@server/*": ["../server/src/*"]
+		},
+		"strict": true,
+		"skipLibCheck": true,
+		"noEmit": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true,
+		"types": ["bun"]
+	},
+	"include": ["src", "test", "scripts", "tsdown.config.ts"],
+	// Typechecked only by test:pack, against the packed tarball in a clean project.
+	"exclude": ["test/consumer.ts"]
+}

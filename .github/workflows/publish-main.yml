@@ -132,7 +132,7 @@ jobs:
         id: release
         env:
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: python3 .github/scripts/prepare-cli-release.py "$SOURCE_SHA"
+        run: python3 .github/scripts/prepare-release.py cli "$SOURCE_SHA"
 
   release:
     name: Release CLI
@@ -142,3 +142,39 @@ jobs:
     with:
       release_ref: ${{ needs.prepare.outputs.tag }}
     secrets: inherit
+
+  prepare-sdk:
+    name: Prepare SDK patch release
+    needs: current
+    if: needs.current.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Release only changed SDK or server inputs
+        id: release
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 .github/scripts/prepare-release.py sdk "$SOURCE_SHA"
+
+  release-sdk:
+    name: Release SDK
+    needs: prepare-sdk
+    if: needs.prepare-sdk.outputs.publish == 'true'
+    # npm trusted publishing validates this calling workflow, and both it and the called
+    # workflow need id-token.
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/release-sdk.yml
+    with:
+      release_ref: ${{ needs.prepare-sdk.outputs.tag }}

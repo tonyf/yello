@@ -1,3 +1,4 @@
+import { apiKey } from "@better-auth/api-key";
 import { closeBillingScope, prepareUserBillingClosure } from "@server/features/billing-closure";
 // import { inArray } from "drizzle-orm";
 import { organizationCreationAccess } from "@server/features/organization-billing";
@@ -12,6 +13,7 @@ import {
 	sendVerificationEmail,
 } from "@server/infra/email";
 import { getWebUrl } from "@server/infra/portless";
+import { API_KEY_PREFIX } from "@server/protocol/api-keys";
 import { usernamePluginOptions } from "@server/protocol/username";
 import { betterAuth } from "better-auth";
 import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
@@ -31,6 +33,15 @@ export const auth = betterAuth({
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
 	database: seatAwareAdapter(),
+	// API keys are managed only through /api/api-keys, which sets scopes and org server-side.
+	disabledPaths: [
+		"/api-key/create",
+		"/api-key/get",
+		"/api-key/update",
+		"/api-key/delete",
+		"/api-key/list",
+		"/api-key/delete-all-expired-api-keys",
+	],
 	databaseHooks: {
 		session: {
 			create: {
@@ -130,6 +141,14 @@ export const auth = betterAuth({
 			},
 		}),
 		billingPlugin(),
+		// Keys resolve to their owner in setupAuth, never to a Better Auth session.
+		// Route rate limits already key by user; the plugin default is 10 requests a day.
+		apiKey({
+			enableMetadata: true,
+			rateLimit: { enabled: false },
+			// The stored display start must reach past the shared prefix to tell keys apart.
+			startingCharactersConfig: { charactersLength: API_KEY_PREFIX.length + 6 },
+		}),
 	],
 	user: {
 		changeEmail: {

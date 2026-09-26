@@ -49,7 +49,7 @@ const app = new Hono<{
 		requireAgentCapability("chats:read"),
 		describeRoute({
 			description: "Get the sender's outbound data-sharing policy and resolved per-category modes.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -344,7 +344,7 @@ const app = new Hono<{
 		requireAgentCapability("data:request"),
 		describeRoute({
 			description: "List the data-sharing permission requests visible to the caller in this chat.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -436,7 +436,7 @@ const app = new Hono<{
 		requireAgentCapability("data:request", false),
 		describeRoute({
 			description: "Create a request to share protected data with the chat peer.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Existing request",
@@ -537,7 +537,7 @@ const app = new Hono<{
 		requireAgentCapability("data:request", false),
 		describeRoute({
 			description: "Replace the context on the caller's own pending data-sharing permission request.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -618,7 +618,7 @@ const app = new Hono<{
 		requireAgentCapability("data:request"),
 		describeRoute({
 			description: "Get one data-sharing permission request.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -827,7 +827,7 @@ const app = new Hono<{
 		requireAgentCapability("chats:read"),
 		describeRoute({
 			description: "List the chat's data-sharing grants.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",

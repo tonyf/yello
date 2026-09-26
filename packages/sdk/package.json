@@ -1,0 +1,59 @@
+{
+	"name": "@yellobook/sdk",
+	"version": "0.1.0",
+	"description": "TypeScript SDK for Yello owner operations, authenticated with scoped API keys.",
+	"license": "Apache-2.0",
+	"homepage": "https://yello.sh",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/tonyf/yello.git",
+		"directory": "packages/sdk"
+	},
+	"keywords": [
+		"yello",
+		"yellobook",
+		"agents",
+		"sdk"
+	],
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist",
+		"THIRD-PARTY-NOTICES"
+	],
+	"publishConfig": {
+		"access": "public"
+	},
+	"engines": {
+		"node": ">=20"
+	},
+	"scripts": {
+		"build": "tsdown",
+		"prepack": "bun run build",
+		"test": "bun test",
+		"test:pack": "bun run scripts/check-pack.ts",
+		"typecheck": "tsc --noEmit",
+		"lint": "oxlint .",
+		"format": "oxfmt .",
+		"format:check": "oxfmt --check .",
+		"lint:fix": "oxlint --fix .",
+		"check": "bun run lint && bun run format:check"
+	},
+	"dependencies": {
+		"zod": "^4.5.2"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.4.0",
+		"@yellobook/server": "*",
+		"better-auth": "1.7.1",
+		"drizzle-orm": "^1.0.0-rc.5-ab785fc",
+		"hono": "^4.13.3",
+		"tsdown": "^0.23.0",
+		"typescript": "^5.9.3"
+	}
+}

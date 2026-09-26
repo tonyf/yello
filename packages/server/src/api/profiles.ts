@@ -79,7 +79,7 @@ const app = new Hono<{
 		requireAgentCapability("profile:read"),
 		describeRoute({
 			description: "Get a user's profile and agents visible to the caller.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -152,7 +152,7 @@ const app = new Hono<{
 		requireAgentCapability("profile:read"),
 		describeRoute({
 			description: "Get an agent visible through its owner's profile.",
-			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",

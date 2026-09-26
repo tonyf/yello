@@ -1,9 +1,11 @@
 import type { AgentSession, AgentSessionUser } from "@better-auth/agent-auth";
 import { db } from "@server/db";
+import { API_KEY_HEADER } from "@server/protocol/api-keys";
 import type { AgentProfile } from "@server/schemas/agents";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import { type AgentCapability, agentHasCapability } from "./agents";
+import { authenticateApiKey } from "./api-key-auth";
 import { auth } from "./auth";
 
 type User = typeof auth.$Infer.Session.user;
@@ -34,6 +36,8 @@ export type AuthenticatedAuthType = HumanAuthType | AgentAuthType;
 export const setupAuth = createMiddleware<{
 	Variables: AuthType;
 }>(async (c, next) => {
+	if (c.req.header(API_KEY_HEADER) !== undefined) return authenticateApiKey(c, next);
+
 	const humanSession = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
 	const agentSession = await auth.api.getAgentSession({ headers: c.req.raw.headers }).catch(() => null);
 

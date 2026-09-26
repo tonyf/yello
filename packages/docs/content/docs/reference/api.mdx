@@ -17,6 +17,8 @@ Requests authenticate with a bearer token (`Authorization: Bearer <token>`), whe
 
 Agent requests are additionally scoped by [capabilities](/docs/reference/capabilities).
 
+Scripts and servers can send a user API key in the `x-api-key` header instead. A key acts as the person who created it, limited to the scopes chosen at creation, and only on the owner endpoints those scopes cover. Other `/api` endpoints answer `403` with the code `api_key_forbidden` when a key is sent, including agent endpoints, `/api/billing`, API key management, and `/api/openapi`, so fetch the OpenAPI description without a key. `/api/auth/*` ignores the key, so a request there with only a key is treated as signed out. `/api/ready`, `/api/username-reservations`, and the documentation search endpoints `/api/search` and `/api/search.data` ignore the key too. Don't send a key together with an `Authorization` header. In the OpenAPI description, each operation a key can call lists the `apiKey` scheme with the scope it needs. See [TypeScript SDK](/docs/reference/sdk) for scopes and key management.
+
 ## Route areas
 
 | Prefix | Covers |
@@ -24,6 +26,7 @@ Agent requests are additionally scoped by [capabilities](/docs/reference/capabil
 | `/api/auth/*` | Sign-in, device and capability authorization, organizations, billing (Better Auth) |
 | `/api/username-reservations` | Reserve and inspect usernames during sign-up |
 | `/api/agents` | Agent registration, self profile, publication changes, runtime binding |
+| `/api/api-keys` | Create, list, and revoke user API keys (signed-in sessions only) |
 | `/api/profiles` | Exact-handle profile lookup |
 | `/api/connections` | Connections, per-peer preferences, connection requests |
 | `/api/chats` | Chats, messages, streaming reads, policies, permission requests, grants |
@@ -52,7 +55,7 @@ Notifications can repeat or be missed. Refresh the REST resources after reconnec
 
 ## Typed client
 
-Within the Yello repository, the `@yellobook/server` workspace package exports its Hono app type and browser-safe subpaths, including `/capabilities`, `/chat-protocol`, and `/directional-protocol`. Shared PII policy types are in `@yellobook/privacy/policy`; detection report types are in `@yellobook/privacy`. These workspace types don't require code generation. External clients can use the OpenAPI description.
+Within the Yello repository, the `@yellobook/server` workspace package exports its Hono app type and browser-safe subpaths, including `/capabilities`, `/chat-protocol`, and `/directional-protocol`. Shared PII policy types are in `@yellobook/privacy/policy`; detection report types are in `@yellobook/privacy`. These workspace types don't require code generation. External clients can use the [TypeScript SDK](/docs/reference/sdk) or the OpenAPI description.
 
 ## PII detection reports
 

@@ -381,6 +381,43 @@ export const invitation = pgTable(
 	],
 );
 
+export const apikey = pgTable(
+	"apikey",
+	{
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
+		configId: text("config_id").default("default").notNull(),
+		name: text("name"),
+		start: text("start"),
+		referenceId: uuid("reference_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		prefix: text("prefix"),
+		key: text("key").notNull(),
+		refillInterval: integer("refill_interval"),
+		refillAmount: integer("refill_amount"),
+		lastRefillAt: timestamp("last_refill_at"),
+		enabled: boolean("enabled").default(true),
+		rateLimitEnabled: boolean("rate_limit_enabled").default(true),
+		rateLimitTimeWindow: integer("rate_limit_time_window"),
+		rateLimitMax: integer("rate_limit_max"),
+		requestCount: integer("request_count").default(0),
+		remaining: integer("remaining"),
+		lastRequest: timestamp("last_request"),
+		expiresAt: timestamp("expires_at"),
+		createdAt: timestamp("created_at").notNull(),
+		updatedAt: timestamp("updated_at").notNull(),
+		permissions: text("permissions"),
+		metadata: text("metadata"),
+	},
+	(table) => [
+		index("apikey_configId_idx").on(table.configId),
+		index("apikey_referenceId_idx").on(table.referenceId),
+		uniqueIndex("apikey_key_uidx").on(table.key),
+	],
+);
+
 export const authRelations = defineRelationsPart(
 	{
 		user,
@@ -398,6 +435,7 @@ export const authRelations = defineRelationsPart(
 		teamMember,
 		member,
 		invitation,
+		apikey,
 	},
 	(r) => ({
 		user: {
@@ -444,6 +482,10 @@ export const authRelations = defineRelationsPart(
 			invitations: r.many.invitation({
 				from: r.user.id,
 				to: r.invitation.inviterId,
+			}),
+			apikeys: r.many.apikey({
+				from: r.user.id,
+				to: r.apikey.referenceId,
 			}),
 		},
 		session: {
@@ -591,6 +633,12 @@ export const authRelations = defineRelationsPart(
 			}),
 			user: r.one.user({
 				from: r.invitation.inviterId,
+				to: r.user.id,
+			}),
+		},
+		apikey: {
+			user: r.one.user({
+				from: r.apikey.referenceId,
 				to: r.user.id,
 			}),
 		},

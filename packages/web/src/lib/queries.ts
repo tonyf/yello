@@ -70,6 +70,9 @@ export const queryKeys = {
 		status: (viewerId?: string, organizationId?: string | null) =>
 			["billing", "status", viewerId ?? "signed-out", organizationId ?? "personal"] as const,
 	},
+	apiKeys: {
+		list: (viewerId?: string) => ["api-keys", "list", viewerId ?? "signed-out"] as const,
+	},
 	agents: {
 		list: () => ["agents", "list"] as const,
 		detail: (agentId: string) => ["agents", "detail", agentId] as const,
@@ -596,6 +599,63 @@ export function useDeleteChat() {
 		onSuccess: (_data, chatId) => {
 			qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 			qc.removeQueries({ queryKey: queryKeys.chats.detail(chatId) });
+		},
+	});
+}
+
+// ---------------------------------------------------------------------------
+// API keys (SDK access; the secret is only in the create response)
+// ---------------------------------------------------------------------------
+
+export function useApiKeys(viewerId: string | undefined) {
+	return useQuery({
+		queryKey: queryKeys.apiKeys.list(viewerId),
+		queryFn: ({ signal }) => parseApiResponse(api["api-keys"].$get({}, { init: { signal } })),
+		enabled: !!viewerId,
+	});
+}
+
+export function useCreateApiKey(viewerId: string | undefined) {
+	const qc = useQueryClient();
+
+	return useMutation({
+		mutationFn: (json: Parameters<(typeof api)["api-keys"]["$post"]>[0]["json"]) =>
+			parseApiResponse(api["api-keys"].$post({ json })),
+		// Show the new key in this viewer's list at once, without its secret, so a slow refresh can't
+		// leave it missing. Only the exact list is touched, so another account's cached list never gains it.
+		onSuccess: ({ key: _secret, ...created }) => {
+			qc.setQueryData<{ keys: Array<typeof created> }>(queryKeys.apiKeys.list(viewerId), (list) =>
+				// A list refresh that landed first may already hold the key; replace it rather than add a copy.
+				list ? { ...list, keys: [...list.keys.filter(({ id }) => id !== created.id), created] } : list,
+			);
+		},
+		// A failed response can still hide a created key, so refresh the list either way. The refresh is not
+		// awaited: returning it would hold the mutation pending, and the one-time secret hidden, until it lands.
+		onSettled: () => {
+			void qc.invalidateQueries({ queryKey: ["api-keys"] });
+		},
+	});
+}
+
+export function useRevokeApiKey(viewerId: string | undefined) {
+	const qc = useQueryClient();
+
+	return useMutation({
+		mutationFn: async (keyId: string) => {
+			try {
+				await parseApiResponse(api["api-keys"][":keyId"].$delete({ param: { keyId } }));
+			} catch (error) {
+				// A 404 means the key was already revoked elsewhere; the outcome the user asked for holds.
+				if (!(error instanceof ApiError && error.status === 404)) throw error;
+			}
+		},
+		// Drop the key from the list at once and refresh without awaiting, so a slow refetch
+		// can't hold the confirmation open after the key is already gone.
+		onSuccess: (_data, keyId) => {
+			qc.setQueryData<{ keys: Array<{ id: string }> }>(queryKeys.apiKeys.list(viewerId), (list) =>
+				list ? { ...list, keys: list.keys.filter(({ id }) => id !== keyId) } : list,
+			);
+			void qc.invalidateQueries({ queryKey: ["api-keys"] });
 		},
 	});
 }

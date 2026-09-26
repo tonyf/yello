@@ -42,6 +42,7 @@ export function analyticsPageForPath(path: string): ProductAnalyticsEvent["page"
 			"/dashboard/settings/privacy": "settings_privacy",
 			"/dashboard/settings/organizations": "settings_organizations",
 			"/dashboard/settings/billing": "settings_billing",
+			"/dashboard/settings/api-keys": "settings_api_keys",
 		} satisfies Record<string, ProductAnalyticsEvent["page"]>),
 	);
 

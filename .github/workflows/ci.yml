@@ -47,6 +47,7 @@ jobs:
               - "packages/postgres/**"
               - "packages/redis/**"
               - "packages/s3/**"
+              - "packages/sdk/**"
               - "packages/server/**"
 
   quality-build:
@@ -69,6 +70,9 @@ jobs:
 
       - name: Typecheck
         run: bun run typecheck
+
+      - name: Check the packed SDK in a clean consumer project
+        run: bun run --cwd packages/sdk test:pack
 
       - name: Build
         env:
@@ -190,13 +194,15 @@ jobs:
           bun run --cwd packages/server db:migrate
           bun run --cwd packages/server test:analytics:postgres
 
-      - name: Check registration, device approval, and reactivation
+      - name: Check registration, device approval, reactivation, and API keys
         env:
           AGENT_BIND_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_agent_bind_test
         run: |
           bun test packages/server/integration/agent-registration.test.ts
           bun test packages/server/integration/agent-approval.test.ts
           bun test packages/server/integration/agent-reactivation.test.ts
+          bun test packages/server/integration/api-keys.test.ts
+          bun test packages/sdk/test/integration.test.ts
 
       - name: Check discovery pagination query plans
         env:

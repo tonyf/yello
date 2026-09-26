@@ -4,7 +4,8 @@ CREATE TABLE "agent_event_inbox" (
 	"ackPosition" bigint DEFAULT 0 NOT NULL,
 	"ownerId" uuid,
 	"context" text,
-	"fencingToken" uuid
+	"fencingToken" uuid,
+	"leaseExpiresAt" timestamp with time zone
 );
 --> statement-breakpoint
 CREATE TABLE "event_delivery" (

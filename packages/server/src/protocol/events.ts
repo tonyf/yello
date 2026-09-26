@@ -84,10 +84,14 @@ export const InboxEntry = z.object({
 
 export type InboxEntry = z.infer<typeof InboxEntry>;
 
+/** How long a claim lasts without a heartbeat. Owners renew it through the ownership check. */
+export const INBOX_LEASE_SECONDS = 90;
+
 export const InboxOwner = z.object({
 	ownerId: z.uuid(),
 	context: z.string(),
 	generation: z.uuid(),
+	leaseExpiresAt: z.iso.datetime().nullable(),
 });
 
 export const InboxState = z.object({

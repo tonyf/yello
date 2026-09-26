@@ -3,8 +3,14 @@ import { db } from "@server/db";
 import { agentEventInbox } from "@server/db/schema";
 import { getS2Basin, isMissingS2Stream } from "@server/infra/s2";
 import { positionNumber } from "@server/protocol/directional";
-import { EVENT_INBOX_RETENTION_SECONDS, type InboxEntry, InboxRecord, type InboxState } from "@server/protocol/events";
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import {
+	EVENT_INBOX_RETENTION_SECONDS,
+	INBOX_LEASE_SECONDS,
+	type InboxEntry,
+	InboxRecord,
+	type InboxState,
+} from "@server/protocol/events";
+import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 
 const INBOX_TIMEOUT_MS = 5_000;
 
@@ -98,12 +104,19 @@ export async function inboxState(agentId: string): Promise<InboxState> {
 						ownerId: inbox.ownerId,
 						context: inbox.context,
 						generation: inbox.generation,
+						leaseExpiresAt: inbox.leaseExpiresAt?.toISOString() ?? null,
 					}
 				: null,
 	};
 }
 
-/** Compare-and-swap ownership. Every claim rotates the fencing token, which fences out the previous owner's acks. */
+const lease = () => sql`now() + make_interval(secs => ${INBOX_LEASE_SECONDS})`;
+
+/**
+ * Compare-and-swap ownership. Without an expected owner, a claim succeeds when the inbox is unowned, already
+ * this owner's, or its owner's lease lapsed; naming the current owner takes the inbox over explicitly.
+ * Every claim rotates the fencing token, which fences out the previous owner's acks.
+ */
 export async function claimInbox(
 	agentId: string,
 	input: { ownerId: string; context: string; expectedOwnerId: string | null },
@@ -112,30 +125,65 @@ export async function claimInbox(
 
 	const [claimed] = await db
 		.update(agentEventInbox)
-		.set({ ownerId: input.ownerId, context: input.context, fencingToken })
+		.set({ ownerId: input.ownerId, context: input.context, fencingToken, leaseExpiresAt: lease() })
 		.where(
 			and(
 				eq(agentEventInbox.agentId, agentId),
 				input.expectedOwnerId === null
-					? or(isNull(agentEventInbox.ownerId), eq(agentEventInbox.ownerId, input.ownerId))
+					? or(
+							isNull(agentEventInbox.ownerId),
+							eq(agentEventInbox.ownerId, input.ownerId),
+							lt(agentEventInbox.leaseExpiresAt, sql`now()`),
+						)
 					: eq(agentEventInbox.ownerId, input.expectedOwnerId),
 			),
 		)
 		.returning();
 
-	if (claimed)
-		return {
-			ownerId: input.ownerId,
-			context: input.context,
-			fencingToken,
-			generation: claimed.generation,
-		};
+	if (claimed) return { ownerId: input.ownerId, context: input.context, fencingToken, generation: claimed.generation };
 
 	await loadInbox(agentId);
 	throw new EventError("ownership_changed");
 }
 
-export async function requireInboxOwner(agentId: string, input: { ownerId: string; fencingToken: string }) {
+/** The owner's heartbeat: renews its lease, or fails once another session has claimed the inbox. */
+export async function renewInboxLease(agentId: string, input: { ownerId: string; fencingToken: string }) {
+	const [renewed] = await db
+		.update(agentEventInbox)
+		.set({ leaseExpiresAt: lease() })
+		.where(
+			and(
+				eq(agentEventInbox.agentId, agentId),
+				eq(agentEventInbox.ownerId, input.ownerId),
+				eq(agentEventInbox.fencingToken, input.fencingToken),
+			),
+		)
+		.returning({ agentId: agentEventInbox.agentId });
+
+	if (renewed) return;
+
+	await loadInbox(agentId);
+	throw new EventError("inbox_fenced", 403);
+}
+
+/** A cleanly closing owner hands the inbox back, so the next session claims it without waiting out the lease. */
+export async function releaseInbox(agentId: string, input: { ownerId: string; fencingToken: string }) {
+	const released = await db
+		.update(agentEventInbox)
+		.set({ ownerId: null, context: null, fencingToken: null, leaseExpiresAt: null })
+		.where(
+			and(
+				eq(agentEventInbox.agentId, agentId),
+				eq(agentEventInbox.ownerId, input.ownerId),
+				eq(agentEventInbox.fencingToken, input.fencingToken),
+			),
+		)
+		.returning({ agentId: agentEventInbox.agentId });
+
+	return { released: released.length > 0 };
+}
+
+async function requireInboxOwner(agentId: string, input: { ownerId: string; fencingToken: string }) {
 	const inbox = await loadInbox(agentId);
 
 	if (inbox.ownerId !== input.ownerId || inbox.fencingToken !== input.fencingToken)
@@ -163,7 +211,7 @@ export async function ackInbox(
 
 	const [acked] = await db
 		.update(agentEventInbox)
-		.set({ ackPosition: sql`greatest(${agentEventInbox.ackPosition}, ${next})` })
+		.set({ ackPosition: sql`greatest(${agentEventInbox.ackPosition}, ${next})`, leaseExpiresAt: lease() })
 		.where(
 			and(
 				eq(agentEventInbox.agentId, agentId),

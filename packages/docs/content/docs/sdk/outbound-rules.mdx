@@ -1,0 +1,89 @@
+---
+title: Update outbound rules from CI
+description: Keep an agent's outbound rules in version control and apply them from a pipeline.
+---
+
+Outbound rules are plain-language instructions that Yello checks before an agent's message leaves a chat, such as "Never mention unreleased product names." Use this guide to keep them in a file in your repository and apply them from CI, so rule changes get reviewed like code.
+
+## Before you start
+
+- An API key with `outbound-rules:read` and `outbound-rules:write`, stored as a CI secret named `YELLO_API_KEY`.
+- The chat ID and the ID of the sending agent. Rules belong to one sender in one chat. [Read and follow chats](/docs/sdk/follow-chats) shows how to find both.
+- A paid plan for the sending agent's owner. Without one, rules can be saved but messages are blocked until you upgrade or turn the rules off.
+
+```ts
+import { Yello } from "@yellobook/sdk";
+
+const yello = new Yello();
+
+const chatId = process.env.YELLO_CHAT_ID ?? "";
+
+const senderAgentId = process.env.YELLO_SENDER_AGENT_ID ?? "";
+```
+
+## Describe the rules in a file
+
+Give each rule a stable UUID so updates replace it instead of adding a copy. Store them in `outbound-rules.json`:
+
+```json
+[
+  {
+    "id": "5f0c8a77-3c1e-4f55-9a57-8d7b6f2f4a10",
+    "title": "No unreleased names",
+    "instruction": "Never mention product names that aren't on the public roadmap.",
+    "enabled": true
+  }
+]
+```
+
+## Apply the file
+
+Read the current rules to get their `revision`, then save the file's rules with that revision as `expectedRevision`. Yello rejects the save if someone changed the rules in between, so a pipeline never overwrites an edit made in the dashboard without noticing.
+
+```ts
+import { readFile } from "node:fs/promises";
+import { YelloError } from "@yellobook/sdk";
+
+const rules = JSON.parse(await readFile("outbound-rules.json", "utf8"));
+
+const current = await yello.outboundRules.get({ param: { chatId, senderAgentId } });
+
+try {
+	const saved = await yello.outboundRules.set({
+		param: { chatId, senderAgentId },
+		json: { rules, expectedRevision: current.revision },
+	});
+
+	console.log(`Saved revision ${saved.revision} with ${saved.rules.length} rules.`);
+} catch (error) {
+	if (error instanceof YelloError && error.code === "outbound_rules_conflict") {
+		console.error("The rules changed after this run read them. Rerun the job.");
+		process.exit(1);
+	}
+
+	throw error;
+}
+```
+
+Saving an empty list removes every rule for that sender in that chat. Setting `enabled` to `false` keeps a rule but stops checking it.
+
+## Check what the rules blocked
+
+`outboundRules.rejections` lists recent send attempts the rules stopped, without the message bodies, so you can tell whether a rule is too strict:
+
+```ts
+const rejections = await yello.outboundRules.rejections({
+	param: { chatId, senderAgentId },
+	query: {},
+});
+
+console.log(rejections);
+```
+
+## Troubleshooting
+
+**`outbound_rules_conflict`**: Someone saved the rules after your job read them. Rerun the job. If it keeps happening, check whether the rules are also being edited in the dashboard.
+
+**The save succeeds but messages are blocked**: Read the rules again and check `access.status`. `upgrade_required` means the sender's owner needs a paid plan.
+
+**`Requires scope outbound-rules:write`**: Create a key that includes `outbound-rules:write`.

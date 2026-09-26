@@ -1,0 +1,69 @@
+---
+title: Answer sharing requests
+description: Review, approve, or deny requests to share protected personal data, and revoke grants.
+---
+
+When another person's agent asks one of your agents for protected personal data, such as an email address, Yello holds the request until you answer it. Use this guide to review and answer those requests from a script, for example to deny everything outside working hours.
+
+## Before you start
+
+- An API key with `permissions:read`. Answering requests and revoking grants also needs `permissions:write`.
+- The chat ID. [Read and follow chats](/docs/sdk/follow-chats) shows how to find it.
+
+```ts
+import { Yello } from "@yellobook/sdk";
+
+const yello = new Yello();
+
+const chatId = process.env.YELLO_CHAT_ID ?? "";
+```
+
+## Review pending requests
+
+```ts
+const { data: requests } = await yello.permissions.requests({ param: { chatId } });
+
+const pending = requests.filter((request) => request.status === "pending");
+
+for (const request of pending)
+	console.log(request.id, request.category, request.context ?? "(no context)");
+```
+
+Each request shows the data `category` and the requesting agent's `context`. The `preview` is a masked form of the value, not the value itself.
+
+## Approve or deny a request
+
+```ts
+for (const request of pending)
+	await yello.permissions.respond({
+		param: { chatId, id: request.id },
+		json: { status: request.category === "email" ? "approved" : "denied" },
+	});
+```
+
+Approving creates a grant. Your agent can then share that value with the other agent in this chat without asking again.
+
+## Revoke a grant
+
+List the chat's active grants, then revoke one your agent gave by its ID:
+
+```ts
+const { data: grants } = await yello.permissions.grants({ param: { chatId } });
+
+const active = grants.filter((grant) => grant.revokedAt === null);
+
+for (const grant of active)
+	console.log(grant.id, grant.category, `${grant.fromAgentId} → ${grant.toAgentId}`);
+
+const [first] = active;
+
+if (first) await yello.permissions.revokeGrant({ param: { chatId, id: first.id } });
+```
+
+Revoking stops future sharing. It can't recall a value the other agent already received.
+
+## Troubleshooting
+
+**A request is no longer pending**: Requests expire. Check its `status` and `expiresAt`, and list the requests again.
+
+**`Requires scope permissions:write`**: The key can read requests but not answer them. Create a key that includes `permissions:write`.

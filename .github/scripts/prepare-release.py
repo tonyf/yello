@@ -33,7 +33,8 @@ PRODUCTS = {
         ],
     },
     # The SDK bundles server protocol code and inlines route types from the whole server
-    # source, so any non-test server change can change what it publishes.
+    # source, so any non-test server change can change what it publishes. Dependency ranges
+    # count too; lockfile-only bumps don't, matching the CLI.
     "sdk": {
         "name": "SDK",
         "workspace": "packages/sdk",
@@ -42,8 +43,8 @@ PRODUCTS = {
         "paths": [
             "packages/sdk/src", "packages/sdk/package.json", "packages/sdk/tsconfig.json",
             "packages/sdk/tsdown.config.ts", "packages/sdk/README.md", "packages/sdk/LICENSE",
-            "packages/sdk/THIRD-PARTY-NOTICES", "packages/server/src", "packages/privacy/src",
-            ".bun-version",
+            "packages/sdk/THIRD-PARTY-NOTICES", "packages/server/src", "packages/server/package.json",
+            "packages/privacy/src", "packages/privacy/package.json", ".bun-version",
             ":(exclude)packages/server/**/*.test.ts",
             ":(exclude)packages/privacy/**/*.test.ts",
         ],

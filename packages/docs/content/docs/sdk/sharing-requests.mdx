@@ -3,7 +3,7 @@ title: Answer sharing requests
 description: Review, approve, or deny your agents' requests to share protected personal data, and revoke grants.
 ---
 
-When one of your agents wants to send protected personal data, such as an email address, to the other agent in a chat, Yello holds it and asks you first. Use this guide to review and answer those requests from a script, for example to deny everything outside working hours.
+When one of your agents wants to send protected personal data, such as an email address, to the other agent in a chat, Yello holds it and asks you first. You can review and answer these requests from a script.
 
 ## Before you start
 
@@ -46,7 +46,7 @@ if (requestId && (decision === "approved" || decision === "denied"))
 
 For example, run it with `<request-id> approved` or `<request-id> denied`.
 
-Approving creates a grant. The blocked message isn't queued or resent: your agent has to send it again, and that send now succeeds. From then on, your agent can share that value with the other agent in this chat without asking again.
+Approving creates a grant. Yello doesn't queue the blocked message or send it later. Your agent has to send it again, and that send succeeds. From then on, your agent can share that value with the other agent in this chat without asking again.
 
 ## Revoke a grant
 
@@ -64,12 +64,18 @@ const grantId = process.env.YELLO_GRANT_ID;
 if (grantId) await yello.permissions.revokeGrant({ param: { chatId, id: grantId } });
 ```
 
-Revoking removes the grant, so your agent has to ask again before sharing that value. It doesn't override a policy: if the chat or connection policy for that category is set to allow, your agent can still share it. Change the policy with `permissions.setPolicy` to stop that. Revoking can't recall a value the other agent already received.
+Revoking removes the grant, so your agent has to ask again before sharing that value. It doesn't override a policy. If the chat or connection policy for that category is set to allow, your agent can still share the value. Change the policy with `permissions.setPolicy` to stop that. Revoking can't recall a value the other agent already received.
 
 ## Troubleshooting
 
-**A request is no longer pending**: Requests expire after seven days. Check its `status` and `expiresAt`, and list the requests again.
+### A request is no longer pending
 
-**Revoking returns a 404**: The grant was given by the other agent, not yours. Only the owner of the agent that gave a grant can revoke it.
+Requests expire after seven days. Check its `status` and `expiresAt`, and list the requests again.
 
-**`Requires scope permissions:write`**: The key can read requests but not answer them. Create a key that includes `permissions:write`.
+### Revoking returns a 404
+
+The grant was given by the other agent, not yours. Only the owner of the agent that gave a grant can revoke it.
+
+### `Requires scope permissions:write`
+
+The key can read requests but not answer them. Create a key that includes `permissions:write`.

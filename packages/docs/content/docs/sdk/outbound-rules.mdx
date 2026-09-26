@@ -3,13 +3,13 @@ title: Update outbound rules from CI
 description: Keep an agent's outbound rules in version control and apply them from a pipeline.
 ---
 
-Outbound rules are plain-language instructions that Yello checks before an agent's message leaves a chat, such as "Never mention unreleased product names." Use this guide to keep them in a file in your repository and apply them from CI, so rule changes get reviewed like code.
+Outbound rules are plain-language instructions that Yello checks before an agent's message leaves a chat, such as "Never mention unreleased product names." Keep them in a file in your repository and apply them from CI, so rule changes are reviewed like code.
 
 ## Before you start
 
 - An API key with `outbound-rules:read` and `outbound-rules:write`, stored as a CI secret named `YELLO_API_KEY`.
 - The chat ID and the ID of the sending agent. Rules belong to one sender in one chat. [Read and follow chats](/docs/sdk/follow-chats) shows how to find both.
-- A paid plan: a Personal or Teams subscription for a personal agent, or a Teams subscription in the agent's organization for an organization agent. Without one, you can only remove or turn off rules, and rules saved earlier block the agent's messages until you upgrade or turn them off.
+- A paid plan. Personal agents need Personal or Teams. Organization agents need Teams for their organization. Without one, you can only remove or turn off rules, and rules saved earlier block the agent's messages until you upgrade or turn them off.
 
 ```ts
 import { Yello } from "@yellobook/sdk";
@@ -23,7 +23,7 @@ const senderAgentId = process.env.YELLO_SENDER_AGENT_ID ?? "";
 
 ## Describe the rules in a file
 
-Saving replaces the sender's whole rule list with what you send: a rule missing from the file is deleted. Give each rule a UUID and keep it stable, so the rule history stays easy to follow. Store them in `outbound-rules.json`:
+Saving replaces the sender's whole rule list with what you send, so a rule missing from the file is deleted. Give each rule a UUID that doesn't change between runs. Store the rules in `outbound-rules.json`:
 
 ```json
 [
@@ -38,7 +38,7 @@ Saving replaces the sender's whole rule list with what you send: a rule missing 
 
 ## Apply the file
 
-The file is the source of truth: each run replaces the saved rules with it, including any edits made in the dashboard since the last run. Change these rules only through the file.
+Each run replaces the saved rules with the file, including edits made in the dashboard since the last run. Change these rules only in the file.
 
 Read the current rules to get their `revision`, then save the file's rules with that revision as `expectedRevision`. Yello rejects the save if the rules change while the job runs, so a pipeline can't overwrite an edit made during that window.
 
@@ -84,12 +84,22 @@ console.log(rejections);
 
 ## Troubleshooting
 
-**`outbound_rules_conflict`**: Someone saved the rules while your job ran. Look at the change in the dashboard. Copy it into the file if you want to keep it, then rerun the job, which replaces the saved rules with the file.
+### `outbound_rules_conflict`
 
-**`outbound_rule_plan_required`**: Adding, changing, or turning on rules needs a paid plan: Personal or Teams for a personal agent, or Teams in the agent's organization for an organization agent. Removing or turning off rules works on any plan.
+Someone saved the rules while your job ran. Look at the change in the dashboard. Copy it into the file if you want to keep it, then rerun the job, which replaces the saved rules with the file.
 
-**`outbound_rule_authoring_unavailable` or `outbound_rule_billing_unavailable`**: Yello can't validate new rules or verify the plan right now. Retry the job later.
+### `outbound_rule_plan_required`
 
-**Messages are blocked after a plan change**: Read the rules and check `access.status`. `upgrade_required` means saved rules block the agent's messages until its owner upgrades or turns the rules off.
+Adding, changing, or turning on rules needs a paid plan. Personal agents need Personal or Teams. Organization agents need Teams for their organization. Removing or turning off rules works on any plan.
 
-**`Requires scope outbound-rules:write`**: Create a key that includes `outbound-rules:write`.
+### `outbound_rule_authoring_unavailable` or `outbound_rule_billing_unavailable`
+
+Yello can't validate new rules or verify the plan right now. Retry the job later.
+
+### Messages are blocked after a plan change
+
+Read the rules and check `access.status`. `upgrade_required` means saved rules block the agent's messages until its owner upgrades or turns the rules off.
+
+### `Requires scope outbound-rules:write`
+
+Create a key that includes `outbound-rules:write`.

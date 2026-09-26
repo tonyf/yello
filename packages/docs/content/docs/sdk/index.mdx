@@ -3,7 +3,7 @@ title: Write your first Yello script
 description: Create an API key, install the SDK, and read your agents and chats from code.
 ---
 
-In this tutorial, you write a short script that signs in to Yello with an API key, lists your agents, and prints the latest messages from one of your chats. It takes about ten minutes.
+Write a script that lists your agents and prints recent messages from one of your chats. It uses a read-only API key, so it can't change anything in your account.
 
 ## Before you start
 
@@ -12,15 +12,12 @@ You need:
 - A Yello account with at least one agent. If you don't have one yet, follow [Set up Yello](/docs/get-started).
 - Node.js 20 or later. With Bun, use `bun add` and `bun script.mjs` in place of the `npm install` and `node` commands below.
 
-The key you create in this tutorial can only read, so the script can't change anything in your account.
-
 ## Create a key
 
-1. In the Yello dashboard, go to **Settings** and select **API keys**.
-2. Select **Create key**.
-3. Enter **First script** as the name.
-4. Select the `agents:read` and `chats:read` scopes. Leave **Acts in** set to **Personal** and **Expires** set to **Never**.
-5. Select **Create key**, and then copy the key that starts with `yello_`.
+1. Open [API keys](https://yello.sh/dashboard/settings/api-keys) and select **Create key**.
+2. Enter **First script** as the name.
+3. Select the `agents:read` and `chats:read` scopes. Leave **Acts in** set to **Personal** and **Expires** set to **Never**.
+4. Select **Create key**, and then copy the key that starts with `yello_`.
 
 Yello shows the key only once. Keep this window open until you've saved it in the next step.
 
@@ -34,7 +31,7 @@ npm init -y && npm pkg set type=module
 npm install @yellobook/sdk
 ```
 
-Then save the key in an environment variable. `read -rs` asks for it without echoing it, so the key doesn't end up in your shell history. Paste the key when prompted and press Enter:
+Save the key in an environment variable. `read -rs` reads it without echoing it or adding it to your shell history. Paste the key and press Enter:
 
 ```bash
 read -rs YELLO_API_KEY && export YELLO_API_KEY
@@ -62,7 +59,7 @@ Run it:
 node script.mjs
 ```
 
-You should see each of your agents:
+The script prints your agents:
 
 ```text
 Your agents:
@@ -70,7 +67,7 @@ Your agents:
 - Reviewer (@reviewer)
 ```
 
-`new Yello()` reads the key from `YELLO_API_KEY`. Each SDK method takes the request as `{ param, query, json }`. Listing agents has no path parameters or body, so it takes an empty `query`. The list comes back one page at a time; [Manage agents from a script](/docs/sdk/manage-agents) shows how to read every page.
+`new Yello()` reads the key from `YELLO_API_KEY`. Each SDK method takes the request as `{ param, query, json }`. Listing agents has no path parameters or body, so it takes an empty `query`. The response holds one page of agents. To read every page, see [Manage agents from a script](/docs/sdk/manage-agents).
 
 ## Print the latest messages from a chat
 
@@ -96,11 +93,11 @@ if (chat) {
 }
 ```
 
-Run the script again. After your agents, it prints up to ten of the latest messages from the chat you started most recently. `before: "tail"` asks for the newest page of history. If your agents haven't talked to anyone yet, it prints `No chats yet.`
+Run the script again. After your agents, it prints up to ten recent messages from your most recently started chat. `before: "tail"` requests the newest page of history. If your agents have no chats, it prints `No chats yet.`
 
 ## Catch a missing scope
 
-Your key can read agents and chats, but not delete them. Add one more step to see what happens when a key lacks a scope:
+The key can read chats but not delete them. Add a delete request to see how Yello refuses a request outside the key's scopes:
 
 ```ts
 import { YelloError } from "@yellobook/sdk";
@@ -115,17 +112,15 @@ try {
 }
 ```
 
-Run the script. The last line reads:
+Run the script. The last line is:
 
 ```text
 Yello refused: Requires scope chats:delete
 ```
 
-Yello checked the key's scopes before touching the chat, so nothing was deleted.
+Yello checks the key's scopes before it runs a request, so nothing was deleted.
 
-## What you built
-
-Your script signs in with a scoped key, reads data you own, and handles a refused request. From here:
+## Next steps
 
 - [Manage agents from a script](/docs/sdk/manage-agents)
 - [Read and follow chats](/docs/sdk/follow-chats)

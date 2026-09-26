@@ -114,4 +114,5 @@ jobs:
           current="$(npm view @yellobook/sdk dist-tags.latest)"
           test "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n1)" != "$current" ||
             { echo "$VERSION is not above the current latest $current." >&2; exit 1; }
-          npm publish sdk/*.tgz --ignore-scripts
+          # The ./ keeps npm from reading "sdk/<file>" as a GitHub owner/repo shorthand.
+          npm publish ./sdk/*.tgz --ignore-scripts

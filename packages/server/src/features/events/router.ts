@@ -17,7 +17,19 @@ import { appendToInbox, ensureInbox, EventError } from "./inbox";
 
 type Subscription = typeof eventSubscription.$inferSelect;
 
-const RouteChoice = z.enum(["matches", "does_not_match", "insufficient_context"]);
+// Strict, like outbound-rule answers: an answer missing any option's probability is never acted on.
+const RouteAnswer = z.strictObject({
+	type: z.literal("choice"),
+	choice: z.enum(["matches", "does_not_match", "insufficient_context"]),
+	confidence: z.number().min(0).max(1),
+	probabilities: z.strictObject({
+		matches: z.number().min(0).max(1),
+		does_not_match: z.number().min(0).max(1),
+		insufficient_context: z.number().min(0).max(1),
+	}),
+});
+
+type Target = Pick<Subscription, "agentId" | "id" | "instruction">;
 
 /**
  * Instructions are evaluated by the same TypeSafe model and plan entitlement as outbound rules,
@@ -139,12 +151,11 @@ async function evaluateInstructions(event: InboundEvent, instructed: Instructed[
 		);
 
 		const decisions = instructed.map((subscription) => {
-			const answer = answers[subscription.id];
+			const answer = RouteAnswer.safeParse(answers[subscription.id]);
 
-			if (!answer || !RouteChoice.safeParse(answer.choice).success)
-				throw new RuleValidationUnavailable("invalid_response");
+			if (!answer.success) throw new RuleValidationUnavailable("invalid_response");
 
-			return { subscription, decided: certainChoice(answer) };
+			return { subscription, decided: certainChoice(answer.data) };
 		});
 
 		return {
@@ -215,7 +226,7 @@ async function route(userId: string, event: InboundEvent, subscriptionId: string
  * append whose acknowledgment was lost leaves the row in doubt and a retry appends it again under the
  * same delivery ID, which the CLI deduplicates. The row stays locked across the append so retries serialize.
  */
-async function deliver(userId: string, event: InboundEvent, subscription: Subscription, signal: AbortSignal) {
+async function deliver(userId: string, event: InboundEvent, subscription: Target, signal: AbortSignal) {
 	await db
 		.insert(eventDelivery)
 		.values({
@@ -247,6 +258,13 @@ async function deliver(userId: string, event: InboundEvent, subscription: Subscr
 
 		if (row.position !== null) return { ...result, status: "duplicate" as const };
 
+		// An in-doubt row keeps the subscription it was first routed through.
+		const instruction =
+			row.subscriptionId === subscription.id
+				? subscription.instruction
+				: ((await tx.query.eventSubscription.findFirst({ where: { id: { eq: row.subscriptionId } } }))
+						?.instruction ?? null);
+
 		const { generation, position } = await appendToInbox(
 			{
 				v: 1,
@@ -254,7 +272,7 @@ async function deliver(userId: string, event: InboundEvent, subscription: Subscr
 				deliveryId: row.id,
 				agentId: row.agentId,
 				subscriptionId: row.subscriptionId,
-				instruction: subscription.instruction,
+				instruction,
 				event,
 				matchedAt: new Date().toISOString(),
 			},
@@ -272,16 +290,44 @@ async function deliver(userId: string, event: InboundEvent, subscription: Subscr
 	return delivery;
 }
 
-/** Deliveries run one at a time, so a publish holds at most one connection across S2 I/O. */
+/**
+ * Deliveries a failed publish left in doubt were already routed, so a retry finishes them before routing
+ * afresh; a changed instruction answer can't strand them. Deliveries run one at a time, so a publish holds
+ * at most one connection across S2 I/O.
+ */
 export async function publishEvent(
 	userId: string,
 	input: { event: InboundEvent; subscriptionId?: string },
 	signal: AbortSignal,
 ) {
-	const { targets, unevaluated } = await route(userId, input.event, input.subscriptionId, signal);
+	const { event } = input;
+
+	const inDoubt = await db
+		.select({
+			agentId: eventDelivery.agentId,
+			id: eventDelivery.subscriptionId,
+			instruction: eventSubscription.instruction,
+		})
+		.from(eventDelivery)
+		.leftJoin(eventSubscription, eq(eventSubscription.id, eventDelivery.subscriptionId))
+		.where(
+			and(
+				eq(eventDelivery.userId, userId),
+				eq(eventDelivery.eventType, event.type),
+				eq(eventDelivery.eventId, event.id),
+				isNull(eventDelivery.position),
+			),
+		);
+
 	const deliveries = [];
 
-	for (const subscription of targets) deliveries.push(await deliver(userId, input.event, subscription, signal));
+	for (const target of inDoubt) deliveries.push(await deliver(userId, event, target, signal));
 
-	return { eventId: input.event.id, deliveries, unevaluated };
+	const resumed = new Set(inDoubt.map((target) => target.agentId));
+	const { targets, unevaluated } = await route(userId, event, input.subscriptionId, signal);
+
+	for (const target of targets)
+		if (!resumed.has(target.agentId)) deliveries.push(await deliver(userId, event, target, signal));
+
+	return { eventId: event.id, deliveries, unevaluated };
 }

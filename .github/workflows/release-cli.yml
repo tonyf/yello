@@ -121,8 +121,10 @@ jobs:
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smokeDir
           & "$smokeDir\privacy\yello-privacy.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$smokeDir\notifications\snoretoast.exe" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # SnoreToast is a GUI-subsystem program. PowerShell backgrounds one that ends a pipeline and never
+          # sets $LASTEXITCODE, so pipe it to wait for exit. Its version text goes to stderr.
+          $helperVersion = & "$smokeDir\notifications\snoretoast.exe" -v 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $helperVersion -notmatch 'SnoreToast version 0\.9\.1') { throw "Notification helper failed: $helperVersion" }
           foreach ($file in @("logo.png", "licenses\COPYING.LGPL-3", "licenses\COPYING.GPL-3", "source\snoretoast-v0.9.1.tar.bz2", "source\snoretoast-yello.patch")) {
             if (-not (Test-Path -LiteralPath (Join-Path "$smokeDir\notifications" $file) -PathType Leaf)) {
               throw "Missing notification helper payload: $file"
@@ -236,8 +238,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & "$env:LOCALAPPDATA\Programs\Yello\bin\privacy\yello-privacy.exe" --version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\snoretoast.exe" -v
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # Piped for the same reason as the executable smoke test: the uninstall below needs it exited.
+            $helperVersion = & "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\snoretoast.exe" -v 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or $helperVersion -notmatch 'SnoreToast version 0\.9\.1') { throw "Installed notification helper failed: $helperVersion" }
             if (-not (Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\source\snoretoast-v0.9.1.tar.bz2")) {
               throw "Installer omitted notification helper source"
             }

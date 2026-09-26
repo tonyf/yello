@@ -131,12 +131,25 @@ if (-not $isAllowedRoot) {
 }
 
 if ($Uninstall) {
-    if (Test-IsJunction $visibleBinDir) {
-        $target = Get-JunctionTarget $visibleBinDir
-        if ($target.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) {
-            Remove-Item -LiteralPath $visibleBinDir -Force
-        }
+    $ownsBinDir = (Test-IsJunction $visibleBinDir) -and
+        (Get-JunctionTarget $visibleBinDir).StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)
+    $installPrefixes = @("$fullRoot\")
+    if ($ownsBinDir) { $installPrefixes += "$([IO.Path]::GetFullPath($visibleBinDir).TrimEnd("\"))\" }
+
+    # Windows cannot delete a running executable, and Remove-Item would fail partway through the tree.
+    # A long-running yello.exe, such as a delivery connector, holds exactly that kind of lock.
+    $running = @(Get-CimInstance Win32_Process | Where-Object {
+        $executable = $_.ExecutablePath
+        $executable -and @($installPrefixes | Where-Object { $executable.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+    })
+    if ($running.Count -gt 0) {
+        $processList = ($running | ForEach-Object { "  $($_.ProcessId) $($_.ExecutablePath)" }) -join "`n"
+        throw "Close these running Yello processes, then run the uninstaller again:`n$processList"
     }
+
+    # Windows PowerShell 5.1's Remove-Item throws on junctions. Directory.Delete removes only the link.
+    if ($ownsBinDir) { [IO.Directory]::Delete($visibleBinDir) }
+    if (Test-IsJunction $currentDir) { [IO.Directory]::Delete($currentDir) }
     if (Test-Path -LiteralPath $installRoot) { Remove-Item -LiteralPath $installRoot -Recurse -Force }
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     [Environment]::SetEnvironmentVariable("Path", (Remove-PathEntry $userPath $visibleBinDir), "User")

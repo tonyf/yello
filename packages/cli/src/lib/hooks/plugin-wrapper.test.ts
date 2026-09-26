@@ -58,3 +58,10 @@ test("the shipped Codex plugin registers only session lifecycle hooks", () => {
 	expect(hooks.SessionStart[0].hooks[0].command).toContain("hooks session-start --via codex");
 	expect(hooks.SessionEnd[0].hooks[0].command).toContain("hooks session-end --via codex");
 });
+
+test("the shipped Claude plugin retires an ended session through SessionEnd", () => {
+	const hooks = JSON.parse(readFileSync(resolve(import.meta.dir, "../../../skill/hooks/claude.json"), "utf8")).hooks;
+	expect(Object.keys(hooks).sort()).toEqual(["SessionEnd", "SessionStart", "UserPromptSubmit"]);
+	// Claude Code cancels plugin SessionEnd hooks after 1.5 seconds; the hook only hands off to a detached worker.
+	expect(hooks.SessionEnd[0].hooks[0].args).toEqual(["hooks", "session-end", "--via", "claude"]);
+});

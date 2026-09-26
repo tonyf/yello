@@ -14,6 +14,7 @@ import { validArchiveHostProof } from "@server/features/agents/archive-host-proo
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
 import {
 	deleteOwnedAgent,
+	expireEndedEphemeralAgent,
 	OwnedAgentError,
 	retireArchivedEphemeralAgent,
 	updateOwnedAgent,
@@ -41,6 +42,8 @@ import {
 	AgentLifecycleResponse,
 	AgentArchiveBody,
 	AgentArchiveResponse,
+	AgentExpireBody,
+	AgentExpireResponse,
 	AgentProfileId,
 	AgentSelfResponse,
 	AgentSelfUpdateBody,
@@ -489,6 +492,33 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			return c.json(result, 200);
 		},
+	)
+
+	.post(
+		"/self/expire",
+		requireAgent,
+		requireAgentCapability(AGENT_CAPABILITY.profileRead, false),
+		describeRoute({
+			description:
+				"Expire the authenticated ephemeral agent's runtime when its harness session ends. A resumed session reactivates it on its next request.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Expiry result",
+					content: { "application/json": { schema: resolver(AgentExpireResponse) } },
+				},
+			},
+		}),
+		validator("json", AgentExpireBody),
+		async (c) =>
+			c.json(
+				await expireEndedEphemeralAgent(
+					c.req.valid("json").profileId,
+					c.get("agentSession").agent.id,
+					c.get("user").id,
+				),
+				200,
+			),
 	)
 
 	.patch(

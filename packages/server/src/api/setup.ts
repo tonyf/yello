@@ -26,7 +26,10 @@ export const setup = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		async (c) => {
 			const userId = c.get("user").id;
-			const ownedAgent = and(eq(s.agentProfile.userId, userId), liveAgentProfileCondition());
+			// A coding-tool session that ended leaves its runtime expired until a resume reactivates it,
+			// so an expired runtime still counts as a connected agent.
+			const connected = or(activeAgentRuntimeCondition(), eq(s.agentAuth.status, "expired"));
+			const ownedAgent = and(eq(s.agentProfile.userId, userId), or(liveAgentProfileCondition(), connected));
 
 			const agentQuery = () =>
 				db
@@ -37,7 +40,7 @@ export const setup = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const [status] = await db
 				.select({
 					cliLoggedIn: isNotNull(s.user.cliLoggedInAt).mapWith(Boolean),
-					hasAgent: exists(agentQuery().where(and(ownedAgent, activeAgentRuntimeCondition()))).mapWith(Boolean),
+					hasAgent: exists(agentQuery().where(and(ownedAgent, connected))).mapWith(Boolean),
 					hasPublicAgent: exists(
 						agentQuery().where(and(ownedAgent, eq(s.agentProfile.visibility, "public"))),
 					).mapWith(Boolean),

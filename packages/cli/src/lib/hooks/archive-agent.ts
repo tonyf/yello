@@ -34,12 +34,27 @@ async function retireRemote(
 	}
 }
 
-/** Retire only the ephemeral runtime provisioned for this archived thread. */
-export async function expireArchivedAgent(
-	contextKey: string,
-	storage = new FileAgentStorage(),
-	retire: typeof retireRemote = retireRemote,
-): Promise<RemoteRevocation | undefined> {
+async function expireRemote(
+	storage: FileAgentStorage,
+	serverUrl: string,
+	agentId: string,
+	profileId: string,
+	assertCurrent: () => void,
+) {
+	const auth = createAgentAuthClient(storage, {}, serverUrl);
+
+	try {
+		return await new YelloApi(serverUrl, auth, agentId, globalThis.fetch, assertCurrent).expireSelf(profileId);
+	} finally {
+		auth.destroy();
+	}
+}
+
+/**
+ * The runtime this thread's own startup provisioned. A persistent or explicitly
+ * selected identity outlives the thread, so it resolves to nothing.
+ */
+function provisionedRuntime(contextKey: string, storage: FileAgentStorage, endedGeneration?: string | null) {
 	const attachment = storage.getNativeAttachment(contextKey);
 	const startup = storage.getStartup(contextKey);
 	const assignment = storage.getAssignment(contextKey);
@@ -53,8 +68,8 @@ export async function expireArchivedAgent(
 	const revision = attachment?.assignmentRevision ?? assignment?.revision ?? startup?.assignmentRevision;
 
 	if (!identity?.profileId || !serverUrl || !revision)
-		throw new Error("The archived thread's agent identity was not ready for revocation.");
-	const { agentId } = identity;
+		throw new Error("The thread's agent identity was not ready for retirement.");
+	const { agentId, profileId } = identity;
 	const provisioningKey = storage.findProvisioningForRuntime(agentId, serverUrl);
 
 	const startedHere =
@@ -73,17 +88,51 @@ export async function expireArchivedAgent(
 			(attachment && !current) ||
 			assignment?.revision !== revision ||
 			assignment?.runtimeId !== agentId ||
-			assignment?.cleared
+			assignment?.cleared ||
+			(endedGeneration !== undefined && (current?.connection.generation ?? null) !== endedGeneration)
 		)
-			throw new Error("The archived thread's agent assignment changed before revocation.");
+			throw new Error("The thread's agent assignment changed before retirement.");
 	};
 
 	assertCurrent();
 
-	const result = await retire(storage, serverUrl, agentId, identity.profileId, assertCurrent);
+	return { serverUrl, agentId, profileId, assertCurrent };
+}
+
+/** Retire only the ephemeral runtime provisioned for this archived thread. */
+export async function expireArchivedAgent(
+	contextKey: string,
+	storage = new FileAgentStorage(),
+	retire: typeof retireRemote = retireRemote,
+): Promise<RemoteRevocation | undefined> {
+	const runtime = provisionedRuntime(contextKey, storage);
+
+	if (!runtime) return;
+	const { serverUrl, agentId, profileId, assertCurrent } = runtime;
+	const result = await retire(storage, serverUrl, agentId, profileId, assertCurrent);
 
 	if (!result.retired) return;
 	await storage.deleteAgentConnection(agentId);
 
 	return { attempted: true, status: "confirmed" };
+}
+
+/**
+ * Expire the runtime provisioned for this ended session. Its credentials stay
+ * saved: resuming the session signs a request that reactivates the same runtime.
+ * `endedGeneration` is the attachment's connector generation when the session
+ * ended; a resume that attached again since then keeps its runtime.
+ */
+export async function expireEndedAgent(
+	contextKey: string,
+	endedGeneration: string | null,
+	storage = new FileAgentStorage(),
+	expire: typeof expireRemote = expireRemote,
+) {
+	const runtime = provisionedRuntime(contextKey, storage, endedGeneration);
+
+	if (!runtime) return false;
+	const { serverUrl, agentId, profileId, assertCurrent } = runtime;
+
+	return (await expire(storage, serverUrl, agentId, profileId, assertCurrent)).expired;
 }

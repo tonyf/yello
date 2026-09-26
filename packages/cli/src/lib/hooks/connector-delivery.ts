@@ -87,7 +87,7 @@ export class ConnectorDelivery {
 		this.lifecycle.bind(record);
 	}
 	reset() {
-		this.lifecycle.reset();
+		return this.lifecycle.reset();
 	}
 	invalidate(cause: unknown) {
 		this.lifecycle.fail(cause);

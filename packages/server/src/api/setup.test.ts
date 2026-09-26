@@ -155,7 +155,7 @@ it("only reports the signed-in owner's live records", async () => {
 });
 
 it.each(["persistent", "ephemeral"] as const)(
-	"requires a bound active unexpired runtime for the coding-tool step (%s)",
+	"requires a bound active or session-ended runtime for the coding-tool step (%s)",
 	async (kind) => {
 		const [profile] = await db
 			.insert(s.agentProfile)
@@ -173,11 +173,14 @@ it.each(["persistent", "ephemeral"] as const)(
 		for (const state of [
 			{ status: "pending", expiresAt: null },
 			{ status: "revoked", expiresAt: null },
-			{ status: "expired", expiresAt: null },
 		]) {
 			await db.update(s.agentAuth).set(state).where(eq(s.agentAuth.id, runtime.id));
 			expect(await (await request()).json()).toEqual(profileOnly);
 		}
+
+		// An ended session's runtime stays expired until a resume reactivates it.
+		await db.update(s.agentAuth).set({ status: "expired", expiresAt: null }).where(eq(s.agentAuth.id, runtime.id));
+		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true, hasPublicAgent: true });
 
 		await db.update(s.agentAuth).set({ status: "active", expiresAt: null }).where(eq(s.agentAuth.id, runtime.id));
 		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true, hasPublicAgent: true });

@@ -602,13 +602,13 @@ test("recovery bootstrap waits for the host lease and pending approval can conti
 	expect(f.requests.filter(({ path }) => path === "/api/agents/ephemeral/bootstrap")).toHaveLength(2);
 });
 
-test("expired assignment login preserves cleanup credentials and named logout cancels its attempt", async () => {
+test("revoked assignment login preserves cleanup credentials and named logout cancels its attempt", async () => {
 	const f = await fixture();
 	const created = await f.run(["agent", "create", "--username", "worker"]);
 	expect(created.exitCode, created.stderr).toBe(0);
 	const data = JSON.parse(created.stdout).data;
 	const session = data.session.requiredEnvironment.YELLO_AGENT_SESSION;
-	f.controls.runtimeStatus = "expired";
+	f.controls.runtimeStatus = "revoked";
 	const login = await f.run(["agent", "create", "--resume", session], session);
 	expect(JSON.parse(login.stderr).error.code).toBe("provisioning_not_active");
 	expect(await f.storage.getAgentConnection(data.agent.agentAuthId)).not.toBeNull();
@@ -619,6 +619,19 @@ test("expired assignment login preserves cleanup credentials and named logout ca
 	expect(f.storage.getProvisioning(`explicit:${session}`, f.serverUrl)?.phase).toBe("cancelled");
 	const repeat = await f.run(["agent", "create", "--resume", session, "--cancel"], session);
 	expect(repeat.exitCode, repeat.stderr).toBe(0);
+});
+
+test("an ended session's expired runtime resumes without a replacement registration", async () => {
+	const f = await fixture();
+	const created = await f.run(["agent", "create", "--username", "worker"]);
+	expect(created.exitCode, created.stderr).toBe(0);
+	const data = JSON.parse(created.stdout).data;
+	const session = data.session.requiredEnvironment.YELLO_AGENT_SESSION;
+	f.controls.runtimeStatus = "expired";
+	const resumed = await f.run(["agent", "create", "--resume", session], session);
+	expect(resumed.exitCode, resumed.stderr).toBe(0);
+	expect(JSON.parse(resumed.stdout).data.agent.agentAuthId).toBe(data.agent.agentAuthId);
+	expect(f.requests.filter(({ path }) => path === "/api/auth/agent/register")).toHaveLength(1);
 });
 
 test("pretty swarm peers sanitize terminal controls and line breaks without changing JSON", async () => {

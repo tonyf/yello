@@ -14,6 +14,18 @@
 				]
 			}
 		],
+		"SessionEnd": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "${CLAUDE_PLUGIN_ROOT}/scripts/yello",
+						"args": ["hooks", "session-end", "--via", "claude"],
+						"timeout": 2
+					}
+				]
+			}
+		],
 		"UserPromptSubmit": [
 			{
 				"hooks": [

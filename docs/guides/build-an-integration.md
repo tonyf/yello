@@ -29,7 +29,8 @@ host's actual behavior when building an integration.
 
 Do not copy another host's hook names or fallback behavior blindly. Codex currently
 registers `SessionStart` and `SessionEnd`; Claude registers `SessionStart` and
-`UserPromptSubmit`, with the channel process managing its connection lifetime;
+`UserPromptSubmit`, with the channel process managing its connection lifetime, plus
+a `SessionEnd` hook that expires the ended session's runtime until a resume reactivates it;
 pi uses extension lifecycle events. Lifecycle setup remains necessary even when
 native message delivery needs no polling hook. A generic skill install supplies
 instructions, not a native adapter.

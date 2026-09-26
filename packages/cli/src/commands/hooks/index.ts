@@ -1,14 +1,18 @@
+import { spawn } from "node:child_process";
 import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
+import { FileAgentStorage } from "@/lib/agent-storage";
+import { currentCliArguments } from "@/lib/current-cli";
 import { superviseCodex } from "@/lib/hooks/codex-supervisor";
 import { runConnector } from "@/lib/hooks/connector";
-import { hookSessionEnd } from "@/lib/hooks/deliver";
+import { hookSessionEnd, retireEndedSession } from "@/lib/hooks/deliver";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
 import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
 import { claudeRegistrationPath, piRegistrationPath } from "@/lib/hooks/native-paths";
 import { promptCheck } from "@/lib/hooks/prompt-check";
 import { hookOutput, sessionStartup } from "@/lib/hooks/startup";
 import { CliError, errorDocument, printSuccess } from "@/lib/json-output";
+import { childEnvironment } from "@/lib/paths";
 import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import { resolveSessionContext } from "@/lib/session-context";
@@ -231,13 +235,58 @@ const deliver = define({
 
 const end = define({
 	name: "session-end",
-	description: "Close this thread's Yello connector when Codex ends the session (SessionEnd hook input)",
-	args: { via: viaArg },
+	description:
+		"Release this thread's Yello connector when Codex or Claude Code ends the session (SessionEnd hook input)",
+	args: {
+		via: viaArg,
+		context: { type: "string", description: "Internal: the ended Claude session, retired by a detached worker" },
+		generation: { type: "string", description: "Internal: the ended session's connector generation" },
+	},
 	run: async ({ values }) => {
-		codexOnly(values.via, {});
-		const signal = AbortSignal.timeout(2500);
-		const { context } = parseHookInput(await readHookInput(signal), "codex", ["SessionEnd"]);
-		await hookSessionEnd(context, signal).catch(() => false);
+		const via = hookHost(values.via);
+
+		if (via === "pi") throw new CliError("Use --via codex or --via claude.", "invalid_arguments");
+
+		if (values.context !== undefined) {
+			if (via !== "claude") throw new CliError("--context is Claude only.", "invalid_arguments");
+			const context = resolveSessionContext(undefined, { CLAUDE_CODE_SESSION_ID: values.context });
+			await retireEndedSession(context.key, values.generation ?? null);
+
+			return;
+		}
+
+		const signal = AbortSignal.timeout(via === "claude" ? 1000 : 2500);
+		const { context } = parseHookInput(await readHookInput(signal), via, ["SessionEnd"]);
+
+		if (via === "codex") {
+			await hookSessionEnd(context, signal).catch(() => false);
+
+			return;
+		}
+
+		// Claude Code finishes SessionEnd hooks before the next SessionStart, so the channel releases
+		// the ended session here: it rotates its generation on receipt, and any later bind, a
+		// same-session resume included, attaches under a new one. Nothing signed under the old
+		// identity can then reactivate the runtime this session leaves behind.
+		const generation = new FileAgentStorage().getNativeAttachment(context.key)?.connection.generation;
+		await hookSessionEnd(context, AbortSignal.timeout(800)).catch(() => false);
+		// Claude Code cancels plugin SessionEnd hooks after 1.5 seconds whatever their timeout, too
+		// soon for a server round trip. A detached worker expires the runtime after Claude exits.
+		const executable = currentCliArguments();
+		spawn(
+			executable[0] ?? process.execPath,
+			[
+				...executable.slice(1),
+				"hooks",
+				"session-end",
+				"--via",
+				"claude",
+				"--context",
+				context.key.slice("claude:".length),
+				...(generation ? ["--generation", generation] : []),
+			],
+			{ detached: true, stdio: "ignore", env: childEnvironment() },
+		).unref();
 	},
 });
 

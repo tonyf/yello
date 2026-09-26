@@ -2583,7 +2583,7 @@ test("named login permits a promoted profile with stale ephemeral metadata", asy
 		const url = new URL(request.url);
 
 		if (url.pathname === "/api/auth/agent/status" && url.searchParams.get("agent_id") === "auth-self")
-			return json({ agent_id: "auth-self", status: "expired", agent_capability_grants: [] });
+			return json({ agent_id: "auth-self", status: "revoked", agent_capability_grants: [] });
 
 		if (url.pathname === "/api/auth/agent/register") registrations++;
 

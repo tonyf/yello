@@ -143,4 +143,8 @@ export const AgentArchiveBody = z.strictObject({ profileId: z.uuid() });
 
 export const AgentArchiveResponse = z.strictObject({ retired: z.boolean() });
 
+export const AgentExpireBody = z.strictObject({ profileId: z.uuid() });
+
+export const AgentExpireResponse = z.strictObject({ expired: z.boolean() });
+
 export type AgentLifecycleResponse = z.infer<typeof AgentLifecycleResponse>;

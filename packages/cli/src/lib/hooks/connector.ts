@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -28,7 +28,7 @@ import { claimNativeContext } from "./native-owner";
 import { claudeHostRecordPath, readClaudeHostRecord } from "./native-paths";
 import { piStartupContext } from "./output";
 import { type NativeRegistration, readRegistration } from "./registration";
-import { claimRegistration, rotatedAuthority, updateRegistration } from "./registration-file";
+import { claimRegistration, drainedMarker, rotatedAuthority, updateRegistration } from "./registration-file";
 import { sessionStartup } from "./startup";
 
 export type ConnectorOptions =
@@ -170,7 +170,28 @@ class NativeConnector {
 		void this.delivery?.close().catch(() => {});
 		this.finish();
 	};
+	/**
+	 * Claude keeps one channel across /clear and interactive /resume. The ended
+	 * session's authority rotates before this returns its drain, so the next bind,
+	 * even for the same session, attaches under a new generation, and no stream
+	 * reconnect under the old identity can reactivate the expiring runtime.
+	 */
+	private release = async () => {
+		const drained = this.delivery.reset();
+		this.stream?.reset();
+		this.binding.clear();
+		this.releaseContext?.();
+		this.releaseContext = undefined;
+		const ended = this.registration.generation;
+		updateRegistration(this.options.registration, this.registration, { contextKey: null, ...rotatedAuthority() });
+		await drained;
+		// Only now can nothing signed under the ended identity still be in flight.
+		writeFileSync(drainedMarker(this.options.registration, ended), "", { mode: 0o600 });
+	};
 	private sessionEnd = () => {
+		if (this.options.via === "claude") return this.release();
+
+		if (this.options.via !== "codex") return this.stop();
 		// Codex also emits SessionEnd after inactivity. Give a simultaneous archive
 		// operation time to publish its explicit notification before disconnecting.
 		this.sessionEndTimer ??= setTimeout(this.stop, 5000);

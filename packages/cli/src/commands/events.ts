@@ -31,6 +31,21 @@ const subscribe = define({
 			if (!input.success)
 				throw new CliError(input.error.issues[0]?.message ?? "Invalid subscription.", "invalid_arguments");
 
+			// Agents registered before event subscriptions lack the grant; ask the owner to approve it.
+			const status = await runtime.auth.agentStatus(runtime.authAgentId);
+
+			if (
+				!status.agent_capability_grants.some(
+					(grant) => grant.capability === "events:subscribe" && grant.status === "active",
+				)
+			)
+				await runtime.auth.requestCapability({
+					agentId: runtime.authAgentId,
+					capabilities: ["events:subscribe"],
+					reason: "Subscribe this Yello agent to events its owner publishes",
+				});
+
+			runtime.assertCurrent();
 			const subscription = await runtime.api.subscribeEvents(input.data);
 
 			if (!values.pretty) return printSuccess("events.subscribe", subscription, runtimeMeta(runtime));

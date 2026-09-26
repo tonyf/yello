@@ -222,6 +222,23 @@ export class Yello {
 
 		return { get: json(profile.$get), agent: json(profile[":username"].$get) };
 	}
+
+	/**
+	 * Route events from your backend to your agents' subscriptions. Publishing is idempotent per event
+	 * `id` and `type`; retry to re-evaluate subscriptions listed in `unevaluated`.
+	 * Scopes: `events:publish`, `events:read`, `events:write`.
+	 */
+	get events() {
+		const { events } = this.#rpc;
+
+		return {
+			publish: json(events.$post),
+			subscriptions: {
+				list: json(events.subscriptions.$get),
+				delete: json(events.subscriptions[":subscriptionId"].$delete),
+			},
+		};
+	}
 }
 
 function env(name: string): string | undefined {

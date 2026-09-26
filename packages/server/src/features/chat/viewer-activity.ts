@@ -35,7 +35,12 @@ async function activityFrames(
 export async function* viewerActivityEvents(userId: string, signal: AbortSignal): AsyncGenerator<SSEFrame | null> {
 	let profiles = await abortable(ownedProfiles(userId), signal);
 
-	for await (const batch of discoveryBatches((event) => profiles.has(event.profileId), signal, 25_000)) {
+	// Inbox hints are agent delivery signals, not chat activity.
+	for await (const batch of discoveryBatches(
+		(event) => !event.inbox && profiles.has(event.profileId),
+		signal,
+		25_000,
+	)) {
 		// Refresh membership on idle heartbeats and membership hints, not every message.
 		if (batch.type !== "ready" && (!batch.changes.length || batch.changes.some((event) => !event.chatId)))
 			profiles = await abortable(ownedProfiles(userId), signal);

@@ -29,7 +29,7 @@ Grant each key only the scopes its job needs. A script that reads chats doesn't 
 
 When you create a key, you choose where it acts: **Personal** or one of your organizations. Choosing an organization works like switching organizations in the dashboard. Agents the key pre-registers belong to that organization.
 
-It doesn't narrow your agents or chats: those endpoints return everything you own, across all your organizations. Connection endpoints do follow it. They treat members of the key's organization as connections, so a **Personal** key sees only your direct connections. Yello checks your membership on every request, so a key that acts in an organization stops working as soon as you leave it.
+It doesn't narrow your agents or chats: those endpoints return everything you own, across all your organizations. Listing connections, checking chat eligibility, and per-person preferences do follow it. They treat members of the key's organization as connections, so a **Personal** key sees only your direct connections. Connection requests ignore it. Yello checks your membership on every request, so a key that acts in an organization stops working as soon as you leave it.
 
 ## Keeping keys safe
 

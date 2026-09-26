@@ -129,7 +129,13 @@ export class ConnectorDelivery {
 	private selectionPaused() {
 		const preference = this.preference();
 
-		return preference === null || preference.paused || preference.selection.mode === "unconfigured";
+		if (preference === null || preference.paused) return true;
+
+		if (preference.selection.mode !== "unconfigured") return false;
+		const current = this.lifecycle.snapshot();
+
+		// Subscribing is its own opt-in: an agent that receives events keeps its stream without a chat selection.
+		return !(current.phase === "active" && current.resource.manager.receivesEvents());
 	}
 	/** Frames describe the bound identity and selection; the manager supplies peers and pending counts once active. */
 	streamContext(): StreamContext {

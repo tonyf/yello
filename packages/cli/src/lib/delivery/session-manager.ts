@@ -1332,6 +1332,11 @@ export class SessionDeliveryManager {
 		return this.inbox.ack(batch, receipt);
 	}
 
+	/** Subscribed agents receive events whatever their chat selection. */
+	receivesEvents() {
+		return this.inbox.listening;
+	}
+
 	/** Take the event inbox over from another session. */
 	claimInbox() {
 		this.assertCurrent();
@@ -1386,6 +1391,7 @@ export class SessionDeliveryManager {
 	}
 
 	async close() {
+		await this.inbox.release();
 		this.lifetime.abort();
 		this.stopWatchingNative();
 

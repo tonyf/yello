@@ -9,7 +9,10 @@ import type { NativeAdapter } from "./offer";
 import { WakeSignal } from "./wake-signal";
 import type { QueueOutcome } from "./work-pool";
 
-export type InboxApi = Pick<YelloApi, "inspectInbox" | "claimInbox" | "checkInbox" | "ackInbox" | "inboxStream">;
+export type InboxApi = Pick<
+	YelloApi,
+	"inspectInbox" | "claimInbox" | "checkInbox" | "releaseInbox" | "ackInbox" | "inboxStream"
+>;
 
 export type InboxBatch = {
 	id: string;
@@ -47,10 +50,18 @@ const MAX_BATCH_BYTES = 65536;
 
 const RETRY_MS = 120000;
 
+/** Well inside the server's 90 s claim lease. */
+const HEARTBEAT_MS = 30000;
+
+const FENCED = ["inbox_fenced", "ownership_changed"];
+
+const backoff = (failures: number) => Math.min(60000, 1000 * 2 ** Math.min(failures, 6));
+
 /**
- * Delivers the agent's event inbox into this session. One session owns an inbox at a time: a lane
- * claims it when it is unowned or last owned by this session's context, and otherwise waits for an
- * explicit `yello events claim`. Correctness state is disposable memory; the server keeps the cursor.
+ * Delivers the agent's event inbox into this session. One session owns an inbox at a time: a lane claims it
+ * when it is unowned, last owned by this session's context, or its owner's lease lapsed, and renews the
+ * lease with a heartbeat while it runs. `yello events claim` takes it over at once. Correctness state is
+ * disposable memory; the server keeps the cursor.
  */
 export class InboxLane {
 	private readonly wake = new WakeSignal();
@@ -63,6 +74,11 @@ export class InboxLane {
 	private nextAt = 0;
 	private failures = 0;
 	private presenting = false;
+	private presentFailures = 0;
+	private presentRetryAt = 0;
+	private lastHeartbeat = 0;
+	private takeover?: ReturnType<typeof Promise.withResolvers<void>>;
+	private readAbort?: AbortController;
 	batch?: InboxBatch;
 
 	constructor(private readonly options: InboxLaneOptions) {}
@@ -74,12 +90,18 @@ export class InboxLane {
 
 	/** A replaced native destination has not seen the pending batch; present it again without the backoff. */
 	renewPresentation() {
-		if (this.batch) {
+		// An in-flight presentation restores its own counters; resetting them underneath it would uncap retries.
+		if (this.batch && !this.presenting) {
 			this.batch.attempts = 0;
 			this.batch.lastAttempt = null;
 		}
 
+		this.presentRetryAt = 0;
 		this.activity();
+	}
+
+	get listening() {
+		return this.state === "listening";
 	}
 
 	async run(signal: AbortSignal) {
@@ -87,32 +109,47 @@ export class InboxLane {
 			try {
 				await this.step(signal);
 				this.failures = 0;
-				this.lastError = undefined;
 			} catch (error) {
-				if (signal.aborted) return;
+				if (signal.aborted) break;
 				this.failures++;
-				this.lastError = error instanceof CliError ? error.code : "inbox_unavailable";
-
-				if (
-					error instanceof CliError &&
-					["generation_mismatch", "cursor_beyond_tail", "inbox_fenced"].includes(error.code)
-				)
-					this.detach();
-
-				this.nextAt = this.options.clock.now() + Math.min(60000, 1000 * 2 ** Math.min(this.failures, 6));
+				this.fail(error instanceof CliError ? error.code : "inbox_unavailable");
+				this.nextAt = this.options.clock.now() + backoff(this.failures);
 			}
 
 			await this.wake.wait(this.options.clock, this.nextAt, signal);
 		}
+
+		this.takeover?.reject(new CliError("Session delivery closed.", "delivery_suspended"));
+		this.takeover = undefined;
+	}
+
+	/** Records a failure; losing ownership detaches, so the lane stops presenting and claims again later. */
+	private fail(code: string) {
+		this.lastError = code;
+
+		if (FENCED.includes(code)) {
+			this.detach();
+			this.state = "owned_elsewhere";
+		} else if (code === "generation_mismatch" || code === "cursor_beyond_tail") this.detach();
 	}
 
 	private async step(signal: AbortSignal) {
 		const { clock } = this.options;
 		this.nextAt = clock.now() + (this.options.sweepMs ?? 30000);
+		await this.serveTakeover();
 
 		if (!this.owner) await this.attach(false);
 
-		if (!this.owner || !this.options.presentable()) return;
+		const owner = this.owner;
+
+		if (!owner) return;
+
+		if (clock.now() - this.lastHeartbeat >= HEARTBEAT_MS) {
+			await this.options.api.checkInbox({ ownerId: owner.ownerId, fencingToken: owner.fencingToken });
+			this.lastHeartbeat = clock.now();
+		}
+
+		if (!this.options.presentable()) return;
 
 		if (!this.batch) await this.readSlice(signal);
 
@@ -120,9 +157,27 @@ export class InboxLane {
 		else if (this.batch) this.schedulePresentation();
 	}
 
+	/** An explicit claim runs between steps, never under an in-flight read. */
+	private async serveTakeover() {
+		const takeover = this.takeover;
+
+		if (!takeover) return;
+		this.takeover = undefined;
+
+		try {
+			this.detach();
+			await this.attach(true);
+			takeover.resolve();
+		} catch (error) {
+			takeover.reject(error);
+			throw error;
+		}
+	}
+
 	private detach() {
 		this.owner = undefined;
 		this.batch = undefined;
+		this.lastHeartbeat = 0;
 	}
 
 	private async attach(takeover: boolean) {
@@ -142,32 +197,50 @@ export class InboxLane {
 		}
 
 		const previous = inbox.owner;
+		// Only a takeover or this context's own earlier claim names the current owner; otherwise the server
+		// grants the claim when the inbox is unowned or the owner's lease lapsed.
+		const resume = takeover || previous?.context === this.options.contextKey;
+		let claimed: Awaited<ReturnType<InboxApi["claimInbox"]>>;
 
-		if (!takeover && previous && previous.context !== this.options.contextKey) {
+		try {
+			claimed = await this.options.api.claimInbox({
+				ownerId: this.ownerId,
+				context: this.options.contextKey,
+				expectedOwnerId: resume ? (previous?.ownerId ?? null) : null,
+			});
+		} catch (error) {
+			if (!(error instanceof CliError && error.code === "ownership_changed")) throw error;
 			this.state = "owned_elsewhere";
 
 			return;
 		}
 
-		const claimed = await this.options.api.claimInbox({
-			ownerId: this.ownerId,
-			context: this.options.contextKey,
-			expectedOwnerId: previous?.ownerId ?? null,
-		});
-
 		this.owner = { ownerId: claimed.ownerId, fencingToken: claimed.fencingToken, generation: claimed.generation };
+		this.lastHeartbeat = this.options.clock.now();
 		// A rotation between inspecting and claiming restarts positions, and the server reset the cursor with it.
 		this.position = claimed.generation === inbox.generation ? inbox.ackPosition : "0";
 		this.batch = undefined;
 		this.state = "listening";
 	}
 
-	/** Explicit takeover from another session. */
+	/** Explicit takeover from another session, served by the loop between steps. */
 	async claim() {
-		await this.attach(true);
+		this.takeover ??= Promise.withResolvers();
+		const { promise } = this.takeover;
+		this.readAbort?.abort();
 		this.activity();
+		await promise;
 
 		return this.status();
+	}
+
+	/** Hands the inbox back on a clean close, so the next session claims it without waiting out the lease. */
+	async release() {
+		const owner = this.owner;
+
+		if (!owner) return;
+		this.detach();
+		await this.options.api.releaseInbox({ ownerId: owner.ownerId, fencingToken: owner.fencingToken }).catch(() => {});
 	}
 
 	private async readSlice(signal: AbortSignal) {
@@ -197,6 +270,7 @@ export class InboxLane {
 		const { clock } = this.options;
 		const slice = clockDeadline(clock, this.options.readSliceMs ?? 5000);
 		const settle = new AbortController();
+		const interrupt = (this.readAbort = new AbortController());
 		const collected: Collected = { entries: [], end: this.position, bytes: 0 };
 		let firstAt = 0;
 		let cancelSettle = () => {};
@@ -204,7 +278,7 @@ export class InboxLane {
 		try {
 			for await (const entry of this.options.api.inboxStream(
 				{ generation: owner.generation, position: this.position },
-				AbortSignal.any([signal, slice.signal, settle.signal]),
+				AbortSignal.any([signal, slice.signal, settle.signal, interrupt.signal]),
 			)) {
 				this.options.assertCurrent();
 
@@ -215,9 +289,11 @@ export class InboxLane {
 				cancelSettle = clock.schedule(Math.min(clock.now() + 300, firstAt + 1000), () => settle.abort());
 			}
 		} catch (error) {
-			// An idle slice or a settled burst ends the read; anything else is a failure.
-			if (signal.aborted || !(slice.signal.aborted || settle.signal.aborted)) throw error;
+			// An idle slice, a settled burst, or a claim ends the read; anything else is a failure.
+			if (signal.aborted || !(slice.signal.aborted || settle.signal.aborted || interrupt.signal.aborted))
+				throw error;
 		} finally {
+			this.readAbort = undefined;
 			slice.cancel();
 			cancelSettle();
 		}
@@ -249,35 +325,51 @@ export class InboxLane {
 
 		if (!batch || this.presenting || batch.attempts >= 3) return;
 
-		if (batch.lastAttempt !== null && now - batch.lastAttempt < RETRY_MS) {
-			this.nextAt = Math.min(this.nextAt, batch.lastAttempt + RETRY_MS);
+		const retryAt = Math.max(this.presentRetryAt, batch.lastAttempt === null ? 0 : batch.lastAttempt + RETRY_MS);
+
+		if (now < retryAt) {
+			this.nextAt = Math.min(this.nextAt, retryAt);
 
 			return;
 		}
 
 		this.presenting = true;
+		let presented = false;
+
 		void this.options
-			.present(() => this.present(batch))
-			.catch((error) => {
-				this.lastError = error instanceof CliError ? error.code : "presentation_failed";
+			.present(async () => {
+				presented = await this.present(batch);
 			})
+			.catch((error) => this.fail(error instanceof CliError ? error.code : "presentation_failed"))
 			.finally(() => {
 				this.presenting = false;
+
+				if (presented) {
+					this.presentFailures = 0;
+					this.lastError = undefined;
+				} else {
+					// Not ready, rejected, or fenced: wait before trying again rather than spinning.
+					this.presentFailures++;
+					this.presentRetryAt = this.options.clock.now() + backoff(this.presentFailures);
+					this.lastError ??= "native_not_ready";
+				}
+
 				this.wake.wake();
 			});
 	}
 
+	/** Resolves whether the batch reached native input; throws when it definitely did not. */
 	private async present(batch: InboxBatch) {
 		const owner = this.owner;
 
-		if (!owner || this.batch !== batch || !this.options.presentable()) return;
+		if (!owner || this.batch !== batch || !this.options.presentable()) return false;
 
 		const options = {
 			signal: AbortSignal.timeout(15000),
 			deadline: performance.now() + 15000,
 		};
 
-		if (!(await this.options.adapter.ready(undefined, options))) return;
+		if (!(await this.options.adapter.ready(undefined, options))) return false;
 
 		const check = async () => {
 			this.options.assertCurrent();
@@ -285,6 +377,8 @@ export class InboxLane {
 				{ ownerId: owner.ownerId, fencingToken: owner.fencingToken },
 				options.signal,
 			);
+
+			this.lastHeartbeat = this.options.clock.now();
 
 			if (this.batch !== batch) throw new CliError("The event batch changed.", "delivery_suspended");
 		};
@@ -307,7 +401,7 @@ export class InboxLane {
 		}));
 
 		const restore = () => {
-			batch.attempts--;
+			batch.attempts = Math.max(0, batch.attempts - 1);
 			batch.lastAttempt = previousAttempt;
 			batch.presented = batch.attempts > 0;
 		};
@@ -318,11 +412,12 @@ export class InboxLane {
 				receiverId: owner.ownerId,
 				batchId: batch.id,
 				receipt: batch.handle,
-				events: events.map(({ at, event, subscriptionId }) => ({
+				events: events.map(({ at, event, subscriptionId, instruction }) => ({
 					at,
 					type: event.type,
 					key: event.key,
 					subscriptionId,
+					instruction,
 					payload: JSON.stringify(event.payload),
 				})),
 				ack,
@@ -345,6 +440,8 @@ export class InboxLane {
 			restore();
 			throw result.failure ?? new DeliveryFailure("Native input was not accepted.", "native_not_ready", "retry");
 		}
+
+		return true;
 	}
 
 	read(batch: string, handle: string) {
@@ -360,7 +457,12 @@ export class InboxLane {
 	}
 
 	async ack(batch: string, handle: string) {
-		await this.acknowledge(this.read(batch, handle));
+		try {
+			await this.acknowledge(this.read(batch, handle));
+		} catch (error) {
+			if (error instanceof CliError && FENCED.includes(error.code)) this.fail(error.code);
+			throw error;
+		}
 
 		return { acknowledged: true };
 	}

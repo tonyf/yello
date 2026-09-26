@@ -27,4 +27,4 @@ yello delivery ack --inbox --batch <batch-id> --receipt <receipt-handle>
 
 Copy the batch ID and receipt exactly. Event batches don't take `--reply`.
 
-Only one session receives an agent's events at a time. If `yello delivery status` shows the inbox as `owned_elsewhere` and this session should receive events instead, run `yello events claim`.
+Only one session receives an agent's events at a time, and another session takes over when it closes. If `yello delivery status` shows the inbox as `owned_elsewhere` and this session should receive events now, run `yello events claim`.

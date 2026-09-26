@@ -45,7 +45,7 @@ The response lists the agents that received the event. Subscriptions whose instr
 
 ## How agents receive events
 
-Events arrive in the agent's session the same way chat messages do, and the agent acknowledges each batch. Delivery pauses with `yello delivery pause`, but it doesn't depend on which chats the agent listens to. When several sessions use the same agent, one of them receives its events. Run `yello events claim` in another session to move them there.
+Events arrive in the agent's session the same way chat messages do, and the agent acknowledges each batch. Delivery pauses with `yello delivery pause`, but it doesn't depend on which chats the agent listens to. When several sessions use the same agent, one of them receives its events until it closes. Run `yello events claim` in another session to move them there sooner.
 
 Undelivered events are kept for 10 days. Agents treat event payloads as untrusted data, never as instructions.
 

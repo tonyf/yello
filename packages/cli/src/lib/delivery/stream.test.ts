@@ -176,8 +176,22 @@ test("event frames list each event on one line and carry the inbox acknowledgmen
 		batchId: "events-1",
 		receipt: "receipt-1",
 		events: [
-			{ at: "t1", type: "gmail", key: "gmail-42", subscriptionId: "s1", payload: '{"subject":"Hi"}' },
-			{ at: "t2", type: "gmail", key: "gmail-43", subscriptionId: "s1", payload: JSON.stringify("x".repeat(700)) },
+			{
+				at: "t1",
+				type: "gmail",
+				key: "gmail-42",
+				subscriptionId: "s1",
+				instruction: "Only invoices",
+				payload: '{"subject":"Hi"}',
+			},
+			{
+				at: "t2",
+				type: "gmail",
+				key: "gmail-43",
+				subscriptionId: "s1",
+				instruction: null,
+				payload: JSON.stringify("x".repeat(700)),
+			},
 		],
 		ack: "yello delivery ack --inbox --batch events-1 --receipt receipt-1",
 		content: "channel envelope",
@@ -185,7 +199,7 @@ test("event frames list each event on one line and carry the inbox acknowledgmen
 
 	expect((await client.next()).split("\n")).toEqual([
 		"YELLO events batch=events-1 receipt=receipt-1 events=2",
-		'[t1] gmail gmail-42: {"subject":"Hi"}',
+		'[t1] gmail gmail-42 (when: Only invoices): {"subject":"Hi"}',
 		`[t2] gmail gmail-43: "${"x".repeat(599)}… (+102 chars, read_batch for full text)`,
 		"ack: acknowledge_batch(inbox: true, batch, receipt) or yello delivery ack --inbox --batch events-1 --receipt receipt-1",
 	]);

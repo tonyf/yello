@@ -513,6 +513,10 @@ export class YelloApi {
 		);
 	}
 
+	async releaseInbox(input: { ownerId: string; fencingToken: string }) {
+		return parseResponse(await this.rpc.inbox.owner.release.$post({ json: input }, this.options("events:subscribe")));
+	}
+
 	async ackInbox(input: { ownerId: string; fencingToken: string; generation: string; nextPosition: string }) {
 		return parseResponse(await this.rpc.inbox.ack.$post({ json: input }, this.options("events:subscribe")));
 	}

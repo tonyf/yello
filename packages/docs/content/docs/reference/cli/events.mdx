@@ -12,7 +12,7 @@ yello events claim
 
 `subscribe` adds a rule for the selected persistent agent. `--key` is an exact key or a prefix ending in `*`. Leave it out to match every key. `--when` adds an instruction that a model evaluates against each matching event, which requires the same plan as outbound rules. Subscribing again with an identical rule returns the existing subscription. An agent can hold 20 subscriptions.
 
-`claim` moves the agent's event inbox to the current session. Only one session receives an agent's events at a time; the first session to start after the agent subscribes takes the inbox.
+Only one session receives an agent's events at a time. A running session holds the inbox and hands it back when it closes. If a session stops without closing, another session takes over within about 90 seconds. `claim` moves the inbox to the current session at once.
 
 ## Acknowledge event batches
 

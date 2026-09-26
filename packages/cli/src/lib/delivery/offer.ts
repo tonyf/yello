@@ -19,7 +19,15 @@ export type NativePresentation =
 					/** The context-bound receipt handle the agent acknowledges with. */
 					receipt: string;
 					/** One line per event; `payload` is the event's JSON. */
-					events: { at: string; type: string; key: string; subscriptionId: string; payload: string }[];
+					events: {
+						at: string;
+						type: string;
+						key: string;
+						subscriptionId: string;
+						/** The subscription's instruction this event matched, if it has one. */
+						instruction: string | null;
+						payload: string;
+					}[];
 					/** The exact CLI acknowledgment for this batch. */
 					ack: string;
 			  }

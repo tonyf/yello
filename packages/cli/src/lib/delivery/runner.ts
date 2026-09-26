@@ -203,6 +203,8 @@ function createAdapter(
 	if (options.via !== "claude") throw new CliError("via must be codex or claude", "invalid_arguments");
 
 	const validate = (chat: string | undefined) => {
+		if (!chat) throw new CliError("A single-chat delivery run has no event inbox.", "invalid_arguments");
+
 		if (chat !== options.chat) throw new Error("wrong_chat");
 
 		return getCoordinator();

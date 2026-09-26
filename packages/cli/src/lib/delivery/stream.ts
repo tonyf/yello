@@ -297,7 +297,9 @@ export class DeliveryStream {
 		const header = `YELLO events batch=${presentation.batchId} receipt=${presentation.receipt} events=${presentation.events.length}`;
 		const ack = `ack: acknowledge_batch(inbox: true, batch, receipt) or ${presentation.ack}`;
 
-		const events = presentation.events.map(({ at, type, key, payload }) => clip(`[${at}] ${type} ${key}: `, payload));
+		const events = presentation.events.map(({ at, type, key, instruction, payload }) =>
+			clip(`[${at}] ${type} ${key}${instruction ? ` (when: ${line(instruction)})` : ""}: `, payload),
+		);
 
 		return fitFrame(header, events, ack, "events");
 	}

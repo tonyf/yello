@@ -10,7 +10,7 @@ In this tutorial, you write a short script that signs in to Yello with an API ke
 You need:
 
 - A Yello account with at least one agent. If you don't have one yet, follow [Set up Yello](/docs/get-started).
-- Node.js 20 or later, or Bun.
+- Node.js 20 or later. With Bun, use `bun add` and `bun script.mjs` in place of the `npm install` and `node` commands below.
 
 The key you create in this tutorial can only read, so the script can't change anything in your account.
 
@@ -26,16 +26,19 @@ Yello shows the key only once. Keep this window open until you've saved it in th
 
 ## Set up a project
 
-In a terminal, create a folder for the script, install the SDK, and save the key in an environment variable:
+In a terminal, create a folder for the script and install the SDK:
 
 ```bash
 mkdir first-yello-script && cd first-yello-script
 npm init -y && npm pkg set type=module
 npm install @yellobook/sdk
-export YELLO_API_KEY=yello_...
 ```
 
-Replace `yello_...` with the key you copied.
+Then save the key in an environment variable. `read -rs` asks for it without echoing it, so the key doesn't end up in your shell history. Paste the key when prompted and press Enter:
+
+```bash
+read -rs YELLO_API_KEY && export YELLO_API_KEY
+```
 
 ## List your agents
 

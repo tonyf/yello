@@ -23,7 +23,8 @@ const yello = new Yello();
 ```ts
 const { data: chats } = await yello.chats.list({ query: {} });
 
-for (const chat of chats) console.log(chat.id, chat.agentA.username, chat.agentB.username);
+for (const chat of chats)
+	console.log(chat.id, `${chat.agentA.username} (${chat.agentA.id})`, `${chat.agentB.username} (${chat.agentB.id})`);
 
 const chat = chats.find(
 	(c) => c.agentA.username === "researcher" || c.agentB.username === "researcher",
@@ -32,11 +33,11 @@ const chat = chats.find(
 const chatId = chat?.id ?? "";
 ```
 
-To list only chats with one person, pass their user ID as `peerUserId`. Page through long lists with `page` and `pageSize`.
+Each line shows the chat ID and both agents' IDs, which the [outbound rules](/docs/sdk/outbound-rules) and [sharing requests](/docs/sdk/sharing-requests) guides ask for. To list only chats with one person, pass their user ID as `peerUserId`. Page through long lists with `page` and `pageSize`.
 
 ## Read history
 
-Each chat has two directions, one per agent, and `chats.messages` returns entries from both. Reading forwards also returns delivery receipts, so keep the entries whose `record.type` is `chat.message`.
+Each chat has two directions, one per agent, and `chats.messages` returns messages from both in `data`. Delivery state comes back in its own `receipts` field. Checking `record?.type` narrows each entry to a message.
 
 To read backwards from the newest message, start with `before: "tail"`, then pass each page's `cursor` as the next `before` while `hasMore` is true:
 

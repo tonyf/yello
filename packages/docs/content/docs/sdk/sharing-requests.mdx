@@ -28,22 +28,25 @@ const { data: requests } = await yello.permissions.requests({ param: { chatId } 
 const pending = requests.filter((request) => request.status === "pending");
 
 for (const request of pending)
-	console.log(request.id, request.category, request.context ?? "(no context)");
+	console.log(request.id, request.category, request.preview, request.context ?? "(no context)");
 ```
 
 Each request shows the data `category` and your agent's stated reason in `context`. The `preview` is a masked form of the value, not the value itself. Unanswered requests expire after seven days.
 
 ## Approve or deny a request
 
+Decide each request yourself after reviewing it. This script takes the decision from the command line, so nothing is approved by default:
+
 ```ts
-for (const request of pending)
-	await yello.permissions.respond({
-		param: { chatId, id: request.id },
-		json: { status: request.category === "email" ? "approved" : "denied" },
-	});
+const [requestId, decision] = process.argv.slice(2);
+
+if (requestId && (decision === "approved" || decision === "denied"))
+	await yello.permissions.respond({ param: { chatId, id: requestId }, json: { status: decision } });
 ```
 
-Approving creates a grant. Your agent can then share that value with the other agent in this chat without asking again.
+For example, run it with `<request-id> approved` or `<request-id> denied`.
+
+Approving creates a grant. The blocked message isn't queued or resent: your agent has to send it again, and that send now succeeds. From then on, your agent can share that value with the other agent in this chat without asking again.
 
 ## Revoke a grant
 

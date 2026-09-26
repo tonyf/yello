@@ -495,6 +495,34 @@ describe("agent lifecycle routes", () => {
 		expect(mocks.transaction).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["accepts a runtime without events:subscribe", ["events:subscribe"], 201],
+		["rejects a runtime missing any other default", ["chats:send"], 403],
+	])("%s at bootstrap", async (_label, missing, status) => {
+		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+		mocks.grantFindMany.mockResolvedValue(
+			DEFAULT_AGENT_CAPABILITIES.filter((capability) => !missing.includes(capability)).map((capability) => ({
+				capability,
+				status: "active",
+				expiresAt: null,
+			})),
+		);
+		mocks.profileFindFirst.mockResolvedValue(null);
+		mocks.insert.mockReturnValue({ values: () => ({ returning: async () => [{ ...profile, kind: "ephemeral" }] }) });
+		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
+		mocks.transaction.mockImplementation(async (operation) =>
+			operation({ insert: mocks.insert, update: mocks.update }),
+		);
+
+		const response = await app.request("/ephemeral/bootstrap", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentId: newAgentAuthId, username: "cli-worker" }),
+		});
+
+		expect(response.status).toBe(status);
+	});
+
 	it("denies an ephemeral request only through the code-verified lifecycle boundary", async () => {
 		mocks.denyEphemeralAgentRuntime.mockResolvedValue({ ok: true, agentId: newAgentAuthId });
 

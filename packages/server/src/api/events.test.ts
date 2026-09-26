@@ -94,7 +94,7 @@ const foreign = "20000000-0000-4000-8000-000000000004";
 
 const runtimeId = (id: string) => id.replace(/^2/, "4");
 
-let routeOutcome: "matches" | "does_not_match" | "insufficient_context" | "down" = "matches";
+let routeOutcome: "matches" | "does_not_match" | "insufficient_context" | "partial" | "down" = "matches";
 
 const providerCalls: Array<{ questions: Record<string, unknown> }> = [];
 
@@ -206,6 +206,19 @@ beforeEach(async () => {
 			providerCalls.push(body);
 
 			if (routeOutcome === "down") return new Response("unavailable", { status: 503 });
+
+			// A confident match that omits the other options' probabilities.
+			if (routeOutcome === "partial")
+				return Response.json({
+					model: "jev-test",
+					usage: { input_tokens: 10, output_tokens: 5 },
+					answers: Object.fromEntries(
+						Object.keys(body.questions).map((id) => [
+							id,
+							{ type: "choice", choice: "matches", confidence: 0.95, probabilities: { matches: 1 } },
+						]),
+					),
+				});
 
 			return Response.json({
 				model: "jev-test",
@@ -450,6 +463,23 @@ describe("publishing events", () => {
 		expect((await published(gmail())).deliveries).toMatchObject([{ status: "duplicate" }]);
 	});
 
+	it("finishes an in-doubt delivery on retry even when its instruction no longer matches", async () => {
+		const rule = await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
+		s2.loseAck = 1;
+
+		expect((await publish(gmail())).status).toBe(500);
+
+		routeOutcome = "does_not_match";
+		const { deliveries } = await published(gmail());
+		const records = [...s2.streams.values()][0]?.map((record) => JSON.parse(record.body));
+
+		expect(deliveries).toMatchObject([{ agentId: alpha, subscriptionId: rule.id, status: "delivered" }]);
+		expect(records?.map(({ deliveryId, instruction }) => ({ deliveryId, instruction }))).toEqual([
+			{ deliveryId: deliveries[0]?.deliveryId, instruction: "Only invoices" },
+			{ deliveryId: deliveries[0]?.deliveryId, instruction: "Only invoices" },
+		]);
+	});
+
 	it("wakes agents whose delivery committed even when a later one fails", async () => {
 		await subscribe(alpha, { type: "gmail" });
 		await subscribe(beta, { type: "gmail" });
@@ -501,6 +531,9 @@ describe("instruction routing", () => {
 		expect((await published(gmail("b"))).unevaluated).toEqual([{ subscriptionId: rule.id, reason: "uncertain" }]);
 
 		routeOutcome = "down";
+		expect((await published(gmail("c"))).unevaluated).toEqual([{ subscriptionId: rule.id, reason: "unavailable" }]);
+
+		routeOutcome = "partial";
 		expect((await published(gmail("c"))).unevaluated).toEqual([{ subscriptionId: rule.id, reason: "unavailable" }]);
 
 		routeOutcome = "matches";

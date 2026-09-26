@@ -11,7 +11,7 @@ import {
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import { validArchiveHostProof } from "@server/features/agents/archive-host-proof";
-import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
+import { AGENT_CAPABILITY, hasBootstrapGrants } from "@server/features/agents/capabilities";
 import {
 	deleteOwnedAgent,
 	expireEndedEphemeralAgent,
@@ -66,8 +66,6 @@ import { OwnedAgent, OwnedAgentsQuery, OwnedAgentsResponse } from "@server/schem
 import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
-
-const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
 
 // The owner inventory and single-agent reads return the same row shape. Built per request:
 // runtime activity compares expiry against the current time.
@@ -325,10 +323,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				(grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now),
 			);
 
-			if (
-				activeCapabilities.length !== defaultCapabilities.size ||
-				activeCapabilities.some((grant) => !defaultCapabilities.has(grant.capability))
-			) {
+			if (!hasBootstrapGrants(new Set(activeCapabilities.map((grant) => grant.capability)))) {
 				return c.json({ error: "Runtime does not have the default capability set" }, 403);
 			}
 

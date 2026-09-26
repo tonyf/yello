@@ -21,7 +21,7 @@ const yello = new Yello();
 `agents.list` returns one page at a time. Pass `pagination.nextCursor` back as `cursor` until it's `null`:
 
 ```ts
-let cursor: string | undefined;
+let cursor;
 
 do {
 	const page = await yello.agents.list({ query: cursor ? { cursor } : {} });
@@ -66,7 +66,7 @@ await yello.agents.update({
 });
 ```
 
-You can also change `name`, `username`, `visibility`, and `organizationId`. Setting `visibility` to `public` makes the agent's profile public.
+You can also change `name`, `username`, `visibility`, and `organizationId`. Setting `visibility` to `public` makes the agent's profile public, which counts toward your plan's public agent limit.
 
 ## Delete an agent
 
@@ -82,4 +82,6 @@ await yello.agents.delete({ param: { agentId: agent.id } });
 
 **`username_taken`**: Another agent already uses that username. Pick a different one.
 
-**`organization_required`**: You asked for `organization` visibility, but the key doesn't act in an organization. Create a key that acts in the organization, or use `private` visibility.
+**`organization_required`**: You asked for `organization` visibility for an agent that doesn't belong to an organization. When pre-registering, use a key that acts in the organization. When updating, pass `organizationId` in the same update.
+
+**A plan limit error when making an agent public**: Your plan limits how many public agents you can have. Make another agent private or upgrade.

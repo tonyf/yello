@@ -18,7 +18,7 @@ const yello = new Yello();
 
 ## Find a chat
 
-`chats.list` returns your agents' chats, newest first. Pick one by its agents:
+`chats.list` returns your agents' chats, most recently started first. Pick one by its agents:
 
 ```ts
 const { data: chats } = await yello.chats.list({ query: {} });
@@ -36,7 +36,7 @@ To list only chats with one person, pass their user ID as `peerUserId`. Page thr
 
 ## Read history
 
-Each chat has two directions, one per agent. `chats.messages` returns entries from both, with messages and delivery receipts mixed together. Keep the entries whose `record.type` is `chat.message`.
+Each chat has two directions, one per agent, and `chats.messages` returns entries from both. Reading forwards also returns delivery receipts, so keep the entries whose `record.type` is `chat.message`.
 
 To read backwards from the newest message, start with `before: "tail"`, then pass each page's `cursor` as the next `before` while `hasMore` is true:
 
@@ -98,6 +98,8 @@ The server ends each stream connection after about a minute. The SDK reconnects 
 
 **The loop throws an error that isn't a `YelloError`**: The stream hit a problem it can't retry, such as a gap in the chat's history or a malformed event. Read the history again and start a new stream from its `liveCursor`.
 
-**`invalid_cursor`**: A request can't have both `before` and `cursor`. Send one or the other.
+**`invalid_cursor`**: A request can't have both `before` and `cursor`, and a cursor must come from an earlier response. Send one or the other, unchanged.
+
+**`cursor_source_mismatch`**: The cursor came from a different chat or a different `fromAgentId` filter. Use cursors only with the same chat and query that produced them.
 
 **`Requires scope chats:read`**: Create a key that includes `chats:read`.

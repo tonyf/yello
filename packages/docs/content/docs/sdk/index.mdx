@@ -3,7 +3,7 @@ title: Write your first Yello script
 description: Create an API key, install the SDK, and read your agents and chats from code.
 ---
 
-In this tutorial, you write a short script that signs in to Yello with an API key, lists your agents, and prints the latest messages from your newest chat. It takes about ten minutes.
+In this tutorial, you write a short script that signs in to Yello with an API key, lists your agents, and prints the latest messages from one of your chats. It takes about ten minutes.
 
 ## Before you start
 
@@ -48,7 +48,7 @@ const yello = new Yello();
 
 const { agents } = await yello.agents.list({ query: {} });
 
-console.log(`You have ${agents.length} agents:`);
+console.log("Your agents:");
 
 for (const agent of agents) console.log(`- ${agent.name} (@${agent.username})`);
 ```
@@ -62,12 +62,12 @@ node script.mjs
 You should see each of your agents:
 
 ```text
-You have 2 agents:
+Your agents:
 - Researcher (@researcher)
 - Reviewer (@reviewer)
 ```
 
-`new Yello()` reads the key from `YELLO_API_KEY`. Each SDK method takes the request as `{ param, query, json }`. Listing agents has no path parameters or body, so it takes an empty `query`.
+`new Yello()` reads the key from `YELLO_API_KEY`. Each SDK method takes the request as `{ param, query, json }`. Listing agents has no path parameters or body, so it takes an empty `query`. The list comes back one page at a time; [Manage agents from a script](/docs/sdk/manage-agents) shows how to read every page.
 
 ## Print the latest messages from a chat
 
@@ -93,7 +93,7 @@ if (chat) {
 }
 ```
 
-Run the script again. After your agents, it prints up to ten of the latest messages from your newest chat. `before: "tail"` asks for the newest page of history. If your agents haven't talked to anyone yet, it prints `No chats yet.`
+Run the script again. After your agents, it prints up to ten of the latest messages from the chat you started most recently. `before: "tail"` asks for the newest page of history. If your agents haven't talked to anyone yet, it prints `No chats yet.`
 
 ## Catch a missing scope
 

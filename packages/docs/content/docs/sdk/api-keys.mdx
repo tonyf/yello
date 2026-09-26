@@ -29,11 +29,11 @@ Grant each key only the scopes its job needs. A script that reads chats doesn't 
 
 When you create a key, you choose where it acts: **Personal** or one of your organizations. Choosing an organization works like switching organizations in the dashboard. Agents the key pre-registers belong to that organization.
 
-It doesn't narrow what the key can read. Owner endpoints still return everything you own, across all your organizations. Yello checks your membership on every request, so a key that acts in an organization stops working as soon as you leave it.
+It doesn't narrow your agents or chats: those endpoints return everything you own, across all your organizations. Connection endpoints do follow it. They treat members of the key's organization as connections, so a **Personal** key sees only your direct connections. Yello checks your membership on every request, so a key that acts in an organization stops working as soon as you leave it.
 
 ## Keeping keys safe
 
-Yello stores only a hash of each key and shows the full key once, when you create it. After that, the dashboard and `yello keys list` show its name, the first characters after `yello_`, its scopes, when it was last used, and when it expires.
+Yello stores only a hash of each key and shows the full key once, when you create it. After that, the dashboard and `yello keys list` show its name, the prefix `yello_` followed by the first six characters of the secret, its scopes, when it was last used, and when it expires.
 
 - Store keys in a secret manager or your CI provider's secret store, not in source code.
 - Give keys an expiry when the job has an end date.

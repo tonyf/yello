@@ -18,7 +18,14 @@ try {
 
 	for (const page of pages) {
 		const text = await Bun.file(path.join(docs, page)).text();
-		const blocks = [...text.matchAll(/```ts\n([\s\S]*?)```/g)].map((match) => match[1]);
+		// ts or typescript fences, with or without attributes such as title="...".
+		const blocks = [...text.matchAll(/^[ \t]*```(?:ts|typescript)\b[^\n]*\r?\n([\s\S]*?)^[ \t]*```/gm)].map(
+			(match) => match[1],
+		);
+
+		// A guide page that loses its checked examples should fail, not pass silently.
+		if (!blocks.length && page.startsWith("sdk/") && page !== "sdk/api-keys.mdx")
+			throw new Error(`${page} has no \`\`\`ts examples to check`);
 
 		if (!blocks.length) continue;
 		const file = path.join(dir, `${page.replaceAll("/", "__").replace(/\.mdx$/, "")}.ts`);

@@ -122,7 +122,7 @@ class PublishingTests(unittest.TestCase):
                 self.assertEqual(version, metadata["version"])
         def prepare(sha):
             run("git", "checkout", "--detach", sha, cwd=self.work)
-            return run("python3", str(SCRIPTS / "prepare-cli-release.py"), sha, cwd=self.work)
+            return run("python3", str(SCRIPTS / "prepare-release.py"), "cli", sha, cwd=self.work)
         prepare(source)
         publish_release("0.2.1", source)
         first = run("git", "rev-parse", "cli-v0.2.1", cwd=self.work)
@@ -144,7 +144,7 @@ class PublishingTests(unittest.TestCase):
         output = self.root / "outputs"
         run("git", "checkout", "--detach", unrelated_source, cwd=self.work)
         result = subprocess.check_output(
-            ["python3", str(SCRIPTS / "prepare-cli-release.py"), unrelated_source],
+            ["python3", str(SCRIPTS / "prepare-release.py"), "cli", unrelated_source],
             cwd=self.work, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)},
         )
         self.assertIn("skipping release", result)
@@ -192,7 +192,7 @@ class PublishingTests(unittest.TestCase):
                     path.write_text(json.dumps({"name": "yello", "version": version}) + "\n")
                 source = self.commit()
                 with self.assertRaises(subprocess.CalledProcessError) as caught:
-                    run("python3", str(SCRIPTS / "prepare-cli-release.py"), source, cwd=self.work)
+                    run("python3", str(SCRIPTS / "prepare-release.py"), "cli", source, cwd=self.work)
                 self.assertIn("CLI and plugin versions must match", caught.exception.output)
                 self.assertEqual("", run("git", "tag", cwd=self.work))
                 self.assertEqual("", run("git", "status", "--porcelain", cwd=self.work))
@@ -206,19 +206,71 @@ class PublishingTests(unittest.TestCase):
             path = self.work / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((repository / name).read_bytes())
+        (self.work / "packages/sdk").mkdir(parents=True)
+        (self.work / "packages/sdk/package.json").write_bytes((repository / "packages/sdk/package.json").read_bytes())
         source = self.commit()
-        run("python3", str(SCRIPTS / "prepare-cli-release.py"), source, cwd=self.work)
+        run("python3", str(SCRIPTS / "prepare-release.py"), "cli", source, cwd=self.work)
         version = json.loads((self.work / paths[0]).read_text())["version"]
         for name in paths[1:3]:
             self.assertEqual(version, json.loads((self.work / name).read_text())["version"])
         self.assertEqual(source, run("git", "rev-parse", f"cli-v{version}^", cwd=self.work))
         self.assertEqual(source, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
 
+    def test_sdk_releases_follow_sdk_and_server_inputs_independently_of_cli(self):
+        for workspace, package in [("packages/cli", "@yellobook/cli"), ("packages/sdk", "@yellobook/sdk")]:
+            path = self.work / workspace / "package.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"name": package, "version": "0.1.0"}) + "\n")
+        for host in [".claude-plugin", ".codex-plugin"]:
+            path = self.work / "packages/cli/skill" / host / "plugin.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('{"name": "yello", "version": "0.1.0"}\n')
+        (self.work / "bun.lock").write_text(
+            '{"workspaces": {"packages/cli": {"name": "@yellobook/cli", "version": "0.1.0",},'
+            ' "packages/sdk": {"name": "@yellobook/sdk", "version": "0.1.0",}}}\n')
+        (self.work / "packages/sdk/src").mkdir(parents=True)
+        (self.work / "packages/sdk/src/index.ts").write_text("export {};\n")
+        source = self.commit()
+
+        def prepare(product, sha):
+            output = self.root / f"outputs-{product}"
+            output.unlink(missing_ok=True)
+            run("git", "checkout", "--detach", sha, cwd=self.work)
+            subprocess.check_output(["python3", str(SCRIPTS / "prepare-release.py"), product, sha],
+                                    cwd=self.work, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)})
+            return output.read_text()
+
+        self.assertEqual("tag=sdk-v0.1.1\npublish=true\n", prepare("sdk", source))
+        self.assertEqual(source, run("git", "rev-parse", "sdk-v0.1.1^", cwd=self.work))
+        self.assertEqual("0.1.1", json.loads(run("git", "show", "sdk-v0.1.1:packages/sdk/package.json",
+                                                 cwd=self.work))["version"])
+        lock = run("git", "show", "sdk-v0.1.1:bun.lock", cwd=self.work)
+        self.assertIn('"@yellobook/sdk", "version": "0.1.1"', lock)
+        self.assertIn('"@yellobook/cli", "version": "0.1.0"', lock)
+        self.assertEqual(source, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
+        # A retry of the same source reuses its tag, and the CLI releases on its own track.
+        self.assertEqual("tag=sdk-v0.1.1\npublish=true\n", prepare("sdk", source))
+        self.assertEqual("tag=cli-v0.1.1\npublish=true\n", prepare("cli", source))
+
+        run("git", "checkout", "main", cwd=self.work)
+        (self.work / "packages/server/src").mkdir(parents=True)
+        (self.work / "packages/server/src/routes.test.ts").write_text("// Test-only change\n")
+        (self.work / "packages/cli/src").mkdir(parents=True)
+        (self.work / "packages/cli/src/index.ts").write_text("// CLI-only change\n")
+        cli_only = self.commit()
+        self.assertEqual("tag=sdk-v0.1.1\npublish=false\n", prepare("sdk", cli_only))
+
+        run("git", "checkout", "main", cwd=self.work)
+        (self.work / "packages/server/src/routes.ts").write_text("// Route types changed\n")
+        server_change = self.commit()
+        self.assertEqual("tag=sdk-v0.1.2\npublish=true\n", prepare("sdk", server_change))
+        self.assertEqual(server_change, run("git", "rev-parse", "sdk-v0.1.2^", cwd=self.work))
+
     def test_release_rejects_mismatched_source(self):
         (self.work / "README.md").write_text("Source\n")
         self.commit()
         with self.assertRaises(subprocess.CalledProcessError):
-            run("python3", str(SCRIPTS / "prepare-cli-release.py"), "a" * 40, cwd=self.work)
+            run("python3", str(SCRIPTS / "prepare-release.py"), "cli", "a" * 40, cwd=self.work)
         self.assertEqual("", run("git", "tag", cwd=self.work))
 
 

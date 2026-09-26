@@ -1,0 +1,98 @@
+# TEMPORARY: validates the SnoreToast wait and uninstall preflight on real Windows runners. Removed before merge.
+name: TMP Windows uninstall validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/tmp-windows-uninstall-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate ${{ matrix.target }} (${{ matrix.shell }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows-x64, runner: windows-2025, shell: pwsh }
+          - { target: windows-x64, runner: windows-2025, shell: powershell }
+          - { target: windows-arm64, runner: windows-11-arm, shell: pwsh }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-bun
+
+      - name: Build SnoreToast
+        run: bun run packages/cli/scripts/build-notifications.ts ${{ matrix.target }}
+
+      - name: Reproduce the unwaited GUI helper and verify the piped form
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "packages/cli/dist/notifications/${{ matrix.target }}/snoretoast.exe").Path
+          $global:LASTEXITCODE = 42
+          & $exe -v
+          $bare = $LASTEXITCODE
+          $stillRunning = @(Get-Process snoretoast -ErrorAction SilentlyContinue).Count
+          Write-Host "bare call: LASTEXITCODE=$bare running-after-return=$stillRunning"
+          if ($bare -ne 42) { throw "Expected the bare GUI call to leave LASTEXITCODE untouched (root-cause premise)" }
+          Get-Process snoretoast -ErrorAction SilentlyContinue | Wait-Process -Timeout 30
+
+          $global:LASTEXITCODE = 42
+          $helperVersion = & $exe -v 2>&1 | Out-String
+          $piped = $LASTEXITCODE
+          $afterPipe = @(Get-Process snoretoast -ErrorAction SilentlyContinue).Count
+          Write-Host "piped call: LASTEXITCODE=$piped running-after-return=$afterPipe"
+          if ($piped -ne 0 -or $helperVersion -notmatch 'SnoreToast version 0\.9\.1') { throw "Piped call failed: $helperVersion" }
+          if ($afterPipe -ne 0) { throw "Piped call returned before SnoreToast exited" }
+
+      - name: Uninstall refuses while an installed helper runs
+        shell: pwsh
+        run: |
+          $helperSource = (Resolve-Path "packages/cli/dist/notifications/${{ matrix.target }}").Path
+          $installer = (Resolve-Path "packages/web/public/install.ps1").Path
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "yello-local-app-data"
+          $root = Join-Path $env:LOCALAPPDATA "Yello\packages"
+          $bin = Join-Path $env:LOCALAPPDATA "Programs\Yello\bin"
+
+          function New-Layout {
+            $release = Join-Path $root "releases\0.0.1-${{ matrix.target }}"
+            New-Item -ItemType Directory -Force -Path $release | Out-Null
+            Copy-Item -LiteralPath $helperSource -Destination (Join-Path $release "notifications") -Recurse
+            New-Item -ItemType Junction -Path (Join-Path $root "current") -Target $release | Out-Null
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $bin) | Out-Null
+            New-Item -ItemType Junction -Path $bin -Target (Join-Path $root "current") | Out-Null
+            return $release
+          }
+
+          function Invoke-Uninstall {
+            $output = & ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File $installer -Uninstall -Quiet 2>&1 | Out-String
+            return @{ Code = $LASTEXITCODE; Output = $output }
+          }
+
+          foreach ($launchVia in @("visible", "release")) {
+            $release = New-Layout
+            $helper = if ($launchVia -eq "visible") { Join-Path $bin "notifications\snoretoast.exe" } else { Join-Path $release "notifications\snoretoast.exe" }
+            # Toast activation mode waits up to a minute for a COM callback.
+            $process = Start-Process -FilePath $helper -ArgumentList "-Embedding" -PassThru
+            Start-Sleep -Seconds 1
+            $reportedPath = (Get-CimInstance Win32_Process -Filter "ProcessId = $($process.Id)").ExecutablePath
+            Write-Host "launched via $launchVia; reported ExecutablePath=$reportedPath"
+
+            $refused = Invoke-Uninstall
+            Write-Host "refusal exit=$($refused.Code)`n$($refused.Output)"
+            if ($refused.Code -eq 0) { throw "Uninstall succeeded while a helper was running ($launchVia)" }
+            if ($refused.Output -notmatch 'Close these running Yello processes') { throw "Unexpected refusal ($launchVia)" }
+            if (-not (Test-Path -LiteralPath (Join-Path $release "notifications\snoretoast.exe"))) { throw "Refusal removed files ($launchVia)" }
+            if (-not (Test-Path -LiteralPath $bin)) { throw "Refusal removed the visible junction ($launchVia)" }
+
+            Stop-Process -Id $process.Id -Force
+            $process.WaitForExit()
+            $removed = Invoke-Uninstall
+            Write-Host "uninstall exit=$($removed.Code)`n$($removed.Output)"
+            if ($removed.Code -ne 0) { throw "Uninstall failed after the helper exited ($launchVia)" }
+            if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $bin)) { throw "Uninstall left files behind ($launchVia)" }
+          }

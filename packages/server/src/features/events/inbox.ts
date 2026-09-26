@@ -4,7 +4,7 @@ import { agentEventInbox } from "@server/db/schema";
 import { getS2Basin, isMissingS2Stream } from "@server/infra/s2";
 import { positionNumber } from "@server/protocol/directional";
 import { EVENT_INBOX_RETENTION_SECONDS, type InboxEntry, InboxRecord, type InboxState } from "@server/protocol/events";
-import { and, eq, isNull, lte, or } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 
 const INBOX_TIMEOUT_MS = 5_000;
 
@@ -21,75 +21,54 @@ export function inboxStream(agentId: string, generation: string) {
 	return `agents/${agentId}/events/${generation}`;
 }
 
-/** Idempotent; the first subscription gives an agent its inbox. The stream itself is created on first append. */
-export async function ensureInbox(agentId: string, tx: Pick<typeof db, "insert"> = db) {
-	await tx.insert(agentEventInbox).values({ agentId, generation: crypto.randomUUID() }).onConflictDoNothing();
+type Executor = Pick<typeof db, "query" | "insert">;
+
+/**
+ * Idempotent; the first subscription gives an agent its inbox. The basin creates streams on append,
+ * so the stream is created here, inside the subscribing transaction, to carry its retention.
+ */
+export async function ensureInbox(agentId: string, tx: Executor = db) {
+	const [created] = await tx
+		.insert(agentEventInbox)
+		.values({ agentId, generation: crypto.randomUUID() })
+		.onConflictDoNothing()
+		.returning();
+
+	if (!created) return;
+
+	try {
+		await getS2Basin().streams.create(
+			{
+				stream: inboxStream(agentId, created.generation),
+				config: { retentionPolicy: { ageSecs: EVENT_INBOX_RETENTION_SECONDS } },
+			},
+			{ signal: AbortSignal.timeout(INBOX_TIMEOUT_MS) },
+		);
+	} catch (error) {
+		if (!(error instanceof S2Error && error.status === 409)) throw error;
+	}
 }
 
-type Executor = Pick<typeof db, "query" | "update">;
-
-async function loadInbox(agentId: string, tx: Executor = db) {
-	const inbox = await tx.query.agentEventInbox.findFirst({
-		where: { agentId: { eq: agentId } },
-	});
+async function loadInbox(agentId: string, tx: Pick<typeof db, "query"> = db) {
+	const inbox = await tx.query.agentEventInbox.findFirst({ where: { agentId: { eq: agentId } } });
 
 	if (!inbox) throw new EventError("inbox_not_found", 404);
 
 	return inbox;
 }
 
-/**
- * The server is the inbox's only writer, so appends carry no fence. A missing stream was either
- * never created or deleted by S2 once every record aged out; both start a fresh generation, since
- * a recreated stream restarts its positions at zero.
- */
-export async function appendToInbox(record: InboxRecord, tx: Executor, signal?: AbortSignal) {
+/** The server is the inbox's only writer, so appends carry no fence. */
+export async function appendToInbox(record: InboxRecord, tx: Pick<typeof db, "query">, signal?: AbortSignal) {
 	const deadline = AbortSignal.timeout(INBOX_TIMEOUT_MS);
-
-	const options = {
-		signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-	};
-
-	const input = () => AppendInput.create([AppendRecord.string({ body: JSON.stringify(record) })]);
 	const { generation } = await loadInbox(record.agentId, tx);
 
-	try {
-		const ack = await getS2Basin().stream(inboxStream(record.agentId, generation)).append(input(), options);
+	const ack = await getS2Basin()
+		.stream(inboxStream(record.agentId, generation))
+		.append(AppendInput.create([AppendRecord.string({ body: JSON.stringify(record) })]), {
+			signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+		});
 
-		return { generation, position: ack.start.seqNum };
-	} catch (error) {
-		if (!isMissingS2Stream(error)) throw error;
-	}
-
-	const next = crypto.randomUUID();
-
-	const [rotated] = await tx
-		.update(agentEventInbox)
-		.set({ generation: next, ackPosition: 0 })
-		.where(and(eq(agentEventInbox.agentId, record.agentId), eq(agentEventInbox.generation, generation)))
-		.returning({ generation: agentEventInbox.generation });
-
-	// A concurrent publisher rotated first; its generation is the one to create and use.
-	const current = rotated?.generation ?? (await loadInbox(record.agentId, tx)).generation;
-
-	try {
-		await getS2Basin().streams.create(
-			{
-				stream: inboxStream(record.agentId, current),
-				config: {
-					retentionPolicy: { ageSecs: EVENT_INBOX_RETENTION_SECONDS },
-					deleteOnEmpty: { minAgeSecs: 24 * 60 * 60 },
-				},
-			},
-			options,
-		);
-	} catch (error) {
-		if (!(error instanceof S2Error && error.status === 409)) throw error;
-	}
-
-	const ack = await getS2Basin().stream(inboxStream(record.agentId, current)).append(input(), options);
-
-	return { generation: current, position: ack.start.seqNum };
+	return { generation, position: ack.start.seqNum };
 }
 
 export async function inboxTail(agentId: string, generation: string, signal?: AbortSignal) {
@@ -100,8 +79,7 @@ export async function inboxTail(agentId: string, generation: string, signal?: Ab
 
 		return tail.seqNum;
 	} catch (error) {
-		// Not appended to yet in this generation.
-		if (isMissingS2Stream(error)) return 0;
+		if (isMissingS2Stream(error)) throw new EventError("inbox_unavailable", 503);
 		throw error;
 	}
 }
@@ -183,56 +161,54 @@ export async function ackInbox(
 
 	if (next > (await inboxTail(agentId, inbox.generation))) throw new EventError("cursor_beyond_tail");
 
-	await db
+	const [acked] = await db
 		.update(agentEventInbox)
-		.set({ ackPosition: next })
+		.set({ ackPosition: sql`greatest(${agentEventInbox.ackPosition}, ${next})` })
 		.where(
 			and(
 				eq(agentEventInbox.agentId, agentId),
+				eq(agentEventInbox.ownerId, input.ownerId),
 				eq(agentEventInbox.fencingToken, input.fencingToken),
 				eq(agentEventInbox.generation, input.generation),
-				lte(agentEventInbox.ackPosition, next),
 			),
-		);
+		)
+		.returning({ ackPosition: agentEventInbox.ackPosition });
 
-	return { ackPosition: String(Math.max(next, inbox.ackPosition)) };
+	// Another claim landed after the ownership check.
+	if (!acked) throw new EventError("inbox_fenced", 403);
+
+	return { ackPosition: String(acked.ackPosition) };
 }
 
 /**
- * Follow one generation from `position`. Positions can skip forward when retention has trimmed
- * unacknowledged records; the CLI acknowledges past them.
+ * Open one generation from `position`. Validation and the S2 session happen before the caller responds;
+ * records are read afterwards. Positions skip forward when retention trimmed unacknowledged records.
  */
-export async function* readInbox(
-	agentId: string,
-	input: { generation: string; position: string },
-	signal: AbortSignal,
-): AsyncGenerator<InboxEntry> {
+export async function openInbox(agentId: string, input: { generation: string; position: string }, signal: AbortSignal) {
 	const inbox = await loadInbox(agentId);
 
 	if (inbox.generation !== input.generation) throw new EventError("generation_mismatch");
 	const start = positionNumber(input.position);
-	const tail = await inboxTail(agentId, inbox.generation, signal);
 
-	if (start > tail) throw new EventError("cursor_beyond_tail");
-
-	// Nothing has been appended in this generation yet; the next inbox_activity hint reconnects.
-	if (tail === 0) return;
+	if (start > (await inboxTail(agentId, inbox.generation, signal))) throw new EventError("cursor_beyond_tail");
 
 	const session = await getS2Basin()
 		.stream(inboxStream(agentId, inbox.generation))
 		.readSession({ start: { from: { seqNum: start }, clamp: false } }, { signal });
 
-	for await (const raw of session) {
-		let record: InboxRecord;
+	return (async function* (): AsyncGenerator<InboxEntry> {
+		for await (const raw of session) {
+			let record: InboxRecord;
 
-		try {
-			record = InboxRecord.parse(JSON.parse(raw.body));
-		} catch {
-			throw new EventError("malformed_record", 503);
+			try {
+				record = InboxRecord.parse(JSON.parse(raw.body));
+			} catch {
+				throw new EventError("malformed_record", 503);
+			}
+
+			if (record.agentId !== agentId) throw new EventError("malformed_record", 503);
+
+			yield { position: String(raw.seqNum), timestamp: raw.timestamp.toISOString(), record };
 		}
-
-		if (record.agentId !== agentId) throw new EventError("malformed_record", 503);
-
-		yield { position: String(raw.seqNum), timestamp: raw.timestamp.toISOString(), record };
-	}
+	})();
 }

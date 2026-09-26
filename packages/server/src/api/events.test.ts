@@ -2,19 +2,24 @@ import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import { type AppendInput, type ReadRecord, S2Error } from "@s2-dev/streamstore";
 import type { AuthType } from "@server/features/auth/middleware";
-import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const s2 = vi.hoisted(() => ({ streams: new Map<string, ReadRecord[]>(), appends: 0 }));
+const s2 = vi.hoisted(() => ({
+	streams: new Map<string, ReadRecord[]>(),
+	configs: new Map<string, unknown>(),
+	appends: 0,
+	loseAck: 0,
+}));
 
 vi.mock("@server/infra/s2", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@server/infra/s2")>()),
 	getS2Basin: () => ({
 		streams: {
-			create: async ({ stream }: { stream: string }) => {
+			create: async ({ stream, config }: { stream: string; config: unknown }) => {
 				if (s2.streams.has(stream)) throw new S2Error({ message: "Exists", status: 409 });
 				s2.streams.set(stream, []);
+				s2.configs.set(stream, config);
 			},
 		},
 		stream: (name: string) => {
@@ -27,13 +32,17 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 			};
 
 			return {
+				// Like the production basin, an append creates a missing stream with default config.
 				append: async (input: AppendInput) => {
-					const found = records();
+					const found = s2.streams.get(name) ?? [];
+					s2.streams.set(name, found);
 					const start = found.length;
 					s2.appends++;
 
 					for (const record of input.records)
 						found.push({ seqNum: found.length, body: String(record.body), headers: [], timestamp: new Date() });
+
+					if (s2.loseAck && s2.loseAck--) throw new S2Error({ message: "Connection reset", status: 503 });
 
 					return { start: { seqNum: start }, end: { seqNum: found.length } };
 				},
@@ -182,7 +191,9 @@ afterEach(() => {
 
 beforeEach(async () => {
 	s2.streams.clear();
+	s2.configs.clear();
 	s2.appends = 0;
+	s2.loseAck = 0;
 	vi.mocked(publishDiscoveryInvalidation).mockClear();
 	vi.stubEnv("TYPESAFE_API_KEY", "synthetic-test-key");
 	vi.stubEnv("AUTUMN_SECRET_KEY", "");
@@ -422,17 +433,30 @@ describe("publishing events", () => {
 		expect((await published({ ...gmail(), type: "gmail2" } as ReturnType<typeof gmail>)).deliveries).toEqual([]);
 	});
 
-	it("re-appends a delivery whose earlier append is in doubt, under the same delivery id", async () => {
+	it("re-appends under the same delivery id when an append's acknowledgment was lost", async () => {
 		await subscribe(alpha, { type: "gmail" });
-		const [first] = (await published(gmail())).deliveries;
+		s2.loseAck = 1;
 
-		await db
-			.update(s.eventDelivery)
-			.set({ position: null })
-			.where(eq(s.eventDelivery.id, first?.deliveryId ?? ""));
+		expect((await publish(gmail())).status).toBe(500);
 
-		expect((await published(gmail())).deliveries).toEqual([{ ...first, status: "delivered" }]);
-		expect(s2.appends).toBe(2);
+		const [retried] = (await published(gmail())).deliveries;
+		const records = [...s2.streams.values()][0]?.map((record) => JSON.parse(record.body).deliveryId);
+
+		expect(retried?.status).toBe("delivered");
+		expect(records).toEqual([retried?.deliveryId, retried?.deliveryId]);
+		expect((await published(gmail())).deliveries).toMatchObject([{ status: "duplicate" }]);
+	});
+
+	it("wakes agents whose delivery committed even when a later one fails", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		await subscribe(beta, { type: "gmail" });
+		// The first delivery's wake-up makes the next append lose its acknowledgment.
+		vi.mocked(publishDiscoveryInvalidation).mockImplementationOnce(() => {
+			s2.loseAck = 1;
+		});
+
+		expect((await publish(gmail())).status).toBe(500);
+		expect(publishDiscoveryInvalidation).toHaveBeenCalledTimes(1);
 	});
 
 	it("rejects agent callers and oversized payloads", async () => {
@@ -551,18 +575,15 @@ describe("event inbox", () => {
 		).toBe(403);
 	});
 
-	it("starts a new generation once S2 has deleted an emptied inbox", async () => {
+	it("creates the inbox stream with its retention when the agent first subscribes", async () => {
 		await subscribe(alpha, { type: "gmail" });
-		await published(gmail("one"));
-		const before = await state(alpha);
+		await subscribe(alpha, { type: "slack" });
 
-		s2.streams.clear();
-		await published(gmail("two"));
-
-		const after = await state(alpha);
-		expect(after.generation).not.toBe(before.generation);
-		expect(after).toMatchObject({ tail: "1", ackPosition: "0" });
-		expect((await call(`/inbox/stream?generation=${before.generation}&position=0`, { agent: alpha })).status).toBe(
+		const { generation } = await state(alpha);
+		expect([...s2.configs]).toEqual([
+			[`agents/${alpha}/events/${generation}`, { retentionPolicy: { ageSecs: 10 * 24 * 60 * 60 } }],
+		]);
+		expect((await call(`/inbox/stream?generation=${crypto.randomUUID()}&position=0`, { agent: alpha })).status).toBe(
 			409,
 		);
 	});

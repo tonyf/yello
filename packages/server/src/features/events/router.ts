@@ -213,23 +213,23 @@ async function route(userId: string, event: InboundEvent, subscriptionId: string
 }
 
 /**
- * At most one delivery per owner, event, and agent. The delivery row stays locked across the S2 append,
- * so concurrent retries serialize; an append whose acknowledgment was lost is repeated with the same
- * delivery ID, which the CLI deduplicates.
+ * At most one delivery per owner, event, and agent. The delivery row commits before the append, so an
+ * append whose acknowledgment was lost leaves the row in doubt and a retry appends it again under the
+ * same delivery ID, which the CLI deduplicates. The row stays locked across the append so retries serialize.
  */
 async function deliver(userId: string, event: InboundEvent, subscription: Subscription, signal: AbortSignal) {
-	return db.transaction(async (tx) => {
-		await tx
-			.insert(eventDelivery)
-			.values({
-				userId,
-				eventType: event.type,
-				eventId: event.id,
-				agentId: subscription.agentId,
-				subscriptionId: subscription.id,
-			})
-			.onConflictDoNothing();
+	await db
+		.insert(eventDelivery)
+		.values({
+			userId,
+			eventType: event.type,
+			eventId: event.id,
+			agentId: subscription.agentId,
+			subscriptionId: subscription.id,
+		})
+		.onConflictDoNothing();
 
+	const delivery = await db.transaction(async (tx) => {
 		const [row] = await tx
 			.select()
 			.from(eventDelivery)
@@ -245,11 +245,7 @@ async function deliver(userId: string, event: InboundEvent, subscription: Subscr
 
 		if (!row) throw new EventError("delivery_changed");
 
-		const result = {
-			agentId: row.agentId,
-			subscriptionId: row.subscriptionId,
-			deliveryId: row.id,
-		};
+		const result = { agentId: row.agentId, subscriptionId: row.subscriptionId, deliveryId: row.id };
 
 		if (row.position !== null) return { ...result, status: "duplicate" as const };
 
@@ -272,25 +268,22 @@ async function deliver(userId: string, event: InboundEvent, subscription: Subscr
 
 		return { ...result, status: "delivered" as const };
 	});
+
+	if (delivery.status === "delivered") publishDiscoveryInvalidation({ profileId: delivery.agentId, inbox: true });
+
+	return delivery;
 }
 
+/** Deliveries run one at a time, so a publish holds at most one connection across S2 I/O. */
 export async function publishEvent(
 	userId: string,
 	input: { event: InboundEvent; subscriptionId?: string },
 	signal: AbortSignal,
 ) {
 	const { targets, unevaluated } = await route(userId, input.event, input.subscriptionId, signal);
+	const deliveries = [];
 
-	const deliveries = await Promise.all(
-		targets.map((subscription) => deliver(userId, input.event, subscription, signal)),
-	);
-
-	for (const delivery of deliveries)
-		if (delivery.status === "delivered")
-			publishDiscoveryInvalidation({
-				profileId: delivery.agentId,
-				inbox: true,
-			});
+	for (const subscription of targets) deliveries.push(await deliver(userId, input.event, subscription, signal));
 
 	return { eventId: input.event.id, deliveries, unevaluated };
 }

@@ -4,7 +4,7 @@ import {
 	claimInbox,
 	EventError,
 	inboxState,
-	readInbox,
+	openInbox,
 	requireInboxOwner,
 } from "@server/features/events/inbox";
 import { listSubscriptions, subscribe, unsubscribe } from "@server/features/events/router";
@@ -118,10 +118,9 @@ const app = new Hono<{ Variables: AgentAuthType }>()
 			// Bounded connections recheck authentication at reconnect and cancel stalled upstream reads.
 			const connection = new AbortController();
 			const signal = AbortSignal.any([c.req.raw.signal, connection.signal, AbortSignal.timeout(55_000)]);
-			const entries = readInbox(c.get("agent").id, c.req.valid("query"), signal);
 
-			// Surface generation and cursor errors as HTTP statuses before the stream opens.
-			const first = await entries.next().catch((error) => {
+			// Validation and the read session happen before responding, so their errors keep HTTP statuses.
+			const entries = await openInbox(c.get("agent").id, c.req.valid("query"), signal).catch((error) => {
 				connection.abort();
 				throw error;
 			});
@@ -130,8 +129,8 @@ const app = new Hono<{ Variables: AgentAuthType }>()
 				stream.onAbort(() => connection.abort());
 
 				try {
-					for (let next = first; !next.done; next = await entries.next())
-						await stream.writeSSE({ event: "record", id: next.value.position, data: JSON.stringify(next.value) });
+					for await (const entry of entries)
+						await stream.writeSSE({ event: "record", id: entry.position, data: JSON.stringify(entry) });
 				} catch (error) {
 					if (!signal.aborted)
 						await stream.writeSSE({

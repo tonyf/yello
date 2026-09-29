@@ -121,8 +121,10 @@ jobs:
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smokeDir
           & "$smokeDir\privacy\yello-privacy.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$smokeDir\notifications\snoretoast.exe" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # SnoreToast is a GUI-subsystem program. PowerShell waits for it and sets
+          # $LASTEXITCODE only when its output is captured.
+          $toast = & "$smokeDir\notifications\snoretoast.exe" -v 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $toast -notmatch "SnoreToast version 0\.9\.1") { throw "Notification helper failed: $toast" }
           foreach ($file in @("logo.png", "licenses\COPYING.LGPL-3", "licenses\COPYING.GPL-3", "source\snoretoast-v0.9.1.tar.bz2", "source\snoretoast-yello.patch")) {
             if (-not (Test-Path -LiteralPath (Join-Path "$smokeDir\notifications" $file) -PathType Leaf)) {
               throw "Missing notification helper payload: $file"
@@ -236,8 +238,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & "$env:LOCALAPPDATA\Programs\Yello\bin\privacy\yello-privacy.exe" --version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\snoretoast.exe" -v
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # Capturing output makes PowerShell wait for the GUI-subsystem helper,
+            # so it has exited before uninstall removes its release directory.
+            $toast = & "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\snoretoast.exe" -v 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or $toast -notmatch "SnoreToast version 0\.9\.1") { throw "Notification helper failed: $toast" }
             if (-not (Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\source\snoretoast-v0.9.1.tar.bz2")) {
               throw "Installer omitted notification helper source"
             }

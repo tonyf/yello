@@ -51,6 +51,10 @@ export const API_KEY_ROUTE_SCOPES = new Map<string, ApiKeyScope>([
 
 	["GET /api/profiles/:handle", "profiles:read"],
 	["GET /api/profiles/:handle/:username", "profiles:read"],
+
+	["POST /api/events", "events:publish"],
+	["GET /api/events/subscriptions", "events:read"],
+	["DELETE /api/events/subscriptions/:subscriptionId", "events:write"],
 ]);
 
 /**

@@ -5,7 +5,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const cleanup = vi.hoisted(() => ({ streams: vi.fn(), avatar: vi.fn(), warn: vi.fn() }));
+const cleanup = vi.hoisted(() => ({ streams: vi.fn(), agentStreams: vi.fn(), avatar: vi.fn(), warn: vi.fn() }));
 
 vi.mock("@server/db", async () => {
 	const { Pool } = await import("pg");
@@ -23,7 +23,7 @@ vi.mock("@server/db", async () => {
 
 vi.mock("@server/features/avatars/service", () => ({ deleteManagedAvatar: cleanup.avatar }));
 
-vi.mock("@server/infra/s2", () => ({ deleteChatStreams: cleanup.streams }));
+vi.mock("@server/infra/s2", () => ({ deleteChatStreams: cleanup.streams, deleteAgentStreams: cleanup.agentStreams }));
 
 vi.mock("@server/infra/logger", () => ({ logger: { warn: cleanup.warn } }));
 
@@ -326,6 +326,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		expect(await getRuntime()).toMatchObject({ status: "revoked", publicKey: "", kid: null });
 		expect(await db.select().from(schema.chat)).toHaveLength(0);
 		expect(cleanup.streams).toHaveBeenCalledWith(chatId);
+		expect(cleanup.agentStreams).toHaveBeenCalledWith(profileId);
 		expect(cleanup.avatar).toHaveBeenCalledWith("/api/media/avatars/test.webp");
 	});
 	it("expires an ephemeral runtime when its session ends and keeps the identity for resume", async () => {

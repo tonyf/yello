@@ -10,7 +10,7 @@ import {
 } from "@server/features/billing";
 import { logger } from "@server/infra/logger";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
-import { deleteChatStreams } from "@server/infra/s2";
+import { deleteAgentStreams, deleteChatStreams } from "@server/infra/s2";
 import type { AgentProfile, OwnedAgentUpdateBody } from "@server/schemas/agents";
 import { and, eq, or } from "drizzle-orm";
 
@@ -188,6 +188,10 @@ async function cleanUpDeletedAgent(deleted: {
 			}
 		}),
 		deleteManagedAvatar(deleted.image),
+		// Retention purges an inbox within ten days if this fails, as it does after an account deletion.
+		deleteAgentStreams(deleted.profile.id).catch((error) => {
+			logger.warn("agent event inbox cleanup failed", { agentId: deleted.profile.id, error: String(error) });
+		}),
 	]);
 }
 

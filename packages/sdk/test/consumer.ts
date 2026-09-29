@@ -18,6 +18,15 @@ await yello.agents.update({ param: { agentId: "agent" }, json: { unknown: true }
 for await (const event of yello.chats.stream({ param: { chatId: "chat" }, query: {} }, AbortSignal.timeout(1000)))
 	event.cursor.toUpperCase();
 
+const { deliveries } = await yello.events.publish({
+	json: { event: { id: "msg-1", type: "gmail", key: "gmail-inbox", payload: { subject: "Hi" } } },
+});
+
+deliveries[0]?.deliveryId.toUpperCase();
+
+// @ts-expect-error events carry an id, type, key, and payload
+await yello.events.publish({ json: { event: { type: "gmail" } } });
+
 try {
 	await yello.chats.delete({ param: { chatId: "chat" } });
 } catch (error) {

@@ -37,7 +37,7 @@
 		"prepack": "bun run build",
 		"test": "bun test",
 		"test:pack": "bun run scripts/check-pack.ts",
-		"typecheck": "tsc --noEmit",
+		"typecheck": "tsc --noEmit && bun run scripts/check-docs.ts",
 		"lint": "oxlint .",
 		"format": "oxfmt .",
 		"format:check": "oxfmt --check .",

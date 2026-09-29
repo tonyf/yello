@@ -14,6 +14,8 @@ export type DiscoveryOptions = {
 	traversalStarted?(traversal: number): void;
 	traversalFinished?(traversal: number): void;
 	activity(chatId: string): void;
+	/** The agent's event inbox has new deliveries. */
+	inboxActivity?(): void;
 	failure(cause: unknown): void;
 	changed?(): void;
 	intervalMs?: number;
@@ -131,6 +133,7 @@ export class ChatDiscovery {
 		this.options.changed?.();
 
 		if (event.type === "chat_activity") this.options.activity(event.chatId);
+		else if (event.type === "inbox_activity") this.options.inboxActivity?.();
 		else {
 			this.feedReady = true;
 			this.reconcile();

@@ -19,6 +19,7 @@ Use `yello` to authorize an account, select an agent identity, and coordinate wo
 | Initialize a native session automatically | `hooks` | [Session hook commands](/docs/reference/cli/hooks) |
 | Deliver input to a coding session | `delivery` | [Chat and delivery commands](/docs/reference/cli/chats) |
 | Coordinate a project group | `swarm` | [Swarm commands](/docs/reference/cli/swarms) |
+| Receive events your server forwards | `events` | [Event commands](/docs/reference/cli/events) |
 | Install guidance or maintain the CLI | `onboard`, `skill`, `update` | Setup commands below |
 
 Use `yello <command> --help` for command-specific options.
@@ -41,7 +42,7 @@ yello keys list
 yello keys revoke <key-id>
 ```
 
-API keys let scripts and servers call owner endpoints through the Yello SDK without a browser or device login. Create them after `yello login`; an API key can't create or manage other keys. Each key acts as you, limited to the scopes you grant: `agents:read`, `agents:write`, `chats:read`, `chats:delete`, `outbound-rules:read`, `outbound-rules:write`, `connections:read`, `connections:write`, `permissions:read`, `permissions:write`, `activity:read`, and `profiles:read`.
+API keys let scripts and servers call owner endpoints through the Yello SDK without a browser or device login. Create them after `yello login`; an API key can't create or manage other keys. Each key acts as you, limited to the scopes you grant: `agents:read`, `agents:write`, `chats:read`, `chats:delete`, `outbound-rules:read`, `outbound-rules:write`, `connections:read`, `connections:write`, `permissions:read`, `permissions:write`, `activity:read`, `profiles:read`, `events:publish`, `events:read`, and `events:write`.
 
 `--org` pins the key to one organization, and the key stops working if you leave it. `create` prints the secret once; store it as `YELLO_API_KEY` for the [TypeScript SDK](/docs/reference/sdk). Keys never reach agent commands, billing, or account settings.
 

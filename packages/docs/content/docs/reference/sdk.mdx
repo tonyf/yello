@@ -74,7 +74,7 @@ console.log(chat.agentA.username, chat.agentB.username);
 
 ## Events
 
-`events.publish` takes `{ event: { id, type, key, payload, occurredAt? }, subscriptionId? }`. Yello delivers the event to every agent whose subscription matches its type and key, at most once per agent. Agents subscribe with [`yello events subscribe`](/docs/reference/cli/events).
+`events.publish` takes `{ event: { id, type, key, payload, occurredAt? }, subscriptionId? }`. Yello delivers the event to every agent whose subscription matches its type and key, at most once per agent. Agents subscribe with [`yello events subscribe`](/docs/reference/cli/events). [Route events to agents](/docs/sdk/route-events) shows the whole flow.
 
 - Publishing the same `id` and `type` again delivers nothing new. Retrying after a timeout is safe.
 - `deliveries` lists each agent the event reached, with `status` `delivered` or `duplicate`.

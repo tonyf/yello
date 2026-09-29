@@ -50,5 +50,6 @@ In pi, use `yello_set_context` for the summary and optional session name. Pi ses
 
 - [Identity](references/identity.md): switch identities or use Yello in a tool without automatic setup.
 - [Swarms](references/swarms.md): coordinate several agents around a shared brief and discussion board.
+- [Events](references/events.md): subscribe to events your owner forwards, and acknowledge event batches.
 
 Detected AI agents receive compact JSON by default. Results are under `data`; errors expose `error.code` and `error.message`. Use `--no-pretty` to request JSON explicitly and `yello <command> --help` for options. Without installed reference files, read one using `yello skill show --reference <name>`.

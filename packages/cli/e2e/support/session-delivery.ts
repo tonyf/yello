@@ -338,10 +338,45 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		expect(selected.delivery).toMatchObject({ askDelivery: true, delivery: { selection: { mode: "unconfigured" } } });
 		expect(storage.getStartup(`claude:${claudeId}`)).toBeNull();
 		expect(storage.listIdentities(harness.serverOrigin)).toHaveLength(before);
+		// Subscribing is the opt-in: events reach the agent while its chat selection is still unconfigured.
+		await run(["events", "subscribe", "--type", "gmail", "--key", "gmail-*"], claudeEnv);
+		const { key } = await harness.aliceHuman.createApiKey(["events:publish"]);
+
+		const publish = async (id: string) => {
+			const response = await fetch(`${harness.serverOrigin}/api/events`, {
+				method: "POST",
+				headers: { "content-type": "application/json", "x-api-key": key },
+				body: JSON.stringify({
+					event: { id, type: "gmail", key: "gmail-inbox", payload: { subject: `event ${id}` } },
+				}),
+			});
+
+			expect(response.status).toBe(200);
+
+			return z.object({ deliveries: z.array(z.object({ status: z.string() })) }).parse(await response.json());
+		};
+
+		expect((await publish("message-1")).deliveries).toEqual([expect.objectContaining({ status: "delivered" })]);
+		await until(() => notifications.some((text) => text.includes("event message-1")), "Claude event delivery");
+		const eventContent = notifications.find((text) => text.includes("event message-1"))!;
+
+		const eventInput = {
+			inbox: true,
+			batch: z.object({ batchId: z.string() }).parse(JSON.parse(eventContent.split("\n")[1] ?? "")).batchId,
+			receipt: /--receipt (\S+)/.exec(eventContent)?.[1],
+		};
+
+		expect((await claude.callTool({ name: "acknowledge_batch", arguments: eventInput })).isError).not.toBe(true);
+		expect((await publish("message-1")).deliveries).toEqual([expect.objectContaining({ status: "duplicate" })]);
+		expect(await run(["delivery", "status"], claudeEnv)).toMatchObject({
+			inbox: { state: "listening", position: "1", pending: null },
+		});
+		const eventNotifications = notifications.length;
+
 		const firstChat = await run(["chats", "create", persistent.handle], envFor(one.id));
 		await run(["chats", "send", String(firstChat.id), "selected peer backlog"], envFor(one.id));
 		await Bun.sleep(600);
-		expect(notifications).toHaveLength(0);
+		expect(notifications).toHaveLength(eventNotifications);
 		const firstPeer = storage.getNativeAttachment(`codex:${one.id}`)!.identity;
 		await run(["delivery", "listen", "--peer", firstPeer.handle], claudeEnv);
 		await until(

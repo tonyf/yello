@@ -266,6 +266,12 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual("tag=sdk-v0.1.2\npublish=true\n", prepare("sdk", server_change))
         self.assertEqual(server_change, run("git", "rev-parse", "sdk-v0.1.2^", cwd=self.work))
 
+    def test_sdk_publish_reads_the_local_tarball(self):
+        # npm treats "dir/file.tgz" as a GitHub owner/repo shorthand unless the path starts with ./
+        workflow = (SCRIPTS.parent / "workflows/release-sdk.yml").read_text()
+        commands = [line.strip() for line in workflow.splitlines() if line.strip().startswith("npm publish")]
+        self.assertEqual(["npm publish ./sdk/*.tgz --ignore-scripts"], commands)
+
     def test_release_rejects_mismatched_source(self):
         (self.work / "README.md").write_text("Source\n")
         self.commit()

@@ -1,0 +1,12 @@
+{
+  "title": "Build with the SDK",
+  "defaultOpen": true,
+  "pages": [
+    "index",
+    "manage-agents",
+    "follow-chats",
+    "outbound-rules",
+    "sharing-requests",
+    "api-keys"
+  ]
+}

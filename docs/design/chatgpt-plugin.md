@@ -538,6 +538,24 @@ CI failure on the prior head was a GitHub DNS lookup error downloading the pinne
 notification binary; that failed job has been retried. Fresh review and CI on this
 revision remain pending.
 
+The follow-up review found that the SDK ended a capability wait on an older
+constrained active summary while broader authority remained pending. Denial was
+hidden by that same summary. Device capability polling now observes the existing
+approval request ID through an optional authenticated `agent/status` query. The
+provider checks the request belongs to the resolved runtime and reports server
+expiry. The SDK waits for that request's disposition and retains capability checks
+for partial approval; ordinary agent status and registration are unchanged.
+
+Verified 2026-09-30 at 20:06 UTC: twenty real-provider PostgreSQL tests pass. The
+actual SDK waits without caching authority before an owner decision, then handles
+approval, denial, expiry, and partial approval even when a newer constrained
+summary hides the broader row. Wrong-runtime and missing approval IDs are denied.
+CLI preflight passes sixteen; live local E2E passes all 788 assertions in 99.67
+seconds. Full server passes 954 with 83 environment gates and four routing checks;
+types, lint, formatting, diff checks, and frozen offline installation pass. GitHub
+CI on the prior `b3105f36` head passed all twelve checks. Fresh adversarial review
+and CI remain pending for this correction. No production changes were made.
+
 ## Shared MCP tool contract
 
 The next draft layer moves the existing native schemas, annotations, descriptions,

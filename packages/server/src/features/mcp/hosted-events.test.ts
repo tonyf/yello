@@ -60,10 +60,14 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
+import * as billing from "@server/features/communication-rules/billing";
+import * as enforcement from "@server/features/communication-rules/enforcement";
+import * as provider from "@server/features/communication-rules/provider";
 import { publishEvent } from "@server/features/events/router";
 import { LEGAL_VERSION, recordTermsAcceptance } from "@server/features/legal";
 import { AGENT_CAPABILITY_NAMES } from "@server/protocol/capabilities";
 import { HOSTED_EVENT_NAME } from "./hosted-event-protocol";
+import * as protocol from "./hosted-event-protocol";
 import { createHostedEvents } from "./hosted-events";
 import { createWebhookFixture } from "./hosted-events.fixture";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
@@ -567,6 +571,84 @@ test.each([410, 413, 400])("callback status %s is terminal", async (status) => {
 	});
 });
 
+test("targeted native publication preserves its instruction billing exemption", async () => {
+	const rule = await eventRule();
+	await db.update(s.eventSubscription).set({ instruction: "matches release" }).where(eq(s.eventSubscription.id, rule));
+	await activate(rule);
+
+	const check = vi.spyOn(billing, "outboundRuleAccess").mockResolvedValue({
+		status: "upgrade_required",
+		organizationId: null,
+		requiredPlanIds: [],
+	});
+
+	await publish(rule);
+	await service.enqueue();
+	await service.deliverOne(activeSignal());
+
+	expect(check).not.toHaveBeenCalled();
+	expect(received).toHaveLength(2);
+	expect((await db.select().from(s.mcpEventDelivery))[0]).toMatchObject({ status: "delivered", attempts: 1 });
+});
+
+test.each(["billing_unavailable", "upgrade_required"] as const)(
+	"committed broadcast delivery preserves its native decision after billing changes: %s",
+	async (status) => {
+		const rule = await eventRule();
+		await db
+			.update(s.eventSubscription)
+			.set({ instruction: "matches release" })
+			.where(eq(s.eventSubscription.id, rule));
+		await activate(rule);
+		const expires = (await db.select().from(s.mcpEventSubscription))[0]!.expiresAt;
+
+		const check = vi.spyOn(billing, "outboundRuleAccess").mockResolvedValue({
+			status: "included",
+			organizationId: null,
+			requiredPlanIds: [],
+		});
+
+		vi.spyOn(provider, "ruleAuthoringAvailable").mockReturnValue(true);
+		vi.spyOn(enforcement, "admitRuleEvaluation").mockResolvedValue(undefined);
+		vi.spyOn(provider, "askChoices").mockResolvedValue({
+			model: "synthetic",
+			usage: { input_tokens: 1, output_tokens: 1 },
+			answers: {
+				[rule]: {
+					type: "choice",
+					choice: "matches",
+					confidence: 1,
+					probabilities: { matches: 1, does_not_match: 0, insufficient_context: 0 },
+				},
+			},
+		});
+
+		const published = await publishEvent(
+			fixture.userId,
+			{
+				event: {
+					id: crypto.randomUUID(),
+					type: "build.completed",
+					key: "release",
+					payload: { result: "complete" },
+				},
+			},
+			activeSignal(),
+		);
+
+		expect(published.deliveries).toEqual([expect.objectContaining({ status: "delivered" })]);
+		await service.enqueue();
+		check.mockClear();
+		check.mockResolvedValue({ status, organizationId: null, requiredPlanIds: [] });
+		await service.deliverOne(activeSignal());
+
+		expect(check).not.toHaveBeenCalled();
+		expect(received).toHaveLength(2);
+		expect((await db.select().from(s.mcpEventDelivery))[0]).toMatchObject({ status: "delivered", attempts: 1 });
+		expect((await db.select().from(s.mcpEventSubscription))[0]!.expiresAt).toEqual(expires);
+	},
+);
+
 test.each(["oauth", "consent", "capability", "runtime", "rule", "expiry"])(
 	"current %s revocation stops application delivery",
 	async (kind) => {
@@ -623,13 +705,124 @@ test("secret rotation allows both keys during the bounded window and only the ne
 
 	expect(event.headers.get("webhook-signature")!.split(" ")).toHaveLength(2);
 	expect(new Webhook(secret).verify(event.body, Object.fromEntries(event.headers))).toBeTruthy();
+	const third = `whsec_${Buffer.alloc(32, 3).toString("base64")}`;
+	expect(
+		(await rpc("events/subscribe", { ...input, delivery: { ...input.delivery, secret: third } })).body.error,
+	).toMatchObject({
+		code: -32602,
+		data: { reason: "key_rotation_in_progress" },
+	});
+	await publish(rule);
+	await service.enqueue();
+	await service.deliverOne(activeSignal());
+	expect(received[2]!.headers.get("webhook-signature")!.split(" ")).toHaveLength(2);
+	expect(new Webhook(secret).verify(received[2]!.body, Object.fromEntries(received[2]!.headers))).toBeTruthy();
 	await db.update(s.mcpEventSubscription).set({ previousSecretExpiresAt: new Date(0) });
 	await publish(rule);
 	await service.enqueue();
 	await service.deliverOne(activeSignal());
 
-	expect(received[2]!.headers.get("webhook-signature")!.split(" ")).toHaveLength(1);
+	expect(received[3]!.headers.get("webhook-signature")!.split(" ")).toHaveLength(1);
 });
+
+test("asynchronous key preparation cannot dispatch after the absolute authority deadline", async () => {
+	const create = protocol.createWebhookSecretStore;
+	let delay = false;
+	vi.spyOn(protocol, "createWebhookSecretStore").mockImplementation((key) => {
+		const store = create(key);
+
+		return {
+			...store,
+			open: async (id, ciphertext) => {
+				if (delay) await new Promise<void>((resolve) => setTimeout(resolve, 350));
+
+				return store.open(id, ciphertext);
+			},
+		};
+	});
+	service = createHostedEvents({ encryptionKey, transport: callback });
+	const rule = await eventRule();
+	await activate(rule);
+	await publish(rule);
+	await service.enqueue();
+	const expiresAt = new Date(Date.now() + 200);
+	await db.update(s.session).set({ expiresAt }).where(eq(s.session.id, fixture.sessionId));
+	delay = true;
+	await service.deliverOne(activeSignal());
+
+	expect(Date.now()).toBeGreaterThan(expiresAt.getTime());
+	expect(received).toHaveLength(1);
+	expect((await db.select().from(s.mcpEventDelivery))[0]).toMatchObject({ status: "failed", lastStatus: 403 });
+});
+
+test
+	.skipIf(!process.env.HOSTED_EVENTS_TEST_DATABASE_URL)
+	.each(["rule", "owner", "client", "session", "host", "runtime", "profile"] as const)(
+	"native %s deletion and webhook dispatch follow parent-before-child locks",
+	async (kind) => {
+		const rule = await eventRule();
+		await activate(rule);
+		await publish(rule);
+		await service.enqueue();
+		const { Pool } = await import("pg");
+		const pool = new Pool({ connectionString: process.env.HOSTED_EVENTS_TEST_DATABASE_URL, max: 2 });
+		const remover = await pool.connect();
+
+		const parents = {
+			rule: { table: "event_subscription", column: "id", id: rule },
+			owner: { table: "user", column: "id", id: fixture.userId },
+			client: { table: "oauth_client", column: "client_id", id: fixture.clientId },
+			session: { table: "session", column: "id", id: fixture.sessionId },
+			host: { table: "agent_host", column: "id", id: fixture.hostId },
+			runtime: { table: "agent_auth", column: "id", id: fixture.first.runtimeId },
+			profile: { table: "agent_profile", column: "id", id: fixture.first.profileId },
+		};
+
+		const parent = parents[kind];
+		let dispatch: Promise<PromiseSettledResult<boolean>> | undefined;
+
+		try {
+			await remover.query("BEGIN");
+			await remover.query("SET LOCAL statement_timeout = '3s'");
+			await remover.query(
+				`SELECT "${parent.column}" FROM "${parent.table}" WHERE "${parent.column}" = $1 FOR UPDATE`,
+				[parent.id],
+			);
+			dispatch = service.deliverOne(activeSignal()).then(
+				(value) => ({ status: "fulfilled" as const, value }),
+				(reason) => ({ status: "rejected" as const, reason }),
+			);
+			let blocked = false;
+
+			for (let attempt = 0; attempt < 100 && !blocked; attempt++) {
+				const state = await pool.query(
+					"SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE $1",
+					[`%"${parent.table}"%`],
+				);
+
+				blocked = state.rowCount !== 0;
+
+				if (!blocked) await new Promise<void>((resolve) => setTimeout(resolve, 10));
+			}
+
+			expect(blocked).toBe(true);
+			await remover.query(`DELETE FROM "${parent.table}" WHERE "${parent.column}" = $1`, [parent.id]);
+			await remover.query("COMMIT");
+			expect(await dispatch).toEqual({ status: "fulfilled", value: true });
+			expect(received).toHaveLength(1);
+			expect(await db.select().from(s.mcpEventSubscription)).toEqual([]);
+			expect(await db.select().from(s.mcpEventDelivery)).toEqual([]);
+
+			if (kind === "rule")
+				expect((await db.select().from(s.agentEventInbox))[0]).toMatchObject({ ackPosition: 1, ownerId: null });
+		} finally {
+			await remover.query("ROLLBACK");
+			await dispatch;
+			remover.release();
+			await pool.end();
+		}
+	},
+);
 
 test("unsubscribe is owner-scoped and idempotent, stops pending jobs, and preserves the underlying native rule", async () => {
 	const rule = await eventRule();

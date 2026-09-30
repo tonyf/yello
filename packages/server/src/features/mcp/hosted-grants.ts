@@ -20,14 +20,58 @@ import type { HostedAgentPrincipal, HostedGrantClaims } from "./hosted-principal
 
 const metadataSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).nullable();
 
+/** Cascading lifecycle deletion takes parent locks first; never hold its grant while waiting for those parents. */
+export async function lockHostedGrantParents(database: Pick<typeof db, "select">, grantId: string) {
+	const [grant] = await database.select().from(mcpAgentGrant).where(eq(mcpAgentGrant.id, grantId));
+
+	if (!grant) return false;
+
+	const [runtime] = await database
+		.select({ hostId: agentAuth.hostId })
+		.from(agentAuth)
+		.where(eq(agentAuth.id, grant.runtimeId));
+
+	if (!runtime) return false;
+
+	const parents = [
+		() => database.select({ id: user.id }).from(user).where(eq(user.id, grant.userId)).for("share"),
+		() =>
+			database
+				.select({ id: oauthClient.clientId })
+				.from(oauthClient)
+				.where(eq(oauthClient.clientId, grant.clientId))
+				.for("share"),
+		() => database.select({ id: session.id }).from(session).where(eq(session.id, grant.sessionId)).for("share"),
+		() => database.select({ id: agentHost.id }).from(agentHost).where(eq(agentHost.id, runtime.hostId)).for("share"),
+		() =>
+			database
+				.select({ id: agentAuth.id })
+				.from(agentAuth)
+				.where(and(eq(agentAuth.id, grant.runtimeId), eq(agentAuth.hostId, runtime.hostId)))
+				.for("share"),
+		() =>
+			database
+				.select({ id: agentProfile.id })
+				.from(agentProfile)
+				.where(and(eq(agentProfile.id, grant.profileId), eq(agentProfile.agentAuthId, grant.runtimeId)))
+				.for("share"),
+	];
+
+	for (const lock of parents) if (!(await lock()).length) return false;
+
+	return true;
+}
+
 /** Revalidate the complete principal on every request; never cache a resolved grant across calls. */
 export async function resolveHostedAgentPrincipal(
 	claims: HostedGrantClaims,
 	resource: string,
 	options: { database?: Pick<typeof db, "select">; lock?: boolean } = {},
 ): Promise<HostedAgentPrincipal | null> {
-	const now = new Date();
 	const database = options.database ?? db;
+
+	if (options.lock && !(await lockHostedGrantParents(database, claims.mcp_grant))) return null;
+	const now = new Date();
 
 	const bindingQuery = database
 		.select({

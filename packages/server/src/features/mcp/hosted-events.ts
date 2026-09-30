@@ -11,7 +11,6 @@ import {
 	mcpEventSubscription,
 	session,
 } from "@server/db/schema";
-import { outboundRuleAccess } from "@server/features/communication-rules/billing";
 import { eventCapabilityCondition } from "@server/features/events/authority";
 import { currentSubscription } from "@server/features/events/publication";
 import { hasAcceptedTerms, legalScope } from "@server/features/legal";
@@ -30,7 +29,7 @@ import {
 	hostedDeliveryId,
 	hostedSubscriptionId,
 } from "./hosted-event-protocol";
-import { resolveHostedAgentPrincipal } from "./hosted-grants";
+import { lockHostedGrantParents, resolveHostedAgentPrincipal } from "./hosted-grants";
 import type { HostedAgentPrincipal, RevalidateHostedPrincipal } from "./hosted-principal";
 import { requestPublicHttps } from "./public-https";
 
@@ -87,16 +86,9 @@ async function authorizeDelivery(tx: DbTransaction, subscription: Subscription, 
 	);
 
 	if (!source || !decision) return null;
-	const rule = await currentSubscription(tx, authority.principal.auth.user.id, decision, true);
 
-	if (!rule) return null;
-
-	if (
-		decision.instruction &&
-		(await outboundRuleAccess({ userId: source.delivery.userId, organizationId: rule.organizationId })).status !==
-			"included"
-	)
-		return null;
+	if (!(await currentSubscription(tx, authority.principal.auth.user.id, decision, true))) return null;
+	// Native routing committed its classification/billing decision; this is only its advisory transport.
 
 	return authority;
 }
@@ -159,10 +151,12 @@ async function requireRule(
 	await requireEvents(principal, legal);
 	const database = legal.database ?? db;
 
-	const [rule] = await database
+	const query = database
 		.select()
 		.from(eventSubscription)
 		.where(and(eq(eventSubscription.id, id), eq(eventSubscription.agentId, principal.auth.agent.id)));
+
+	const [rule] = await (legal.lock ? query.for("share") : query);
 
 	if (!rule) denied();
 
@@ -171,6 +165,7 @@ async function requireRule(
 
 /** Grant locks serialize refresh/revocation with a delivery; this never treats stored OAuth as a bearer. */
 async function grantAuthority(tx: DbTransaction, grantId: string, scopes: readonly string[], exclusive = false) {
+	if (!(await lockHostedGrantParents(tx, grantId))) return null;
 	const query = tx.select().from(mcpAgentGrant).where(eq(mcpAgentGrant.id, grantId));
 	const [grant] = await query.for(exclusive ? "update" : "share");
 
@@ -234,12 +229,24 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 		if (!existing || existing.expiresAt <= now)
 			return { previousSecret: null, previousSecretExpiresAt: null, startedAt: now };
 
-		if ((await secrets.open(id, existing.secret)) !== incoming)
+		if ((await secrets.open(id, existing.secret)) !== incoming) {
+			if (
+				existing.previousSecret &&
+				existing.previousSecretExpiresAt &&
+				existing.previousSecretExpiresAt > new Date()
+			)
+				throw new HostedEventError(
+					-32602,
+					"Previous callback key rotation is still active",
+					"key_rotation_in_progress",
+				);
+
 			return {
 				previousSecret: existing.secret,
 				previousSecretExpiresAt: new Date(now.getTime() + SECRET_ROTATION_MS),
 				startedAt: existing.startedAt,
 			};
+		}
 
 		return {
 			previousSecret: existing.previousSecret,
@@ -255,8 +262,11 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			subscription.previousSecret &&
 			subscription.previousSecretExpiresAt &&
 			subscription.previousSecretExpiresAt > new Date()
-		)
-			keys.push(await secrets.open(subscription.id, subscription.previousSecret));
+		) {
+			const previous = await secrets.open(subscription.id, subscription.previousSecret);
+
+			if (subscription.previousSecretExpiresAt > new Date()) keys.push(previous);
+		}
 
 		return keys;
 	}
@@ -325,6 +335,7 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 				const authority = await grantAuthority(tx, current.grantId, current.consentedScopes, true);
 
 				if (!authority) denied();
+				await requireRule(authority.principal, input.arguments.subscription_id, { database: tx, lock: true });
 
 				const [existing] = await tx
 					.select()
@@ -519,11 +530,19 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 
 			if (!binding) return true;
 			await db.transaction(async (tx) => {
-				// Match refresh/unsubscribe lock order before reading the current subscription scope ceiling.
+				// Match cascading owner/client/session/host/runtime/profile deletion before locking their child grant.
+				if (!(await lockHostedGrantParents(tx, binding.subscription.grantId))) return;
 				await tx
 					.select({ id: mcpAgentGrant.id })
 					.from(mcpAgentGrant)
 					.where(eq(mcpAgentGrant.id, binding.subscription.grantId))
+					.for("share");
+
+				// Native unsubscribe locks this parent before cascading into the webhook child.
+				await tx
+					.select({ id: eventSubscription.id })
+					.from(eventSubscription)
+					.where(eq(eventSubscription.id, binding.subscription.ruleId))
 					.for("share");
 
 				const [subscription] = await tx
@@ -551,6 +570,8 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 					return;
 				}
 
+				const keys = await signingKeys(subscription);
+
 				const remaining = Math.min(
 					5000,
 					subscription.expiresAt.getTime() - Date.now(),
@@ -564,7 +585,6 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 					return;
 				}
 
-				const keys = await signingKeys(subscription);
 				let status: number | null = null;
 
 				try {

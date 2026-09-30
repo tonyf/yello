@@ -759,13 +759,16 @@ at most six times. 410, 413, and other terminal client responses stop retries.
 No replay or native cursor advancement is promised. Each dispatch locks and
 revalidates immutable OAuth binding, consent, human session, runtime/host,
 capabilities, original native rule, legal acceptance, and expiry. Refresh only
-narrows the existing scope ceiling. Revocation stops dispatch and further queuing.
+narrows the existing scope ceiling. Revocation stops dispatch after revalidation.
 
-Verified 2026-09-30 at 22:30 UTC: 27 native PostgreSQL/TLS protocol and lifecycle
+Verified 2026-09-30 at 23:09 UTC: 38 native PostgreSQL/TLS protocol and lifecycle
 tests pass, including callback challenges, DNS rebinding, exact uncertain
 receipts, rotation, revocation, concurrent limits, worker races, and crash
-recovery. Full server passed 1,023 tests with 83 explicit gates plus four routing
-tests. Native MCP tests passed all 86; server/CLI type checks and lint pass.
+recovery. Parent-first locks also pass native deletion races for rules, owners,
+clients, sessions, hosts, runtimes, and profiles; 35 native PostgreSQL OAuth tests
+pass with the consent adapter using the same order. Full server passed 1,030
+tests with 90 explicit gates plus four routing tests. Native MCP tests previously
+passed all 86; server type checks and lint pass on the revised source.
 Native live E2E passed 810 assertions, including MCP event fetch with unchanged
 inbox receipt state. Draft PR publication, adversarial review, and CI are being
 followed. Production routes and workers remain unmounted; content writes stay
@@ -776,6 +779,17 @@ Earlier event-server #282 and shared-contract #284 unit retries now pass. The
 CLI-events #283 retry reached web tests and hit the job's fifteen-minute deadline;
 its CLI, server, quality/build, live E2E, and all eight privacy platform checks
 passed. The CI timing limit remains under investigation.
+
+Adversarial review identified a duplicate billing gate in webhook dispatch,
+expiry during asynchronous key preparation, overlapping rotation dropping a
+still-valid key, and cascading parent deletion lock cycles. Dispatch now relies
+on the native routing decision already committed in the journal, calculates the
+absolute network deadline after key preparation, rejects another rotation until
+the previous key's grace period ends, and acquires parent locks before child
+locks. Revoked authority expires the subscription when dispatch revalidates it;
+enqueue can still stage journal records before that dispatch discovers revocation.
+The original published webhook head passed all four GitHub checks; the revised
+head awaits fresh adversarial review and CI.
 
 Sources: [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)
 and [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/tree/main/libraries/javascript).

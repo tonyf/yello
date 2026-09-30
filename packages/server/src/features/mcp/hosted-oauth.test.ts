@@ -1,0 +1,706 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
+import type { PGlite } from "@electric-sql/pglite";
+import { betterAuth } from "better-auth";
+import { eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { createLocalJWKSet, jwtVerify } from "jose";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { z } from "zod";
+
+vi.mock("@server/db", async () => {
+	const { PGlite } = await import("@electric-sql/pglite");
+	const { drizzle } = await import("drizzle-orm/pglite");
+	const { relations } = await import("@server/db/relations");
+	const client = new PGlite();
+
+	return { db: drizzle({ client, relations }), dbPool: client };
+});
+
+vi.mock("@server/features/auth/auth", () => ({ auth: { api: {} } }));
+
+import { db, dbPool } from "@server/db";
+import * as s from "@server/db/schema";
+import type { AuthType } from "@server/features/auth/middleware";
+import { resolveHostedAgentPrincipal } from "./hosted-grants";
+import { createHostedOAuthPlugins, HOSTED_OAUTH_DISABLED_PATHS } from "./hosted-oauth";
+import { hostedAuthorizationKey } from "./hosted-owner-flow";
+import { createHostedOwnerRoutes } from "./hosted-owner-routes";
+
+const client = dbPool as unknown as PGlite;
+
+const resource = "https://yello.test/mcp";
+
+const issuer = "https://auth.test/api/auth";
+
+const scopes = ["profile:read", "yello:events", "offline_access"];
+
+function createAuth() {
+	return betterAuth({
+		baseURL: "https://auth.test",
+		secret: "synthetic-owner-flow-test-secret-at-least-32-characters",
+		database: drizzleAdapter(db, { provider: "pg", schema: s }),
+		advanced: {
+			database: { generateId: () => crypto.randomUUID() },
+			disableOriginCheck: false,
+			disableCSRFCheck: false,
+		},
+		emailAndPassword: { enabled: true },
+		disabledPaths: [...HOSTED_OAUTH_DISABLED_PATHS],
+		plugins: [
+			...createHostedOAuthPlugins({
+				issuer,
+				resource,
+				loginPage: "/login",
+				ownerApprovalPage: "/mcp/authorize",
+				consentPage: "/mcp/consent",
+			}),
+		],
+	});
+}
+
+let auth: ReturnType<typeof createAuth>;
+
+let fixture: Awaited<ReturnType<typeof seed>>;
+
+beforeAll(async () => {
+	const directory = new URL("../../../drizzle/", import.meta.url);
+
+	for (const folder of (await readdir(directory)).sort())
+		await client.exec(await readFile(new URL(`${folder}/migration.sql`, directory), "utf8"));
+	auth = createAuth();
+	await auth.$context;
+}, 30_000);
+
+beforeEach(async () => {
+	await db.delete(s.user);
+	await db.update(s.oauthResource).set({ disabled: false });
+	fixture = await seed();
+});
+
+afterAll(() => client.close());
+
+async function seed() {
+	const signup = await auth.handler(
+		new Request(`${issuer}/sign-up/email`, {
+			method: "POST",
+			headers: { "content-type": "application/json", origin: "https://auth.test" },
+			body: JSON.stringify({
+				name: "Owner",
+				email: `${crypto.randomUUID()}@example.test`,
+				password: "synthetic-only-password-123",
+			}),
+		}),
+	);
+
+	expect(signup.status).toBe(200);
+	const result = await signup.json();
+
+	const cookie = signup.headers
+		.getSetCookie()
+		.map((entry) => entry.split(";")[0])
+		.join("; ");
+
+	const [owner] = await db.select().from(s.user).where(eq(s.user.id, result.user.id));
+	const [session] = await db.select().from(s.session).where(eq(s.session.userId, result.user.id));
+
+	if (!owner || !session) throw new Error("Missing synthetic owner session");
+
+	const clientId = `https://client.test/${crypto.randomUUID()}/client.json`;
+	const now = new Date();
+	await db.insert(s.oauthClient).values({
+		clientId,
+		userId: owner.id,
+		redirectUris: ["https://client.test/callback"],
+		scopes,
+		tokenEndpointAuthMethod: "none",
+		requirePKCE: true,
+		grantTypes: ["authorization_code", "refresh_token"],
+	});
+	await db.insert(s.oauthClientResource).values({ clientId, resourceId: resource });
+	const hostId = `synthetic-host-${crypto.randomUUID()}`;
+
+	await db
+		.insert(s.agentHost)
+		.values({ id: hostId, userId: owner.id, status: "active", createdAt: now, updatedAt: now });
+	const profiles = [];
+
+	for (const name of ["First actor", "Second actor"]) {
+		const runtimeId = crypto.randomUUID();
+		const profileId = crypto.randomUUID();
+		await db.insert(s.agentAuth).values({
+			id: runtimeId,
+			userId: owner.id,
+			hostId,
+			name,
+			publicKey: "synthetic-unused-key",
+			status: "active",
+			mode: "delegated",
+			createdAt: now,
+			updatedAt: now,
+		});
+
+		const [profile] = await db
+			.insert(s.agentProfile)
+			.values({
+				id: profileId,
+				userId: owner.id,
+				agentAuthId: runtimeId,
+				name,
+				username: `fixture-${profileId}`,
+				kind: "persistent",
+				createdAt: now,
+				updatedAt: now,
+			})
+			.returning();
+
+		if (!profile) throw new Error("Missing synthetic actor");
+
+		profiles.push(profile);
+		await db.insert(s.agentCapabilityGrant).values({
+			agentId: runtimeId,
+			capability: "profile:read",
+			grantedBy: owner.id,
+			status: "active",
+			createdAt: now,
+			updatedAt: now,
+		});
+	}
+
+	return { owner, session, cookie, clientId, profiles };
+}
+
+function ownerApp(agent: AuthType["agent"] = null, agentSession: AuthType["agentSession"] = null) {
+	return new Hono<{ Variables: AuthType }>()
+		.use("*", async (c, next) => {
+			c.set("user", fixture.owner);
+			c.set("agent", agent);
+			c.set("agentSession", agentSession);
+			c.set("activeOrganizationId", null);
+			await next();
+		})
+		.route("/owner", createHostedOwnerRoutes(auth));
+}
+
+async function beginFlow() {
+	const verifier = randomBytes(32).toString("base64url");
+
+	const query = new URLSearchParams({
+		client_id: fixture.clientId,
+		redirect_uri: "https://client.test/callback",
+		response_type: "code",
+		code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+		code_challenge_method: "S256",
+		resource,
+		scope: scopes.join(" "),
+		state: crypto.randomUUID(),
+	});
+
+	const response = await auth.handler(
+		new Request(`${issuer}/oauth2/authorize?${query}`, {
+			headers: { cookie: fixture.cookie, accept: "application/json" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const redirect = await response.json();
+	const url = new URL(redirect.url, "https://auth.test");
+
+	expect(url.pathname).toBe("/mcp/authorize");
+
+	return { verifier, oauth_query: url.search.slice(1) };
+}
+
+async function ownerRequest(path: string, body: unknown, app = ownerApp(), cookie = fixture.cookie) {
+	return app.request(`https://auth.test/owner/${path}`, {
+		method: "POST",
+		headers: { cookie, "content-type": "application/json", origin: "https://auth.test" },
+		body: JSON.stringify(body),
+	});
+}
+
+async function approve(flow: Awaited<ReturnType<typeof beginFlow>>, profileId: string, approvedScopes = scopes) {
+	const response = await ownerRequest("approve", { oauth_query: flow.oauth_query, profileId, scopes: approvedScopes });
+
+	expect(response.status).toBe(200);
+	const redirect = await response.json();
+	const code = new URL(redirect.url).searchParams.get("code");
+
+	expect(code).toBeTruthy();
+
+	return z.string().min(1).parse(code);
+}
+
+async function token(body: Record<string, string>) {
+	return auth.handler(
+		new Request(`${issuer}/oauth2/token`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({ client_id: fixture.clientId, resource, ...body }),
+		}),
+	);
+}
+
+async function verifyToken(accessToken: string) {
+	const response = await auth.handler(new Request(`${issuer}/jwks`));
+
+	const { payload, protectedHeader } = await jwtVerify(accessToken, createLocalJWKSet(await response.json()), {
+		issuer,
+		audience: resource,
+		algorithms: ["EdDSA"],
+		typ: "at+jwt",
+	});
+
+	expect(protectedHeader.alg).toBe("EdDSA");
+
+	return payload;
+}
+
+test("owner selection survives real consent, code exchange, refresh and stored authority checks", async () => {
+	const flow = await beginFlow();
+	const prepared = await ownerRequest("prepare", { oauth_query: flow.oauth_query });
+
+	expect(prepared.status).toBe(200);
+	expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes });
+	const profile = fixture.profiles[0];
+
+	if (!profile) throw new Error("Missing actor fixture");
+
+	const code = await approve(flow, profile.id);
+
+	const response = await token({
+		grant_type: "authorization_code",
+		code,
+		code_verifier: flow.verifier,
+		redirect_uri: "https://client.test/callback",
+	});
+
+	expect(response.status).toBe(200);
+	const tokens = await response.json();
+	const claims = await verifyToken(tokens.access_token);
+	const [grant] = await db.select().from(s.mcpAgentGrant);
+
+	expect(grant).toMatchObject({ userId: fixture.owner.id, sessionId: fixture.session.id, profileId: profile.id });
+	expect(claims).toMatchObject({
+		sub: fixture.owner.id,
+		sid: fixture.session.id,
+		client_id: fixture.clientId,
+		mcp_grant: grant?.id,
+	});
+	expect((await db.select().from(s.oauthConsent))[0]?.referenceId).toBe(grant?.id);
+	const refreshed = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+
+	expect(refreshed.status).toBe(200);
+	expect(await verifyToken((await refreshed.json()).access_token)).toMatchObject({
+		mcp_grant: grant?.id,
+		sid: fixture.session.id,
+	});
+});
+
+test("the server-only flow verifier and raw JWT endpoint are unavailable over HTTP", async () => {
+	const flow = await beginFlow();
+
+	for (const path of [...HOSTED_OAUTH_DISABLED_PATHS, "/mcp/owner-flow"]) {
+		const response = await auth.handler(
+			new Request(`${issuer}${path}`, {
+				method: path === "/token" ? "GET" : "POST",
+				headers: { cookie: fixture.cookie, "content-type": "application/json" },
+				body: path === "/token" ? undefined : JSON.stringify({ oauth_query: flow.oauth_query }),
+			}),
+		);
+
+		expect(response.status).toBe(404);
+	}
+});
+
+async function approvedTokens(approvedScopes = scopes) {
+	const flow = await beginFlow();
+	const profile = fixture.profiles[0];
+
+	if (!profile) throw new Error("Missing actor fixture");
+
+	const code = await approve(flow, profile.id, approvedScopes);
+
+	const response = await token({
+		grant_type: "authorization_code",
+		code,
+		code_verifier: flow.verifier,
+		redirect_uri: "https://client.test/callback",
+	});
+
+	expect(response.status).toBe(200);
+
+	return { flow, profile, tokens: await response.json() };
+}
+
+test("scope narrowing preserves the actor choice without granting omitted capabilities", async () => {
+	const { flow, profile, tokens } = await approvedTokens(["profile:read"]);
+	const claims = await verifyToken(tokens.access_token);
+	const request = new Request("https://auth.test/owner/prepare", { headers: { cookie: fixture.cookie } });
+
+	const verified = await auth.api.verifyHostedOwnerFlow({
+		request,
+		headers: request.headers,
+		asResponse: false,
+		body: { oauth_query: flow.oauth_query },
+	});
+
+	const [grant] = await db.select().from(s.mcpAgentGrant);
+
+	expect(grant?.profileId).toBe(profile.id);
+	expect(grant?.authorizationKey).toBe(hostedAuthorizationKey(verified.owner, verified.flow));
+	expect(grant?.authorizationKey).toBe(
+		hostedAuthorizationKey(verified.owner, { ...verified.flow, scopes: ["profile:read"] }),
+	);
+	expect(claims.scope).toBe("profile:read");
+	expect(tokens.refresh_token).toBeUndefined();
+});
+
+test("concurrent same-client flows retain separate owner-selected actors", async () => {
+	const flows = await Promise.all([beginFlow(), beginFlow()]);
+
+	const codes = await Promise.all(
+		flows.map((flow, index) => {
+			const profile = fixture.profiles[index];
+
+			if (!profile) throw new Error("Missing actor fixture");
+
+			return approve(flow, profile.id);
+		}),
+	);
+
+	const claims = await Promise.all(
+		flows.map(async (flow, index) => {
+			const response = await token({
+				grant_type: "authorization_code",
+				code: z.string().parse(codes[index]),
+				code_verifier: flow.verifier,
+				redirect_uri: "https://client.test/callback",
+			});
+
+			expect(response.status).toBe(200);
+
+			return verifyToken((await response.json()).access_token);
+		}),
+	);
+
+	const grants = await db.select().from(s.mcpAgentGrant);
+
+	expect(grants).toHaveLength(2);
+	expect(new Set(grants.map((grant) => grant.authorizationKey)).size).toBe(2);
+	expect(claims.map((claim) => grants.find((grant) => grant.id === claim.mcp_grant)?.profileId)).toEqual(
+		fixture.profiles.map((profile) => profile.id),
+	);
+});
+
+test("competing choices for one flow cannot retarget its grant", async () => {
+	const flow = await beginFlow();
+
+	const responses = await Promise.all(
+		fixture.profiles.map((profile) =>
+			ownerRequest("approve", {
+				oauth_query: flow.oauth_query,
+				profileId: profile.id,
+				scopes,
+			}),
+		),
+	);
+
+	expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(1);
+});
+
+test("a repeated identical approval is idempotent and its authorization key is immutable", async () => {
+	const flow = await beginFlow();
+	const profile = fixture.profiles[0];
+
+	if (!profile) throw new Error("Missing actor fixture");
+
+	await approve(flow, profile.id);
+	await approve(flow, profile.id);
+	const grants = await db.select().from(s.mcpAgentGrant);
+
+	expect(grants).toHaveLength(1);
+	await expect(db.update(s.mcpAgentGrant).set({ authorizationKey: "different-flow" })).rejects.toThrow();
+	expect((await db.select().from(s.mcpAgentGrant))[0]?.authorizationKey).toBe(grants[0]?.authorizationKey);
+});
+
+test("tampered signed flow parameters fail before owner approval is stored", async () => {
+	const flow = await beginFlow();
+	const tampered = new URLSearchParams(flow.oauth_query);
+	tampered.set("code_challenge", randomBytes(32).toString("base64url"));
+	const profile = fixture.profiles[0];
+
+	if (!profile) throw new Error("Missing actor fixture");
+
+	const response = await ownerRequest("approve", { oauth_query: tampered.toString(), profileId: profile.id, scopes });
+
+	expect(response.status).toBe(400);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test.each([
+	{ requested: ["profile:update"] },
+	{ requested: ["profile:read", "profile:read"] },
+	{ requested: ["unrecognized:scope"] },
+])("owner approval cannot broaden or duplicate requested scopes: %j", async ({ requested }) => {
+	const flow = await beginFlow();
+
+	const response = await ownerRequest("approve", {
+		oauth_query: flow.oauth_query,
+		profileId: fixture.profiles[0]?.id,
+		scopes: requested,
+	});
+
+	expect(response.status).toBe(400);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test("a verified flow still requires the real owner session", async () => {
+	const flow = await beginFlow();
+	const noCookie = await ownerRequest("prepare", { oauth_query: flow.oauth_query }, ownerApp(), "");
+
+	expect(noCookie.status).toBe(401);
+	const another = await seed();
+	const wrongOwner = await ownerRequest("prepare", { oauth_query: flow.oauth_query }, ownerApp(), another.cookie);
+
+	expect(wrongOwner.status).toBe(403);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test("an authenticated hosted agent cannot approve another owner choice", async () => {
+	const { flow, tokens } = await approvedTokens();
+	const signed = await verifyToken(tokens.access_token);
+
+	const selectors = z
+		.object({
+			sub: z.uuid(),
+			client_id: z.string(),
+			sid: z.uuid(),
+			mcp_grant: z.uuid(),
+			scope: z.string(),
+		})
+		.parse(signed);
+
+	const principal = await resolveHostedAgentPrincipal(selectors, resource);
+
+	if (!principal) throw new Error("Missing authenticated agent fixture");
+
+	const response = await ownerRequest(
+		"approve",
+		{
+			oauth_query: flow.oauth_query,
+			profileId: fixture.profiles[1]?.id,
+			scopes,
+		},
+		ownerApp(principal.auth.agent, principal.auth.agentSession),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(1);
+});
+
+test("provider consent cannot mint a code without an approved actor choice", async () => {
+	const flow = await beginFlow();
+
+	const response = await auth.handler(
+		new Request(`${issuer}/oauth2/consent`, {
+			method: "POST",
+			headers: { cookie: fixture.cookie, "content-type": "application/json", origin: "https://auth.test" },
+			body: JSON.stringify({ oauth_query: flow.oauth_query, accept: true }),
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test("revoked approval blocks refresh and invalidates an already signed principal", async () => {
+	const { tokens } = await approvedTokens();
+	const signed = await verifyToken(tokens.access_token);
+	await db.update(s.mcpAgentGrant).set({ revokedAt: new Date() });
+	const response = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+
+	expect(response.status).toBe(403);
+
+	const selectors = z
+		.object({
+			sub: z.uuid(),
+			client_id: z.string(),
+			sid: z.uuid(),
+			mcp_grant: z.uuid(),
+			scope: z.string(),
+		})
+		.parse(signed);
+
+	expect(await resolveHostedAgentPrincipal(selectors, resource)).toBeNull();
+});
+
+test.each(["pkce", "resource"])("real code exchange rejects the wrong %s binding", async (changed) => {
+	const flow = await beginFlow();
+	const profile = fixture.profiles[0];
+
+	if (!profile) throw new Error("Missing actor fixture");
+
+	const code = await approve(flow, profile.id);
+
+	const response = await token({
+		grant_type: "authorization_code",
+		code,
+		redirect_uri: "https://client.test/callback",
+		code_verifier: changed === "pkce" ? randomBytes(32).toString("base64url") : flow.verifier,
+		resource: changed === "resource" ? "https://different.test/mcp" : resource,
+	});
+
+	expect(response.status).toBe(changed === "pkce" ? 401 : 400);
+	expect((await response.json()).access_token).toBeUndefined();
+});
+
+test("owner approval applies the provider's origin protection on server API calls", async () => {
+	const flow = await beginFlow();
+
+	const response = await ownerApp().request("https://auth.test/owner/approve", {
+		method: "POST",
+		headers: { cookie: fixture.cookie, "content-type": "application/json", origin: "https://untrusted.test" },
+		body: JSON.stringify({ oauth_query: flow.oauth_query, profileId: fixture.profiles[0]?.id, scopes }),
+	});
+
+	expect(response.status).toBe(403);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+async function revokeAuthority(kind: string) {
+	if (kind === "runtime") await db.update(s.agentAuth).set({ status: "revoked" });
+	else if (kind === "host") await db.update(s.agentHost).set({ status: "revoked" });
+	else if (kind === "owner") await db.update(s.user).set({ banned: true });
+	else if (kind === "client") await db.update(s.oauthClient).set({ disabled: true });
+	else if (kind === "resource") await db.update(s.oauthResource).set({ disabled: true });
+	else if (kind === "consent") await db.delete(s.oauthConsent);
+	else throw new Error("Unknown test revocation");
+}
+
+test.each(["runtime", "host", "owner", "client", "resource"])(
+	"owner approval rechecks current %s authority",
+	async (kind) => {
+		const flow = await beginFlow();
+		await revokeAuthority(kind);
+
+		const response = await ownerRequest("approve", {
+			oauth_query: flow.oauth_query,
+			profileId: fixture.profiles[0]?.id,
+			scopes,
+		});
+
+		expect(response.status).toBe(403);
+		expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+	},
+);
+
+test.each(["runtime", "host", "owner", "consent"])(
+	"a code minted before %s revocation cannot issue a hosted token afterwards",
+	async (kind) => {
+		const flow = await beginFlow();
+		const profile = fixture.profiles[0];
+
+		if (!profile) throw new Error("Missing actor fixture");
+
+		const code = await approve(flow, profile.id);
+		await revokeAuthority(kind);
+
+		const response = await token({
+			grant_type: "authorization_code",
+			code,
+			code_verifier: flow.verifier,
+			redirect_uri: "https://client.test/callback",
+		});
+
+		expect(response.status).toBe(403);
+		expect((await response.json()).access_token).toBeUndefined();
+	},
+);
+
+test("discovery excludes DCR and machine grants and client CRUD stays denied", async () => {
+	const metadata = await auth.handler(
+		new Request("https://auth.test/.well-known/oauth-authorization-server/api/auth"),
+	);
+
+	const discovery = await metadata.json();
+
+	expect(discovery.client_id_metadata_document_supported).toBe(true);
+	expect(discovery.registration_endpoint).toBeUndefined();
+	expect(discovery.grant_types_supported).toEqual(["authorization_code", "refresh_token"]);
+	expect(discovery.token_endpoint_auth_methods_supported).toContain("none");
+	expect(discovery.token_endpoint_auth_methods_supported).toContain("private_key_jwt");
+
+	const create = await auth.handler(
+		new Request(`${issuer}/oauth2/create-client`, {
+			method: "POST",
+			headers: { cookie: fixture.cookie, "content-type": "application/json", origin: "https://auth.test" },
+			body: JSON.stringify({ redirect_uris: ["https://client.test/callback"], token_endpoint_auth_method: "none" }),
+		}),
+	);
+
+	expect(create.status).toBe(401);
+});
+
+test("the composition refuses to initialize with an exposed raw-token endpoint", async () => {
+	const unsafe = betterAuth({
+		baseURL: "https://auth.test",
+		secret: "synthetic-unsafe-composition-test-secret-at-least-32-characters",
+		database: drizzleAdapter(db, { provider: "pg", schema: s }),
+		plugins: [
+			...createHostedOAuthPlugins({
+				issuer,
+				resource,
+				loginPage: "/login",
+				ownerApprovalPage: "/mcp/authorize",
+				consentPage: "/mcp/consent",
+			}),
+		],
+	});
+
+	await expect(unsafe.$context).rejects.toThrow("requires a disabled raw-token endpoint");
+});
+
+test("owner denial returns the provider's registered redirect without creating authority", async () => {
+	const flow = await beginFlow();
+	const response = await ownerRequest("deny", { oauth_query: flow.oauth_query });
+
+	expect(response.status).toBe(200);
+	const result = await response.json();
+	const redirect = new URL(result.url);
+
+	expect(redirect.origin + redirect.pathname).toBe("https://client.test/callback");
+	expect(redirect.searchParams.get("error")).toBe("access_denied");
+	expect(redirect.searchParams.get("code")).toBeNull();
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+	expect(await db.select().from(s.oauthConsent)).toHaveLength(0);
+});
+
+test("the owner cannot select another person's actor", async () => {
+	const flow = await beginFlow();
+	const other = await seed();
+
+	const response = await ownerRequest("approve", {
+		oauth_query: flow.oauth_query,
+		profileId: other.profiles[0]?.id,
+		scopes,
+	});
+
+	expect(response.status).toBe(404);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test("missing origin cannot approve a cookie-authenticated owner choice", async () => {
+	const flow = await beginFlow();
+
+	const response = await ownerApp().request("https://auth.test/owner/approve", {
+		method: "POST",
+		headers: { cookie: fixture.cookie, "content-type": "application/json" },
+		body: JSON.stringify({ oauth_query: flow.oauth_query, profileId: fixture.profiles[0]?.id, scopes }),
+	});
+
+	expect(response.status).toBe(403);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});

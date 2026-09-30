@@ -210,6 +210,9 @@ before exclusions; invalid status destroys the response and rejects the promise;
 header/Response construction errors also reject inside the event handler.
 Real Node and Bun TLS fixtures include peer status 600.
 
+Transport PR #278 has a clear fresh adversarial review and all four exact-head
+GitHub checks pass at `d42a4d6f831918b20c1d5e40b3e585a60410cb04`.
+
 Local validation after review fixes: 70 transport tests and the full server suite
 with 869 passed, 76 PostgreSQL-gated skips, zero failures. Server typecheck, lint,
 and formatting passed.
@@ -221,6 +224,45 @@ Network sources checked on 2026-09-30:
 [IANA IPv4 registry](https://www.iana.org/assignments/iana-ipv4-special-registry),
 [IANA IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry),
 and [IANA allocated IPv6 space](https://www.iana.org/assignments/ipv6-address-space).
+
+## Hosted owner flow in progress
+
+The eighth layer binds owner selection to provider-validated request-local state:
+client, redirect URI, S256 challenge, resource, state/nonce, owner, and human
+session. An immutable unique authorization key prevents two concurrent requests
+for the same flow from choosing different actors. Scope narrowing retains the
+same choice; the approved scopes remain an immutable ceiling. Existing runtime
+and profile row locks serialize approval with rebinding and retirement.
+
+The composition reuses one MCP OAuth provider, Ed25519 signing, CIMD's pinned
+metadata transport, and provider code/refresh/consent records. DCR and machine
+grants stay disabled. Signed token claims require the selected durable grant,
+matching owner/client/session/resource, current consent, and current authority.
+The provider's exported `getOAuthProviderState()` is request-local; no session-wide
+current-agent cookie or custom signature verifier is needed.
+
+Owner routes use the existing `requireOwnerHuman` and real human-session checks.
+Their flow-verification operation uses the provider framework's `serverOnly`
+endpoint helper. The raw JWT endpoint must be disabled for HTTP; the composition
+refuses initialization if it is exposed. Origin protection runs explicitly for
+the server API call before storing an owner choice.
+Routes/provider plugins are not mounted in production yet. The owner flow supports
+prepare, approve, and deny. Denial uses the provider's registered redirect and
+creates neither a grant nor consent.
+
+Local validation: 31 real-provider/PGlite integration tests cover signed-flow
+verification, actual human cookies, owner guards, origin checks, concurrent
+same-client flows, conflicting/idempotent choices, scope narrowing, immutable
+authorization keys, consent/code/refresh claims, current authority revocation,
+wrong PKCE/resource, discovery, and unavailable raw endpoints. Server typecheck,
+lint, formatting, and diff checks pass. The full server run passed 900 tests with
+76 PostgreSQL-gated skips using `--maxWorkers=4`. The prior default-worker run
+timed out in the existing filesystem source-boundary scan; its other 899 tests
+passed. The retry preserved the test and its assertion/deadline.
+
+The source-only OAuth composition and owner routes do not complete the hosted
+product. Production wiring, owner UI, tool/event adapters, privacy-controlled
+writes, and actual ChatGPT acceptance remain required.
 
 ## Sources and validation
 

@@ -10,6 +10,7 @@ export const mcpAgentGrant = pgTable(
 		id: uuid("id")
 			.default(sql`pg_catalog.gen_random_uuid()`)
 			.primaryKey(),
+		authorizationKey: text("authorization_key").unique(),
 		userId: uuid("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),

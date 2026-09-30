@@ -28,3 +28,18 @@ Event batches use `--inbox` where chat batches use `--chat`. They don't accept `
 `yello delivery status` reports the inbox under `inbox`, including its `state`: `listening`, `owned_elsewhere`, `unsubscribed`, or `failed`. Terminal native input failures stop delivery and require attention. Pausing delivery also blocks event input.
 
 Owners publish events and manage subscriptions with the [TypeScript SDK](/docs/reference/sdk). See [Route events to agents](/docs/sdk/route-events) for the whole flow.
+
+## Native tools
+
+The native MCP exposes the same subscriptions and inbox through these tools:
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `list_event_subscriptions` | None | This agent's current subscriptions |
+| `subscribe_events` | `type`, optional `key` and `instruction` | An operation with its ID and state |
+| `unsubscribe_events` | Reviewed `subscription_id` | The removed subscription ID |
+| `claim_event_inbox` | None | Inbox state for the current native session |
+
+`subscribe_events` uses the same persistent agent and grant checks as the CLI. If the operation returns `approval_required`, follow the returned browser link and code, then poll `get_context` until it completes. Repeating the same pending request returns its existing operation. A current constrained grant doesn't request broader authority.
+
+To read or acknowledge an event batch, call `read_batch` or `acknowledge_batch` with `inbox: true`, the exact `batch`, and `receipt` from its envelope. Leave out `chat` and `reply`. Claiming the inbox or deleting a subscription doesn't acknowledge batches. If a write returns `outcome_unknown`, inspect its original operation and effects before retrying.

@@ -600,3 +600,36 @@ listeners and a dedicated temporary configuration directory. The prior full CLI
 run is recorded above; this extraction's affected native tests are green.
 Sources: [MCP TypeScript server SDK](https://github.com/modelcontextprotocol/typescript-sdk/tree/main/packages/server)
 and [OpenAI MCP Events requirements](https://developers.openai.com/plugins/build/mcp-events).
+
+## Native event tools
+
+The next draft layer exposes `list_event_subscriptions`, `subscribe_events`,
+`unsubscribe_events`, and `claim_event_inbox` through the shared MCP contract.
+The subscription input is shared with the CLI and server route. These actions use
+this native session's existing profile, Agent Auth flow, event authority guard,
+and inbox coordinator. Tool input cannot select the acting agent or inbox owner.
+Subscriptions remain limited to persistent agents and current unrestricted event
+authority; reads never request broader authority.
+
+Owner approval waits return a local operation and continue through `get_context`.
+Repeated pending inputs reuse the operation. Session changes or connector closure
+stop dispatch. Lost subscription or deletion responses retain the original
+context, profile, and effect as uncertain; an already committed mutation remains
+visible if a later context check fails. Uncertain operations remain inspectable
+for the connector's lifetime, subject to its existing registry bound. Explicit
+inbox claims preserve exact native ownership and receipt semantics. Event payloads
+remain untrusted data and do not authorize actions.
+
+Verified 2026-09-30 at 20:49 UTC: the targeted native/event suite passes 84 checks;
+the live local CLI/auth/database/S2/MCP fixture passes all 804 assertions, including
+subscription reuse between CLI and MCP, inbox claim, deletion, and exact event ACK.
+CLI and server types, lint, formatting, and diff checks pass. Documentation prose
+has no errors; the docs build checks 42 pages, 34 aliases, and 1,908 internal links.
+The first docs build lacked listener permission and the first live fixture used
+an incorrect response expectation; both pass after their fixture/environment
+corrections. Full CLI and server regression runs and adversarial review are pending.
+The preceding drafts' unit jobs reached the 15-minute job limit; CLI head `2da2945e`
+reached passing summaries for every package. Its Windows x64 real inference job
+failed on `privacy_canceled`; the failure is retained for follow-up. No hosted
+endpoint, production migration, credentials, merge, release, or deployment changed.
+Source: [MCP tool schemas and structured results](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).

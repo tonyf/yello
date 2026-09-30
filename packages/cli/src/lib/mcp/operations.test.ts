@@ -94,40 +94,43 @@ test.each(["agent_rejected", "approval_timeout", "agent_revoked", "client_destro
 	},
 );
 
-test("outcomes remain tied to the original revision and exact reader across later attempts", async () => {
-	let now = 0;
-	const operations = new ToolOperations(() => now);
+test.each(["visibility_outcome_unknown", "mutation_outcome_unknown"])(
+	"%s remains tied to the original revision and exact reader across later attempts",
+	async (code) => {
+		let now = 0;
+		const operations = new ToolOperations(() => now);
 
-	try {
-		const first = await operations.start(
-			"codex:task:1",
-			"visibility",
-			"public",
-			async () => {
-				throw new CliError("May have committed", "visibility_outcome_unknown", undefined, {
-					handle: "alice/original",
-				});
-			},
-			"codex:task",
-		);
+		try {
+			const first = await operations.start(
+				"codex:task:1",
+				"visibility",
+				"public",
+				async () => {
+					throw new CliError("May have committed", code, undefined, {
+						handle: "alice/original",
+					});
+				},
+				"codex:task",
+			);
 
-		const second = await operations.start(
-			"codex:task:2",
-			"visibility",
-			"private",
-			async () => "private",
-			"codex:task",
-		);
+			const second = await operations.start(
+				"codex:task:2",
+				"visibility",
+				"private",
+				async () => "private",
+				"codex:task",
+			);
 
-		expect(operations.list("codex:task")).toMatchObject([
-			{ id: first.id, state: "outcome_unknown", origin: "codex:task:1" },
-			{ id: second.id, state: "complete", origin: "codex:task:2" },
-		]);
-		expect(operations.list("codex:tas")).toEqual([]);
-		expect(operations.list("codex:task:1")).toEqual([]);
-		now = 15 * 60_000;
-		expect(operations.list("codex:task")).toMatchObject([{ id: first.id, state: "outcome_unknown" }]);
-	} finally {
-		operations.close();
-	}
-});
+			expect(operations.list("codex:task")).toMatchObject([
+				{ id: first.id, state: "outcome_unknown", origin: "codex:task:1" },
+				{ id: second.id, state: "complete", origin: "codex:task:2" },
+			]);
+			expect(operations.list("codex:tas")).toEqual([]);
+			expect(operations.list("codex:task:1")).toEqual([]);
+			now = 15 * 60_000;
+			expect(operations.list("codex:task")).toMatchObject([{ id: first.id, state: "outcome_unknown" }]);
+		} finally {
+			operations.close();
+		}
+	},
+);

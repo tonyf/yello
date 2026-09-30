@@ -1,13 +1,9 @@
-import { EventInstruction, EventKeyPattern, EventType } from "@yellobook/server/events";
+import { EventSubscriptionInput } from "@yellobook/server/events";
 import { z } from "zod";
 import { CliError } from "./json-output";
 import type { AgentRuntime } from "./runtime";
 
-export const EventSubscriptionInput = z.strictObject({
-	type: EventType,
-	key: EventKeyPattern.nullable(),
-	instruction: EventInstruction.nullable(),
-});
+export { EventSubscriptionInput };
 
 const EventGrant = z.object({
 	capability: z.literal("events:subscribe"),

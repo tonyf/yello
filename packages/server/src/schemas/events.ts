@@ -1,12 +1,8 @@
 import { Position } from "@server/protocol/directional";
-import { EventInstruction, EventKeyPattern, EventSubscription, EventType, InboundEvent } from "@server/protocol/events";
+import { EventSubscription, EventSubscriptionInput, InboundEvent } from "@server/protocol/events";
 import { z } from "zod";
 
-export const SubscribeBody = z.strictObject({
-	type: EventType,
-	key: EventKeyPattern.nullable(),
-	instruction: EventInstruction.nullable(),
-});
+export const SubscribeBody = EventSubscriptionInput;
 
 export const SubscriptionParams = z.strictObject({ subscriptionId: z.uuid() });
 

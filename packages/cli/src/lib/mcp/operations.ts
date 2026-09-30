@@ -95,7 +95,10 @@ export class ToolOperations {
 			},
 			(error) => {
 				operation.state =
-					error instanceof CliError && error.code === "visibility_outcome_unknown" ? "outcome_unknown" : "failed";
+					error instanceof CliError &&
+					["visibility_outcome_unknown", "mutation_outcome_unknown"].includes(error.code)
+						? "outcome_unknown"
+						: "failed";
 				operation.error = toolError(error);
 
 				// Uncertain mutations remain inspectable for this process's lifetime, within the registry cap.

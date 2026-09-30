@@ -43,6 +43,12 @@ export const EventKeyPattern = z
 
 export const EventInstruction = z.string().trim().min(1).max(2000);
 
+export const EventSubscriptionInput = z.strictObject({
+	type: EventType,
+	key: EventKeyPattern.nullable(),
+	instruction: EventInstruction.nullable(),
+});
+
 /** CloudEvents-shaped: `id` is unique per `type`, the way CloudEvents scopes `id` to `source`. */
 export const InboundEvent = z.strictObject({
 	id: z.string().min(1).max(200),

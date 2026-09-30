@@ -4,6 +4,7 @@ import { FileAgentStorage } from "@/lib/agent-storage";
 import { localDeliveryRequest } from "@/lib/delivery/client";
 import { configureDelivery } from "@/lib/delivery/preferences";
 import { AgentSharing, readDirectorySharing, saveDirectorySharing } from "@/lib/directory-sharing";
+import { subscribeAgentEvents } from "@/lib/events";
 import { collectPeerBriefing } from "@/lib/hooks/peer-briefing";
 import { parseAgentHandle } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
@@ -108,6 +109,30 @@ export class AgentTools {
 					input,
 					{ chat: input.chat, inbox: input.inbox, batch: input.batch, receipt: input.receipt },
 					state,
+				),
+			),
+		),
+		list_event_subscriptions: action(toolInputs.list_event_subscriptions, (_input, binding) =>
+			this.withRuntime(binding, (runtime) => runtime.api.eventSubscriptions()),
+		),
+		subscribe_events: action(toolInputs.subscribe_events, (input, binding, _signal, state) =>
+			this.eventSubscription(input, binding, state),
+		),
+		unsubscribe_events: action(toolInputs.unsubscribe_events, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("unsubscribe_events", runtime, binding, input)
+					.remote((dispatch) => runtime.api.unsubscribeEvents(input.subscription_id, dispatch)),
+			),
+		),
+		claim_event_inbox: action(toolInputs.claim_event_inbox, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				this.dependencies.delivery(
+					"inbox.claim",
+					input,
+					runtime,
+					binding.context,
+					state.effects.track("claim_event_inbox", runtime, binding, input),
 				),
 			),
 		),
@@ -370,6 +395,41 @@ export class AgentTools {
 	}
 	private reader(binding: ToolBinding) {
 		return binding.operationReader ?? binding.context.key;
+	}
+	private async eventSubscription(input: Inputs<"subscribe_events">, binding: ToolBinding, state: CallState) {
+		const scope = this.scope(binding);
+
+		const operation = await this.operations.start(
+			scope,
+			"subscribe_events",
+			JSON.stringify(input),
+			(approval, signal) =>
+				requestScope.run(signal, async () => {
+					try {
+						return await this.withRuntime(
+							binding,
+							async (runtime) => {
+								if (this.scope(binding) !== scope)
+									throw new CliError("The selected identity changed before subscribing.", "session_changed");
+
+								return jsonData(
+									await state.effects
+										.track("subscribe_events", runtime, binding, input)
+										.remote((dispatch) => subscribeAgentEvents(runtime, input, dispatch)),
+								);
+							},
+							{ onApprovalRequired: approval },
+						);
+					} catch (error) {
+						throw state.effects.error(error);
+					}
+				}),
+			this.reader(binding),
+		);
+
+		state.operation = operation;
+
+		return operation;
 	}
 	private async visibility(input: Inputs<"set_visibility">, binding: ToolBinding, state: CallState) {
 		const scope = this.scope(binding);

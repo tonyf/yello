@@ -54,6 +54,20 @@ owner_file=""
 stage=""
 download_pid=""
 watchdog_pid=""
+# A PID can belong to a different process after a crash. Record the start time
+# in UTC, independent of the user's locale. Both supported systems expose lstart.
+process_started_at() {
+  started="$(LC_ALL=C TZ=UTC ps -p "$1" -o lstart= 2>/dev/null)" || return 1
+  [ -n "$started" ] || return 1
+  if [ "$os" = darwin ]; then
+    LC_ALL=C date -j -u -f '%a %b %e %T %Y' "$started" +%s 2>/dev/null
+  else
+    LC_ALL=C date -u -d "$started" +%s 2>/dev/null
+  fi
+}
+installer_started="$(process_started_at "$$")" || {
+  echo 'Yello: could not verify the runtime installer process identity.' >&2; exit 1
+}
 cleanup() {
   if [ -n "$watchdog_pid" ]; then kill "$watchdog_pid" 2>/dev/null || true; fi
   if [ -n "$download_pid" ]; then kill "$download_pid" 2>/dev/null || true; fi
@@ -69,7 +83,10 @@ while :; do
     owner_file="$(mktemp "$lock/owner.$$.XXXXXX" 2>/dev/null || true)"
     # An empty lock can be reclaimed while its creator is suspended. Only the
     # sole claimant may proceed after writing into a possibly replaced directory.
-    if [ -n "$owner_file" ] && [ "$(ls -A "$lock" 2>/dev/null)" = "${owner_file##*/}" ]; then break; fi
+    if [ -n "$owner_file" ]; then
+      printf 'v1:%s\n' "$installer_started" > "$owner_file"
+      if [ "$(ls -A "$lock" 2>/dev/null)" = "${owner_file##*/}" ]; then break; fi
+    fi
     if [ -n "$owner_file" ] && rm "$owner_file" 2>/dev/null; then rmdir "$lock" 2>/dev/null || true; fi
     owner_file=""
   fi
@@ -82,7 +99,24 @@ while :; do
     lock_pid="${owner_part%%.*}"
     case "$lock_pid" in
       ''|*[!0-9]*) ;;
-      *) if ! kill -0 "$lock_pid" 2>/dev/null; then
+      *) stale_owner=false
+         if ! kill -0 "$lock_pid" 2>/dev/null; then
+           stale_owner=true
+         elif current_started="$(process_started_at "$lock_pid")"; then
+           recorded_started="$(cat "$candidate" 2>/dev/null || true)"
+           case "$recorded_started" in
+             v1:*) if [ "$recorded_started" != "v1:$current_started" ]; then stale_owner=true; fi ;;
+             '')
+               # Previous releases wrote empty owner files. A process that
+               # started after the file was created cannot be its installer.
+               if [ "$os" = darwin ]; then created="$(stat -f %m "$candidate" 2>/dev/null || true)";
+               else created="$(stat -c %Y "$candidate" 2>/dev/null || true)"; fi
+               case "$created" in ''|*[!0-9]*) ;; *)
+                 if [ "$current_started" -gt "$created" ]; then stale_owner=true; fi ;;
+               esac ;;
+           esac
+         fi
+         if [ "$stale_owner" = true ]; then
            if rm "$candidate" 2>/dev/null; then rmdir "$lock" 2>/dev/null || true; fi
          fi ;;
     esac

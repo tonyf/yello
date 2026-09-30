@@ -7,8 +7,8 @@ The work starts from `main` at `860e86a2` and incorporates the native MCP work i
 PR #229. The current session-end and archive paths remain authoritative: ending
 an owned ephemeral session expires its runtime; archiving retires the owned
 runtime; persistent and borrowed identities keep their existing lifecycle.
-Existing event-router PRs #268 and #269 remain separate dependencies and are not
-modified by this stack.
+The PR audit below establishes which older work this stack already incorporates
+and which event dependencies still need integration and fixes.
 
 ## Review boundaries
 
@@ -57,6 +57,19 @@ acknowledgment. Native incoming batches retain exact read and ACK receipts. Ever
 new remote mutation records dispatch and completion under its original context;
 response loss never silently retries against a newly selected agent.
 
+On 2026-09-30 the owner chose the privacy boundary: MCP hosts local detector and
+inference machinery; Yello's server handles rule checks, hashing, and sharing.
+This decision was verified against the owner's message
+`Sentinel_977772f0ebec8191aee89130c27a419f` in the parent chat. Server-hosted PII
+inference is excluded. Content writes fail closed until the local detection path
+is connected and verified. Detection reports are client-originated data, not
+server policy or approval; the server remains authoritative for sharing, grants,
+and rule enforcement. The integration must bind a report to the exact outbound
+content and selected runtime, prevent tool callers from supplying substitute
+reports, and disclose which content/report fields leave the device. Detector
+unavailability, cancellation, malformed output, or binding changes must stop
+dispatch before content leaves the local MCP.
+
 ## MCP Events findings
 
 The new ChatGPT integration uses MCP 2.0 discovery, event catalogs, subscriptions,
@@ -73,18 +86,19 @@ Replacing native App Server, Desktop IPC, Claude Monitor, or pi delivery with
 webhooks would lose verified host identity and receipt semantics. This stack keeps
 those transports and does not advertise events it cannot safely deliver.
 
-Classic/web ChatGPT support requires an OAuth 2.1 protected resource server and an
-explicit privacy placement decision. The current native MCP relies on local
-credentials and PII detection. Moving those responsibilities to a hosted server
-would change the established boundary; this draft does not make that choice.
-Hosted OAuth and full event lifecycle acceptance remain outstanding.
+Classic/web ChatGPT support requires an OAuth 2.1 protected resource server and a
+verified path to the owner's local MCP detector. The native MCP already uses local
+credentials and PII detection. Hosted OAuth and full event lifecycle acceptance
+remain outstanding; no hosted endpoint may substitute server inference for the
+owner's chosen local boundary.
 
 ## Hosted implementation follow-up
 
 The owner authorized option A on 2026-09-30: implement hosted OAuth, MCP, and event
 plumbing in draft PRs with the current authorization policies. Keep outbound
-content blocked while choosing between Yello-hosted PII detection and a
-user-controlled local bridge. Deployment, publication, and real credential
+content blocked while the local MCP detection path is implemented and verified.
+The subsequent owner decision above supersedes the earlier choice between
+server inference and a local bridge. Deployment, publication, and real credential
 provisioning remain outside this task's authorization.
 
 The first hosted layer pins `@better-auth/mcp`, `@better-auth/oauth-provider`, and
@@ -158,7 +172,7 @@ prevents clearing or changing an existing revocation. A change requires a new
 grant ID. Ambiguous duplicate consent fails closed rather than selecting an
 arbitrary scope ceiling.
 Constrained grants remain denied until hosted calls invoke an argument evaluator;
-outbound content remains blocked pending the owner's privacy choice.
+outbound content remains blocked until the chosen local detection path is ready.
 
 The resolver joins the provider's text consent reference to the grant UUID using
 an explicit text conversion. Main's lifecycle triggers clear age deadlines on
@@ -172,7 +186,8 @@ The project continuation uses an isolated ignored checkout at
 copied from the original clone at exact HEAD `8f3705b6`, with tracked diff, status,
 and file hashes verified before editing; the original clone remains preserved.
 All existing PRs remain drafts. No merge, deployment, publication, real credentials,
-or production migration is authorized. The hosted privacy choice remains pending.
+or production migration is authorized. The owner subsequently chose local MCP
+PII inference with server rule enforcement, hashing, and sharing.
 
 Grant PR #277 is reviewed and all four exact-head checks pass at `2531128c`.
 Local validation: 47 grant tests; full server 799 passed, 76 PostgreSQL-gated
@@ -297,3 +312,72 @@ HTTP dispatch, capability scopes, definite authorization failures, uncertain swa
 mutations, and notification read/ACK separation. Real Codex native startup/MCP and
 Claude startup/resume tests use isolated homes and synthetic local providers.
 Gated release-artifact and hosted ChatGPT tests require separate acceptance.
+
+## Existing PR audit and consolidation
+
+Verified GitHub states, ancestry, selected diffs, and current inline reviews on
+2026-09-30. The paginated inventory contains 262 PRs (15 open and 247 closed).
+This is an integration audit, not fresh acceptance of their implementations.
+
+- [#229](https://github.com/tonyf/yello/pull/229) remains open and conflicts with
+  current main. Its exact head `de201213` is an ancestor of #271's `617fe57f`.
+  #271 adapts that implementation to main's session/archive lifecycle; keep
+  #271–#273 as the canonical local stack and do not import #229 again.
+- Merged [#220](https://github.com/tonyf/yello/pull/220) and
+  [#223](https://github.com/tonyf/yello/pull/223) already implement the selected
+  privacy split. Reuse the packaged local detector and exact-content report;
+  server normalization, HMAC, rules, grants, sharing, reveal, and revocation stay
+  authoritative. The report SHA256 binds text; it neither replaces the HMAC grant
+  identity nor attests that a client detected every entity. Preserve sender and
+  recipient raw-grant ownership from #18 and policy rechecks after remote waits
+  from #205. Do not restore older fail-open or regex paths.
+- Open [#268](https://github.com/tonyf/yello/pull/268) and
+  [#269](https://github.com/tonyf/yello/pull/269) are a separate server/SDK then
+  CLI stack, absent from #271–#273. Reuse their subscriptions, event routing, S2
+  inbox, fenced ownership, and native receipt machinery. Current #268 code already
+  serializes subscription limits; its older description saying otherwise is
+  stale. Current review concerns still include owner admission for instructed
+  routing, completed-event rerouting, immutable retry snapshots, revocation, and
+  retention. #269 still has ACK retry, pause/claim/shutdown, takeover, terminal
+  failure, and Monitor envelope concerns. Resolve inherited issues before treating
+  either layer as accepted.
+- #269 overlaps #271 in ten files, including native delivery, session manager,
+  stream, API, and skill. Its receipt schemas accept exactly one chat or inbox
+  selector and allow replies only for chats. Preserve this behavior when sharing
+  tool schemas and adapting receipts to AgentTools, including uncertain ACKs.
+- Closed unmerged #137/#138/#139/#141/#150/#151 are abandoned native-delivery
+  variants. Merged #152 selected native adapters and rejected the SQLite journal;
+  #198 requires native transports. Do not revive those discarded queues or hook
+  delivery. Optional open Hermes #222 overlaps thirteen #271 files and is outside
+  this integration's current scope.
+- #273's separate portable exporter preserves native hooks on tested Codex
+  0.155.1. #275–#279 remain separate hosted infrastructure; they do not yet mount or
+  validate a hosted product. Continue hosted work under the selected local PII
+  boundary. No PR closure, merge, branch deletion, deployment, or release follows
+  from this audit.
+
+Exact #279 head `afaef7e` has three successful CI checks and a cancelled unit job.
+The unit job hit its 15-minute deadline after passing CLI, server, SDK, and web,
+while running site tests. The downloaded log shows no assertion failure; this
+still is not a passing required check. Local test results remain separately
+recorded above.
+
+## Runtime installer ownership correction
+
+The ninth layer addresses the inherited
+[#229 PID-reuse finding](https://github.com/tonyf/yello/pull/229#discussion_r4064857531).
+Checking `kill -0` alone mistakes an unrelated process for a crashed installer
+when the OS reuses its PID. New owner files record the process's UTC start time.
+A different start time is reclaimable; matching live owners retain their locks
+regardless of age. Existing empty owner files are reclaimable when the current
+process started after the file's creation. Failed process inspection does not
+authorize reclaiming a live owner. Exact unique filenames continue to protect
+successor locks against competing cleanup.
+
+The implementation uses the supported BSD/Linux `ps -o lstart=` field and the
+platform's native date/stat forms. Sources: [Apple ps manual source](https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/ps.1)
+and [Linux ps manual](https://man7.org/linux/man-pages/man1/ps.1.html).
+Local tests first reproduced both new-format and legacy PID-reuse failures, then
+passed after the fix. Runtime, wrapper, portable export, and pinned-manifest
+suites pass 23 tests with one release-artifact gate; typecheck, lint, formatting,
+and shell syntax pass. No network source is changed and no release is cut.

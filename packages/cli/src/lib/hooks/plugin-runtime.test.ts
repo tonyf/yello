@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -7,7 +7,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { privacyTarget } from "@/lib/privacy/platform";
 import { CLI_VERSION } from "@/lib/version";
 
-async function fixture(corrupt = false, releaseArchive?: string, staleLock: "none" | "dead" | "empty" = "none") {
+async function fixture(
+	corrupt = false,
+	releaseArchive?: string,
+	staleLock: "none" | "dead" | "empty" | "reused" | "legacy-reused" | "live" = "none",
+) {
 	const root = mkdtempSync(join(tmpdir(), "yello plugin runtime "));
 	const plugin = join(root, "plugin");
 	const stage = join(root, "stage");
@@ -30,11 +34,31 @@ async function fixture(corrupt = false, releaseArchive?: string, staleLock: "non
 	const digest = new Bun.CryptoHasher("sha256").update(await Bun.file(archive).arrayBuffer()).digest("hex");
 	writeFileSync(join(plugin, "runtime/SHA256SUMS"), `${digest}  ${artifact}\n`);
 
+	let liveOwner: string | undefined;
+
 	if (staleLock !== "none") {
 		const lock = join(root, "cache", `${version}-${privacyTarget()}-${digest}.lock`);
 		mkdirSync(lock, { recursive: true });
 
 		if (staleLock === "dead") writeFileSync(join(lock, "owner.999999999.stale"), "");
+
+		if (["reused", "legacy-reused", "live"].includes(staleLock)) {
+			const owner = join(lock, `owner.${process.pid}.stale`);
+
+			const started = Bun.spawnSync(["ps", "-p", String(process.pid), "-o", "lstart="], {
+				env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+			});
+
+			expect(started.exitCode).toBe(0);
+			const epoch = Date.parse(`${started.stdout.toString().trim()} UTC`) / 1000;
+
+			expect(Number.isFinite(epoch)).toBe(true);
+			writeFileSync(owner, staleLock === "legacy-reused" ? "" : `v1:${staleLock === "live" ? epoch : 1}\n`);
+
+			if (staleLock === "legacy-reused") utimesSync(owner, 1, 1);
+
+			if (staleLock === "live") liveOwner = owner;
+		}
 	}
 
 	let downloads = 0;
@@ -58,9 +82,16 @@ async function fixture(corrupt = false, releaseArchive?: string, staleLock: "non
 		YELLO_DOWNLOAD_BASE_URL: `http://127.0.0.1:${server.port}`,
 	};
 
-	const launch = async () => {
+	const launch = async (fastWait = false) => {
+		const bin = join(root, "fast-wait");
+
+		if (fastWait) {
+			mkdirSync(bin, { recursive: true });
+			writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexec /bin/sleep 0.001\n", { mode: 0o755 });
+		}
+
 		const process = Bun.spawn(["/bin/sh", join(plugin, "scripts/yello"), "mcp", "argument with spaces"], {
-			env: environment,
+			env: { ...environment, ...(fastWait && { PATH: `${bin}:${environment.PATH}` }) },
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -76,6 +107,9 @@ async function fixture(corrupt = false, releaseArchive?: string, staleLock: "non
 
 	return {
 		launch,
+		releaseOwner() {
+			if (liveOwner) unlinkSync(liveOwner);
+		},
 		async useWget(stall = true) {
 			const bin = join(root, "bin");
 			mkdirSync(bin);
@@ -165,6 +199,38 @@ test.each(["none", "dead", "empty"] as const)(
 	},
 	15000,
 );
+
+test.each(["reused", "legacy-reused"] as const)(
+	"a live reused PID does not strand the %s installer lock",
+	async (lock) => {
+		const f = await fixture(false, undefined, lock);
+
+		try {
+			const result = await f.launch(true);
+			expect(result.exitCode, result.stderr).toBe(0);
+			expect(result.stdout).toBe("mcp\nargument with spaces\n");
+			expect(f.downloads()).toBe(1);
+		} finally {
+			f.close();
+		}
+	},
+);
+
+test("a live installer with the same start identity retains its lock", async () => {
+	const f = await fixture(false, undefined, "live");
+
+	try {
+		const waiting = f.launch();
+		await Bun.sleep(200);
+		expect(f.downloads()).toBe(0);
+		f.releaseOwner();
+		const result = await waiting;
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(f.downloads()).toBe(1);
+	} finally {
+		f.close();
+	}
+});
 
 test("wget has one attempt and a total deadline that releases the install lock", async () => {
 	const f = await fixture();

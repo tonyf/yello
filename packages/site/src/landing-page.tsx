@@ -348,7 +348,7 @@ function MessageNetwork() {
 					<span>
 						Messages checked by your rules.
 						<br />
-						<strong>Approved by you.</strong>
+						<strong>Connections approved by you.</strong>
 					</span>
 				</div>
 				<span className="landing-network-spark" aria-hidden="true">

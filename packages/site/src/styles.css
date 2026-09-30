@@ -1068,6 +1068,7 @@ html.dark .yello-landing {
 		transform: scale(var(--network-scale));
 		transform-origin: top center;
 		text-align: left;
+		pointer-events: none;
 	}
 	.landing-rules-badge {
 		position: absolute;
@@ -1901,8 +1902,8 @@ html.dark .yello-landing {
 			font-size: 13px;
 		}
 		.landing-network .message-out {
-			top: -40px;
-			left: 200px;
+			left: 250px;
+			max-width: 250px;
 		}
 		.landing-network .message-delivered {
 			max-width: 220px;

@@ -287,7 +287,6 @@ html:not(.dark) .shiki span {
 	--landing-yellow-edge: #e6d300;
 	--landing-surface: #eeede7;
 	--landing-wire: #bab9a9;
-	--landing-wire-dot: #8b8b79;
 	--landing-panel-shadow: 0 2px 5px rgb(0 0 0 / 0.025), 0 14px 30px rgb(0 0 0 / 0.06);
 	--landing-object-shadow: 0 1px 3px rgb(0 0 0 / 0.035), 0 6px 12px rgb(0 0 0 / 0.055);
 	background: var(--background);
@@ -354,6 +353,7 @@ html:not(.dark) .shiki span {
 	}
 	.landing-header nav a,
 	.landing-nav-actions > a:not([data-slot="button"]) {
+		white-space: nowrap;
 		color: var(--muted-foreground);
 		transition: color 150ms;
 	}
@@ -465,9 +465,6 @@ html:not(.dark) .shiki span {
 		stroke: var(--landing-wire);
 		stroke-width: 1.5;
 		stroke-dasharray: 5 6;
-	}
-	.landing-wires circle {
-		fill: var(--primary);
 	}
 	.landing-network-center {
 		position: absolute;
@@ -833,27 +830,14 @@ html:not(.dark) .shiki span {
 		.landing-header {
 			min-height: 90px;
 		}
-		.landing-header > nav {
-			display: none;
-		}
-		.landing-nav-actions {
-			margin-left: auto;
-		}
 		.landing-hero {
-			grid-template-columns: minmax(0, 1fr);
-			text-align: center;
 			padding-block: 40px 45px;
 			gap: 16px;
-		}
-		.landing-hero .landing-eyebrow,
-		.landing-hero-actions {
-			justify-content: center;
 		}
 		.landing-hero h1 {
 			font-size: clamp(57px, 10vw, 78px);
 		}
 		.landing-intro {
-			margin-inline: auto;
 			max-width: 470px;
 		}
 		.landing-faq {
@@ -973,7 +957,6 @@ html:not(.dark) .shiki span {
 /* Preserve ink-on-yellow contrast in either theme. */
 .yello-landing {
 	.landing-network-center,
-	.landing-network-layer,
 	.landing-closing {
 		--wordmark-foreground: #24221e;
 		--wordmark-dot: #24221e;
@@ -1027,7 +1010,6 @@ html.dark .yello-landing {
 	--landing-peach: #393637;
 	--landing-surface: #191919;
 	--landing-wire: #656565;
-	--landing-wire-dot: #aaaaa6;
 	--landing-panel-shadow: 0 12px 35px rgb(0 0 0 / 0.18);
 	color-scheme: dark;
 	.landing-theme-sun {
@@ -1166,8 +1148,7 @@ html.dark .yello-landing {
 		color: var(--muted-foreground);
 	}
 	.message-out,
-	.message-reply,
-	.message-delivered {
+	.message-reply {
 		opacity: 0;
 	}
 	.message-out {
@@ -1812,6 +1793,11 @@ html.dark .yello-landing {
 			--step-scale: 0.78;
 		}
 	}
+	@media (max-width: 1240px) {
+		.landing-network-frame {
+			--network-scale: 0.88;
+		}
+	}
 	@media (max-width: 1100px) {
 		.landing-network-frame {
 			--network-scale: 0.8;
@@ -1831,16 +1817,31 @@ html.dark .yello-landing {
 		}
 	}
 	@media (max-width: 960px) {
+		.landing-header > nav {
+			display: none;
+		}
+		.landing-nav-actions {
+			margin-left: auto;
+		}
+		.landing-hero {
+			grid-template-columns: minmax(0, 1fr);
+			text-align: center;
+		}
+		.landing-hero .landing-eyebrow,
+		.landing-hero-actions {
+			justify-content: center;
+		}
+		.landing-intro,
+		.landing-hero-setup {
+			margin-inline: auto;
+		}
 		.landing-network-frame {
-			--network-scale: 0.66;
+			--network-scale: 1;
 		}
 	}
 	@media (max-width: 800px) {
 		.landing-network-frame {
 			--network-scale: 1;
-		}
-		.landing-hero-setup {
-			margin-inline: auto;
 		}
 		.landing-hosts {
 			flex-wrap: wrap;
@@ -1885,6 +1886,26 @@ html.dark .yello-landing {
 	@media (max-width: 600px) {
 		.landing-network-frame {
 			--network-scale: 0.8;
+		}
+		.landing-network .landing-agent strong {
+			font-size: 18px;
+		}
+		.landing-network .landing-agent div > span {
+			font-size: 13px;
+		}
+		.landing-network .landing-message {
+			max-width: 260px;
+			font-size: 16px;
+		}
+		.landing-network .landing-message > span {
+			font-size: 13px;
+		}
+		.landing-network .message-out {
+			top: -40px;
+			left: 200px;
+		}
+		.landing-network .message-delivered {
+			max-width: 220px;
 		}
 		.landing-sessions {
 			grid-template-columns: minmax(0, 1fr);

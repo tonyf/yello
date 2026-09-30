@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { AgentAuthClient } from "@auth/agent";
 import { subscribeAgentEvents } from "./events";
 import { CliError } from "./json-output";
@@ -70,14 +70,36 @@ test("invalid subscription input and ephemeral agents never request approval", a
 	}
 });
 
-for (const grants of [[], [{ capability: "events:subscribe", status: "active", expires_at: "2020-01-01T00:00:00Z" }]]) {
-	test(`missing or expired event grants request renewal (${JSON.stringify(grants)})`, async () => {
-		const { runtime, calls } = fixture({ grants });
+test("missing or server-filtered expired event grants request renewal", async () => {
+	const { runtime, calls } = fixture();
 
-		await subscribeAgentEvents(runtime, input);
-		expect(calls).toEqual({ status: 1, authority: 0, approvals: 1, subscriptions: 1 });
+	await subscribeAgentEvents(runtime, input);
+	expect(calls).toEqual({ status: 1, authority: 0, approvals: 1, subscriptions: 1 });
+});
+
+test("an ahead client clock defers a server-active constrained summary to the fresh guard", async () => {
+	const now = Date.now();
+	const clock = spyOn(Date, "now").mockReturnValue(now + 120_000);
+
+	const { runtime, calls } = fixture({
+		grants: [
+			{
+				capability: "events:subscribe",
+				status: "active",
+				expires_at: new Date(now + 60_000).toISOString(),
+				constraints: { type: { eq: "gmail" } },
+			},
+		],
+		authorityError: new CliError("Denied", "event_authority_unavailable", 403),
 	});
-}
+
+	try {
+		await expect(subscribeAgentEvents(runtime, input)).rejects.toMatchObject({ code: "event_authority_unavailable" });
+		expect(calls).toEqual({ status: 1, authority: 1, approvals: 0, subscriptions: 0 });
+	} finally {
+		clock.mockRestore();
+	}
+});
 
 for (const constraints of [undefined, null, {}, { type: { eq: "gmail" } }, "malformed"]) {
 	test(`a current summary defers to server authority (${JSON.stringify(constraints)})`, async () => {

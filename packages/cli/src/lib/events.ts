@@ -12,7 +12,6 @@ export const EventSubscriptionInput = z.strictObject({
 const EventGrant = z.object({
 	capability: z.literal("events:subscribe"),
 	status: z.literal("active"),
-	expires_at: z.string().nullable().optional(),
 });
 
 /** Validate known product limits before asking the owner to renew event authority. */
@@ -33,9 +32,8 @@ export async function subscribeAgentEvents(
 	runtime.assertCurrent();
 	const grants = status.agent_capability_grants.map((grant) => EventGrant.safeParse(grant));
 
-	const current = grants.some(
-		(grant) => grant.success && (grant.data.expires_at == null || Date.parse(grant.data.expires_at) > Date.now()),
-	);
+	// The provider filters expiration using its clock; the local clock can be ahead.
+	const current = grants.some((grant) => grant.success);
 
 	// Agent Auth summarizes one grant per capability. A newer constrained grant can
 	// hide an older unrestricted grant; the fresh server guard evaluates all rows.

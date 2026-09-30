@@ -191,9 +191,10 @@ response body. CIMD uses only HTTPS GET/HEAD with its own pinned-provider metada
 validation and cache rules. HTTP 304 is retained for conditional revalidation.
 
 The pinned core address classifier is reused and supplemented with IANA's
-remaining special-purpose ranges, including the dummy IPv6 prefix and protocol
-assignments. IPv4 and IPv6 block lists are separate: Node/Bun normalize mapped
-IPv6 ranges against IPv4, so a shared list would also reject ordinary public IPv4.
+remaining special-purpose ranges. IPv6 must first belong to IANA's currently
+allocated global-unicast range, `2000::/3`; other reserved IPv6 space is refused.
+IPv4 and IPv6 block lists are separate: Node/Bun normalize mapped IPv6 ranges
+against IPv4, so a shared list would also reject ordinary public IPv4.
 Core 1.7.1 is promoted from development to runtime dependency without version drift.
 
 Real Node and Bun TLS tests use synthetic certificates and an adapter that routes
@@ -202,16 +203,24 @@ verifies the production connection options before redirecting them; production
 has no configurable CA, DNS policy, or connection override through tool arguments.
 The layer does not activate provider plugins, routes, callbacks, or credentials.
 
-Local validation: 65 transport tests, 119 combined hosted foundation tests,
-and the full server suite with 864 passed, 76 PostgreSQL-gated skips, zero
-failures. Server typecheck, lint, and formatting passed.
+Adversarial review found that reserved IPv6 space outside global unicast could
+pass the pinned classifier and that an invalid peer status could throw from the
+response event handler. Both are addressed: allocated IPv6 space is checked
+before exclusions; invalid status destroys the response and rejects the promise;
+header/Response construction errors also reject inside the event handler.
+Real Node and Bun TLS fixtures include peer status 600.
+
+Local validation after review fixes: 70 transport tests and the full server suite
+with 869 passed, 76 PostgreSQL-gated skips, zero failures. Server typecheck, lint,
+and formatting passed.
 
 Network sources checked on 2026-09-30:
 [Better Auth CIMD transport contract](https://better-auth.com/docs/plugins/cimd),
 [Node HTTPS](https://nodejs.org/api/https.html),
 [Bun HTTPS](https://bun.sh/reference/node/https/request),
 [IANA IPv4 registry](https://www.iana.org/assignments/iana-ipv4-special-registry),
-and [IANA IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry).
+[IANA IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry),
+and [IANA allocated IPv6 space](https://www.iana.org/assignments/ipv6-address-space).
 
 ## Sources and validation
 

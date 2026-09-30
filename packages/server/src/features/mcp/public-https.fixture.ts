@@ -48,6 +48,12 @@ export async function probePublicHttpsRuntime(keyPath: string, certificatePath: 
 			return;
 		}
 
+		if (incoming.url === "/invalid-status") {
+			response.writeHead(600).end();
+
+			return;
+		}
+
 		response.setHeader("content-type", "application/json");
 		// SAFETY: this HTTPS server accepts requests only after establishing a TLSSocket.
 		response.end(
@@ -165,6 +171,10 @@ export async function probePublicHttpsRuntime(keyPath: string, certificatePath: 
 		assert.equal(unchanged.status, 304);
 		assert.equal(await unchanged.text(), "");
 		assert.equal(unchanged.headers.get("etag"), '"synthetic"');
+		await assert.rejects(
+			transport(new Request("https://transport.test/invalid-status"), limits),
+			/public_https_invalid_status/,
+		);
 
 		return {
 			exactBytes: true,
@@ -178,6 +188,7 @@ export async function probePublicHttpsRuntime(keyPath: string, certificatePath: 
 			upgradeRejected: true,
 			cacheValidationPreserved: true,
 			untrustedCertificateRejected: true,
+			invalidPeerStatusRejected: true,
 		};
 	} finally {
 		server.closeAllConnections();

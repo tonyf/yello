@@ -44,6 +44,10 @@ test.each([
 	"2620:4f:8000::1",
 	"3fff::1",
 	"5f00::1",
+	"4000::1",
+	"8000::1",
+	"fe00::1",
+	"0100:0000:0000:0002::1",
 	"not-an-ip",
 ])("refuses special-use address %s", (address) => {
 	expect(isPublicHttpsAddress(address)).toBe(false);
@@ -80,6 +84,10 @@ test.each([
 	[
 		{ address: "2001:4860:4860::8888", family: 6 },
 		{ address: "fc00::1", family: 6 },
+	],
+	[
+		{ address: "2001:4860:4860::8888", family: 6 },
+		{ address: "4000::1", family: 6 },
 	],
 	[{ address: "8.8.8.8", family: 6 }],
 	[{ address: "public.test", family: 0 }],
@@ -240,6 +248,7 @@ test("Node uses pinned IP, original TLS identity, exact bytes, bounded response,
 		upgradeRejected: true,
 		cacheValidationPreserved: true,
 		untrustedCertificateRejected: true,
+		invalidPeerStatusRejected: true,
 	});
 });
 
@@ -259,5 +268,6 @@ test("the production Bun runtime enforces the same real TLS boundary", () => {
 		upgradeRejected: true,
 		cacheValidationPreserved: true,
 		untrustedCertificateRejected: true,
+		invalidPeerStatusRejected: true,
 	});
 });

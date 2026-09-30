@@ -23,14 +23,17 @@ const limitsSchema = z.object({
 
 const specialAddresses = { ipv4: new BlockList(), ipv6: new BlockList() };
 
+// IANA currently allocates global IPv6 unicast only within 2000::/3.
+const globalIpv6 = new BlockList();
+
+globalIpv6.addSubnet("2000::", 3, "ipv6");
+
 // The pinned provider already rejects private/reserved ranges. These remaining
 // IANA special-purpose assignments must also be refused at this network boundary.
 for (const [address, prefix, family] of [
 	["192.31.196.0", 24, "ipv4"],
 	["192.52.193.0", 24, "ipv4"],
 	["192.175.48.0", 24, "ipv4"],
-	["::ffff:0:0", 96, "ipv6"],
-	["100:0:0:1::", 64, "ipv6"],
 	["2001::", 23, "ipv6"],
 	["2002::", 16, "ipv6"],
 	["2620:4f:8000::", 48, "ipv6"],
@@ -42,6 +45,7 @@ export function isPublicHttpsAddress(address: string): boolean {
 
 	return (
 		family !== 0 &&
+		(family === 4 || globalIpv6.check(address, "ipv6")) &&
 		isPublicRoutableHost(address) &&
 		!specialAddresses[family === 4 ? "ipv4" : "ipv6"].check(address, family === 4 ? "ipv4" : "ipv6")
 	);
@@ -171,7 +175,14 @@ export function createPublicHttpsTransport(dependencies?: Partial<TransportDepen
 			// Do not replace this with a validated hostname passed to global fetch.
 			return await new Promise<Response>((fulfilled, rejected) => {
 				const outgoing = request(options, (response) => {
-					const status = response.statusCode ?? 500;
+					const status = response.statusCode;
+
+					if (status === undefined || !Number.isInteger(status) || status < 200 || status > 599) {
+						response.destroy();
+						rejected(new TypeError("public_https_invalid_status"));
+
+						return;
+					}
 
 					if (status >= 300 && status < 400 && status !== 304) {
 						response.destroy();
@@ -200,12 +211,16 @@ export function createPublicHttpsTransport(dependencies?: Partial<TransportDepen
 					response.once("end", () => {
 						const forbiddenBody = input.method === "HEAD" || [204, 205, 304].includes(status);
 
-						fulfilled(
-							new Response(forbiddenBody ? null : Buffer.concat(chunks), {
-								status,
-								headers: headersFrom(response),
-							}),
-						);
+						try {
+							fulfilled(
+								new Response(forbiddenBody ? null : Buffer.concat(chunks), {
+									status,
+									headers: headersFrom(response),
+								}),
+							);
+						} catch (error) {
+							rejected(error);
+						}
 					});
 				});
 

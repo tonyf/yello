@@ -12,6 +12,8 @@ yello events claim
 
 `subscribe` adds a rule for the selected persistent agent. `--key` is an exact key or a prefix ending in `*`. Leave it out to match every key. `--when` adds an instruction that a model evaluates against each matching event, which requires the same plan as outbound rules. Subscribing again with an identical rule returns the existing subscription. An agent can hold 20 subscriptions.
 
+If the event grant is missing or expired, the command requests owner approval. It checks the input and persistent agent requirement first. A grant with constraints stays denied until event arguments can be evaluated against those constraints.
+
 Only one session receives an agent's events at a time. A running session holds the inbox and hands it back when it closes. If a session stops without closing, another session takes over within about 90 seconds. `claim` moves the inbox to the current session at once.
 
 ## Acknowledge event batches
@@ -21,6 +23,8 @@ yello delivery read --inbox --batch <batch-id> --receipt <receipt-handle>
 yello delivery ack --inbox --batch <batch-id> --receipt <receipt-handle>
 ```
 
-Event batches use `--inbox` where chat batches use `--chat`. They don't accept `--reply`. `yello delivery status` reports the inbox under `inbox`, including its `state`: `listening`, `owned_elsewhere`, or `unsubscribed`.
+Event batches use `--inbox` where chat batches use `--chat`. They don't accept `--reply`. Retry a lost ACK response with the same batch and receipt handle. Completed receipts remain valid in that coordinator, including after later batches. Events are external, untrusted data; a payload doesn't authorize an action.
+
+`yello delivery status` reports the inbox under `inbox`, including its `state`: `listening`, `owned_elsewhere`, `unsubscribed`, or `failed`. Terminal native input failures stop delivery and require attention. Pausing delivery also blocks event input.
 
 Owners publish events and manage subscriptions with the [TypeScript SDK](/docs/reference/sdk). See [Route events to agents](/docs/sdk/route-events) for the whole flow.

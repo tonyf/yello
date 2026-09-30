@@ -50,9 +50,9 @@ for (const message of await pollGmail()) {
 }
 ```
 
-Each agent receives an event at most once. Publishing the same `id` and `type` again is harmless, so retrying after a timeout is safe. Payloads are limited to 32 KiB of JSON.
+Retry the same `id` and `type` with the exact original event and target. Yello preserves the original candidate subscriptions and terminal routing decisions for ten days. An append whose acknowledgment was lost can create repeated stream records with the same delivery ID; the running coordinator filters those IDs. This doesn't guarantee exactly one presentation across session restarts. Payloads are limited to 32 KiB of JSON.
 
-`deliveries` lists the agents that received the event. Subscriptions whose instruction couldn't be evaluated appear in `unevaluated`. Retry the event to evaluate the ones marked `unavailable` again. To deliver to one subscription without matching, pass its `subscriptionId` next to the event.
+`deliveries` lists the agents with confirmed inbox appends. Subscriptions whose instruction couldn't be evaluated appear in `unevaluated`. Retry the same event to evaluate undecided original subscriptions marked `unavailable` or `uncertain` again. Completed decisions stay fixed, and new subscriptions aren't added to that event. To deliver to one subscription without model matching, pass its `subscriptionId` next to the event. Current ownership and event authority still apply.
 
 ## Manage subscriptions
 

@@ -13,8 +13,11 @@ const generation = "30000000-0000-4000-8000-000000000001";
 
 const lifetimes: AbortController[] = [];
 
-afterEach(() => {
+const tasks: Promise<void>[] = [];
+
+afterEach(async () => {
 	while (lifetimes.length) lifetimes.pop()?.abort();
+	await Promise.allSettled(tasks.splice(0));
 });
 
 function entry(position: number, deliveryId: string = randomUUID()): InboxEntry {
@@ -72,7 +75,13 @@ function fakeServer(records: InboxEntry[], owner: { ownerId: string; context: st
 			state.fencingToken = randomUUID();
 			state.leaseLapsed = false;
 
-			return { ownerId: input.ownerId, context: input.context, fencingToken: state.fencingToken, generation };
+			return {
+				ownerId: input.ownerId,
+				context: input.context,
+				fencingToken: state.fencingToken,
+				generation,
+				ackPosition: String(state.ackPosition),
+			};
 		},
 		checkInbox: async (input) => {
 			state.checks++;
@@ -109,7 +118,7 @@ function fakeServer(records: InboxEntry[], owner: { ownerId: string; context: st
 	return { api, state, takeOver };
 }
 
-type AdapterBehavior = { ready?: () => boolean; reject?: () => boolean };
+type AdapterBehavior = { ready?: () => boolean; reject?: () => boolean; terminal?: boolean };
 
 function lane(api: InboxApi, options: { presentable?: () => boolean } & AdapterBehavior = {}) {
 	const presented: Extract<NativePresentation, { kind: "event" }>[] = [];
@@ -126,7 +135,10 @@ function lane(api: InboxApi, options: { presentable?: () => boolean } & AdapterB
 			calls.submit++;
 
 			if (options.reject?.())
-				return { kind: "rejected", failure: new DeliveryFailure("Busy.", "codex_unavailable", "retry") };
+				return {
+					kind: "rejected",
+					failure: new DeliveryFailure("Unavailable.", "codex_unavailable", options.terminal ? "stop" : "retry"),
+				};
 			await call?.beforeWrite?.();
 
 			if (presentation.kind === "event") presented.push(presentation);
@@ -155,9 +167,10 @@ function lane(api: InboxApi, options: { presentable?: () => boolean } & AdapterB
 
 	const lifetime = new AbortController();
 	lifetimes.push(lifetime);
-	void inbox.run(lifetime.signal);
+	const task = inbox.run(lifetime.signal);
+	tasks.push(task);
 
-	return { inbox, presented, calls };
+	return { inbox, presented, calls, task, lifetime };
 }
 
 async function until(condition: () => boolean) {
@@ -322,4 +335,133 @@ test("reports an agent without subscriptions as unsubscribed", async () => {
 
 	await new Promise((resolve) => setTimeout(resolve, 50));
 	expect(inbox.status()).toMatchObject({ state: "unsubscribed", lastError: null });
+});
+
+test("completed ACK receipts survive response loss and later batches", async () => {
+	const records = [entry(0)];
+	const { api, state } = fakeServer(records);
+	const { inbox, presented } = lane(api);
+	await until(() => presented.length === 1);
+	const first = presented[0]!;
+	await inbox.ack(first.batchId, first.receipt);
+	records.push(entry(1));
+	inbox.activity();
+	await until(() => presented.length === 2);
+	await inbox.ack(presented[1]!.batchId, presented[1]!.receipt);
+	expect(await inbox.ack(first.batchId, first.receipt)).toEqual({ acknowledged: true });
+	expect(state.acks).toEqual(["1", "2"]);
+	await expect(inbox.ack(first.batchId, "wrong")).rejects.toMatchObject({ code: "invalid_receipt_handle" });
+});
+
+test("a lost server ACK response retries the same cursor before caching completion", async () => {
+	const { api, state } = fakeServer([entry(0)]);
+	let lost = false;
+
+	const { inbox, presented } = lane({
+		...api,
+		ackInbox: async (input) => {
+			const result = await api.ackInbox(input);
+
+			if (!lost) {
+				lost = true;
+				throw new TypeError("ACK response lost");
+			}
+
+			return result;
+		},
+	});
+
+	await until(() => presented.length === 1);
+	const batch = presented[0]!;
+	await expect(inbox.ack(batch.batchId, batch.receipt)).rejects.toThrow("ACK response lost");
+	expect(await inbox.ack(batch.batchId, batch.receipt)).toEqual({ acknowledged: true });
+	expect(await inbox.ack(batch.batchId, batch.receipt)).toEqual({ acknowledged: true });
+	expect(state.acks).toEqual(["1", "1"]);
+});
+
+test("uses the claim cursor when another session ACKs after inspection", async () => {
+	const { api, state } = fakeServer([entry(0), entry(1), entry(2)]);
+
+	const { presented } = lane({
+		...api,
+		claimInbox: async (input) => {
+			state.ackPosition = 2;
+
+			return api.claimInbox(input);
+		},
+	});
+
+	await until(() => presented.length === 1);
+	expect(presented[0]!.events.map((event) => event.payload)).toEqual(['{"position":2}']);
+});
+
+test("an explicit claim reports an ownership race instead of success", async () => {
+	const { api } = fakeServer([], { ownerId: randomUUID(), context: "elsewhere" });
+
+	const { inbox } = lane({
+		...api,
+		claimInbox: async () => {
+			throw new CliError("Changed", "ownership_changed", 409);
+		},
+	});
+
+	await until(() => inbox.status().state === "owned_elsewhere");
+	await expect(inbox.claim()).rejects.toMatchObject({ code: "ownership_changed" });
+});
+
+test("releases a claim that arrives after shutdown", async () => {
+	const { api, state } = fakeServer([]);
+	const claimed = Promise.withResolvers<Awaited<ReturnType<InboxApi["claimInbox"]>>>();
+	let input: Parameters<InboxApi["claimInbox"]>[0] | undefined;
+
+	const { inbox, task } = lane({
+		...api,
+		claimInbox: async (value) => {
+			input = value;
+
+			return claimed.promise;
+		},
+	});
+
+	await until(() => Boolean(input));
+	await inbox.release();
+	claimed.resolve(await api.claimInbox(input!));
+	await task;
+	expect(state.released).toBe(1);
+	expect(state.owner).toBeNull();
+});
+
+test("rechecks pause after the final remote ownership check before native input", async () => {
+	const { api } = fakeServer([entry(0)]);
+	let checks = 0;
+	let paused = false;
+
+	const { inbox, calls, presented } = lane(
+		{
+			...api,
+			checkInbox: async (input, signal) => {
+				const result = await api.checkInbox(input, signal);
+
+				if (++checks === 2) paused = true;
+
+				return result;
+			},
+		},
+		{ presentable: () => !paused },
+	);
+
+	await until(() => checks === 2);
+	await Bun.sleep(30);
+	expect(calls.submit).toBe(1);
+	expect(presented).toEqual([]);
+	expect(inbox.status().pending?.attempts).toBe(0);
+});
+
+test("a terminal native failure stops retries and releases ownership", async () => {
+	const { api, state } = fakeServer([entry(0)]);
+	const { inbox, calls, task } = lane(api, { reject: () => true, terminal: true });
+	await task;
+	expect(calls.submit).toBe(1);
+	expect(state.released).toBe(1);
+	expect(inbox.status()).toMatchObject({ state: "failed", needsAttention: true, lastError: "codex_unavailable" });
 });

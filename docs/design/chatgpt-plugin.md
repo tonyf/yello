@@ -447,3 +447,36 @@ and seat tests pass all 72; their event-cleanup mocks now return promises like t
 production API. SDK tests pass 14 with four live-server gates; SDK examples typecheck.
 Server typecheck, lint, formatting, and migration history checks pass. Hosted MCP
 events, real S2 provider acceptance, and CLI event reconciliation are still pending.
+
+At exact draft #282 head `8010f6a1`, the second adversarial review found no
+remaining substantive issue. All four GitHub checks completed successfully,
+including the live-server CLI E2E job, on 2026-09-30 at 18:24 UTC. This verifies
+the draft branch's checks; real S2 provider acceptance remains separate.
+
+## CLI event consolidation
+
+The next layer incorporates #269's exact head `8d85ea29` through a local Git
+merge and preserves the current native MCP runtime. #269 remains open. Event
+receipt schemas retain exactly one chat or inbox selector, with replies limited
+to chat batches. MCP uncertain-write receipts now retain the inbox selector too.
+
+The inbox lane uses the ownership claim's atomic ACK cursor, reports explicit
+takeover races, and releases claims that return after shutdown. It serializes
+ACKs and retains completed receipts in bounded coordinator memory so response
+loss and later batches do not invalidate a retry. It does not add a durable local
+queue or promise one presentation across session restarts. Native input checks
+current ownership, session identity, and pause state after remote waits and before
+writing. Terminal native failures stop the session and release ownership. Monitor
+frames preserve the external, untrusted-event instructions within their byte cap.
+
+Subscription preflight validates input and the persistent-agent requirement
+before requesting approval. Missing or expired grants request renewal; current
+constrained or malformed grants stay denied. Selection changes during status or
+approval waits prevent subscription dispatch.
+
+Verified 2026-09-30 at 18:36 UTC: the full CLI suite passes 1,063 tests with 21
+environment gates. Inbox lane regressions pass all 18 tests; Monitor and MCP
+receipt/effect tests pass all 25. CLI types, lint, formatting, and standalone build
+pass. Documentation lint reports no errors, and the build verifies 42 canonical
+pages, 34 aliases, and 1,907 links. Shared hosted/native tool contracts, hosted MCP
+tools/events, owner UI, and hosted privacy-path acceptance remain pending.

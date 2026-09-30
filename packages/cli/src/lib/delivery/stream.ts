@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
+import { EVENT_INSTRUCTIONS } from "./envelope";
 import { DeliveryFailure } from "./errors";
 import type { NativeCallOptions, NativePresentation, PresentationResult } from "./offer";
 
@@ -297,7 +298,7 @@ export class DeliveryStream {
 	}
 
 	private eventFrame(presentation: Extract<NativePresentation, { kind: "event" }>) {
-		const header = `YELLO events batch=${presentation.batchId} receipt=${presentation.receipt} events=${presentation.events.length}`;
+		const header = `YELLO events batch=${presentation.batchId} receipt=${presentation.receipt} events=${presentation.events.length}\n${EVENT_INSTRUCTIONS}`;
 		const ack = `ack: acknowledge_batch(inbox: true, batch, receipt) or ${presentation.ack}`;
 
 		const events = presentation.events.map(({ at, type, key, instruction, payload }) =>

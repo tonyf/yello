@@ -1,12 +1,12 @@
-import { EventInstruction, EventKeyPattern, EventType } from "@yellobook/server/events";
 import { define } from "gunshi";
 import { z } from "zod";
 import { defineGroup } from "@/commands/group";
 import { localDeliveryRequest } from "@/lib/delivery/client";
+import { subscribeAgentEvents } from "@/lib/events";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
 import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
-const subscribe = define({
+export const subscribeCommand = define({
 	name: "subscribe",
 	description: "Receive events your owner publishes with this type, optionally narrowed by key or instruction",
 	args: {
@@ -20,33 +20,11 @@ const subscribe = define({
 	},
 	run: ({ values }) =>
 		withAgentRuntime(async (runtime) => {
-			const input = z
-				.strictObject({
-					type: EventType,
-					key: EventKeyPattern.nullable(),
-					instruction: EventInstruction.nullable(),
-				})
-				.safeParse({ type: values.type, key: values.key ?? null, instruction: values.when ?? null });
-
-			if (!input.success)
-				throw new CliError(input.error.issues[0]?.message ?? "Invalid subscription.", "invalid_arguments");
-
-			// Agents registered before event subscriptions lack the grant; ask the owner to approve it.
-			const status = await runtime.auth.agentStatus(runtime.authAgentId);
-
-			if (
-				!status.agent_capability_grants.some(
-					(grant) => grant.capability === "events:subscribe" && grant.status === "active",
-				)
-			)
-				await runtime.auth.requestCapability({
-					agentId: runtime.authAgentId,
-					capabilities: ["events:subscribe"],
-					reason: "Subscribe this Yello agent to events its owner publishes",
-				});
-
-			runtime.assertCurrent();
-			const subscription = await runtime.api.subscribeEvents(input.data);
+			const subscription = await subscribeAgentEvents(runtime, {
+				type: values.type,
+				key: values.key ?? null,
+				instruction: values.when ?? null,
+			});
 
 			if (!values.pretty) return printSuccess("events.subscribe", subscription, runtimeMeta(runtime));
 			console.log(`Subscribed ${subscription.id} to ${subscription.type} ${subscription.key ?? "(any key)"}.`);
@@ -95,5 +73,5 @@ const claim = define({
 export default defineGroup({
 	name: "events",
 	description: "Subscribe this agent to events its owner publishes through the Yello SDK",
-	commands: [subscribe, subscriptions, unsubscribe, claim],
+	commands: [subscribeCommand, subscriptions, unsubscribe, claim],
 });

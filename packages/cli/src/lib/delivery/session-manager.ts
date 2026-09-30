@@ -130,6 +130,7 @@ export class SessionDeliveryManager {
 			present: (run) => this.native.schedule("inbox", run),
 			presentable: () => this.nativeReady && !this.preference.paused,
 			assertCurrent: () => this.assertCurrent(),
+			fatal: this.fail.bind(this),
 			readSliceMs: options.readSliceMs,
 			sweepMs: options.sweepMs,
 		});
@@ -1407,8 +1408,8 @@ export class SessionDeliveryManager {
 	}
 
 	async close() {
-		await this.inbox.release();
 		this.lifetime.abort();
+		await this.inbox.release();
 		this.stopWatchingNative();
 
 		for (const child of this.children.values()) this.retire(child);

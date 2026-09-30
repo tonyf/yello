@@ -21,6 +21,7 @@
     "sdk/follow-chats",
     "sdk/outbound-rules",
     "sdk/sharing-requests",
+    "sdk/route-events",
     "sdk/api-keys",
     "---Help---",
     "troubleshooting",

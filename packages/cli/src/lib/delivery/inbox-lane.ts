@@ -3,7 +3,7 @@ import type { InboxEntry } from "@yellobook/server/events";
 import type { YelloApi } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
 import { EVENT_INSTRUCTIONS } from "./envelope";
-import { DeliveryFailure } from "./errors";
+import { classifyLifecycleFailure, DeliveryFailure } from "./errors";
 import { clockDeadline, type LifecycleClock } from "./lifecycle-types";
 import type { NativeAdapter } from "./offer";
 import { WakeSignal } from "./wake-signal";
@@ -36,6 +36,8 @@ export type InboxLaneOptions = {
 	/** Native input is ready and the session has not paused delivery. */
 	presentable(): boolean;
 	assertCurrent(): void;
+	/** Stop the surrounding session when native input or its identity is no longer usable. */
+	fatal?(error: Error): void;
 	readSliceMs?: number;
 	sweepMs?: number;
 };
@@ -67,6 +69,10 @@ export class InboxLane {
 	private readonly wake = new WakeSignal();
 	private readonly ownerId = randomUUID();
 	private readonly seen = new Set<string>();
+	private readonly completed = new Map<string, string>();
+	private acknowledgments: Promise<void> = Promise.resolve();
+	private closed = false;
+	private lifetime?: AbortSignal;
 	private owner?: Owner;
 	private position = "0";
 	private state: "unsubscribed" | "owned_elsewhere" | "listening" | "failed" = "unsubscribed";
@@ -105,22 +111,53 @@ export class InboxLane {
 	}
 
 	async run(signal: AbortSignal) {
-		while (!signal.aborted) {
-			try {
-				await this.step(signal);
-				this.failures = 0;
-			} catch (error) {
-				if (signal.aborted) break;
-				this.failures++;
-				this.fail(error instanceof CliError ? error.code : "inbox_unavailable");
-				this.nextAt = this.options.clock.now() + backoff(this.failures);
+		this.lifetime = signal;
+
+		try {
+			while (!signal.aborted && !this.closed) {
+				try {
+					await this.step(signal);
+					this.failures = 0;
+				} catch (error) {
+					if (signal.aborted || !this.retryFailure(error)) break;
+				}
+
+				if (!signal.aborted && !this.closed) await this.wake.wait(this.options.clock, this.nextAt, signal);
 			}
-
-			await this.wake.wait(this.options.clock, this.nextAt, signal);
+		} finally {
+			await this.release();
 		}
+	}
 
-		this.takeover?.reject(new CliError("Session delivery closed.", "delivery_suspended"));
-		this.takeover = undefined;
+	// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Loop exception boundary records retryable failures after terminal classification.
+	private retryFailure(error: unknown) {
+		if (this.stopOnFailure(error)) return false;
+		this.failures++;
+		this.fail(error instanceof CliError ? error.code : "inbox_unavailable");
+		this.nextAt = this.options.clock.now() + backoff(this.failures);
+
+		return true;
+	}
+
+	// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Central transport exception boundary classifies native failures.
+	private stopOnFailure(error: unknown) {
+		if (!(error instanceof Error)) return false;
+
+		if (classifyLifecycleFailure(error, "present", this.options.clock.now()).disposition !== "stop") return false;
+		this.state = "failed";
+		this.lastError = error instanceof CliError ? error.code : "presentation_failed";
+		this.closed = true;
+		this.options.fatal?.(error);
+		this.readAbort?.abort();
+		this.wake.wake();
+
+		return true;
+	}
+
+	private assertActive() {
+		this.options.assertCurrent();
+
+		if (this.closed || this.lifetime?.aborted) throw new CliError("Session delivery closed.", "delivery_suspended");
 	}
 
 	/** Records a failure; losing ownership detaches, so the lane stops presenting and claims again later. */
@@ -181,22 +218,22 @@ export class InboxLane {
 	}
 
 	private async attach(takeover: boolean) {
-		this.options.assertCurrent();
+		this.assertActive();
 		let inbox: Awaited<ReturnType<InboxApi["inspectInbox"]>>;
 
 		try {
 			inbox = await this.options.api.inspectInbox();
 		} catch (error) {
-			if (error instanceof CliError && error.code === "inbox_not_found") {
-				this.state = "unsubscribed";
+			if (!(error instanceof CliError && error.code === "inbox_not_found")) throw error;
+			this.state = "unsubscribed";
 
-				return;
-			}
+			if (takeover) throw error;
 
-			throw error;
+			return;
 		}
 
 		const previous = inbox.owner;
+		this.assertActive();
 		// Only a takeover or this context's own earlier claim names the current owner; otherwise the server
 		// grants the claim when the inbox is unowned or the owner's lease lapsed.
 		const resume = takeover || previous?.context === this.options.contextKey;
@@ -212,19 +249,35 @@ export class InboxLane {
 			if (!(error instanceof CliError && error.code === "ownership_changed")) throw error;
 			this.state = "owned_elsewhere";
 
+			if (takeover) throw error;
+
 			return;
 		}
 
+		await this.guardClaim(claimed);
 		this.owner = { ownerId: claimed.ownerId, fencingToken: claimed.fencingToken, generation: claimed.generation };
 		this.lastHeartbeat = this.options.clock.now();
-		// A rotation between inspecting and claiming restarts positions, and the server reset the cursor with it.
-		this.position = claimed.generation === inbox.generation ? inbox.ackPosition : "0";
+		// The claim's atomic cursor includes ACKs or generation changes after the advisory inspection.
+		this.position = claimed.ackPosition;
 		this.batch = undefined;
 		this.state = "listening";
 	}
 
+	private async guardClaim(claimed: Owner) {
+		try {
+			this.assertActive();
+		} catch (error) {
+			// A late claim still belongs to this lane; release its exact token, falling back to lease expiry on failure.
+			await this.options.api
+				.releaseInbox({ ownerId: claimed.ownerId, fencingToken: claimed.fencingToken })
+				.catch(() => {});
+			throw error;
+		}
+	}
+
 	/** Explicit takeover from another session, served by the loop between steps. */
 	async claim() {
+		this.assertActive();
 		this.takeover ??= Promise.withResolvers();
 		const { promise } = this.takeover;
 		this.readAbort?.abort();
@@ -236,6 +289,11 @@ export class InboxLane {
 
 	/** Hands the inbox back on a clean close, so the next session claims it without waiting out the lease. */
 	async release() {
+		this.closed = true;
+		this.readAbort?.abort();
+		this.takeover?.reject(new CliError("Session delivery closed.", "delivery_suspended"));
+		this.takeover = undefined;
+		this.wake.wake();
 		const owner = this.owner;
 
 		if (!owner) return;
@@ -340,14 +398,16 @@ export class InboxLane {
 			.present(async () => {
 				presented = await this.present(batch);
 			})
-			.catch((error) => this.fail(error instanceof CliError ? error.code : "presentation_failed"))
+			.catch((error) => {
+				if (!this.stopOnFailure(error)) this.fail(error instanceof CliError ? error.code : "presentation_failed");
+			})
 			.finally(() => {
 				this.presenting = false;
 
 				if (presented) {
 					this.presentFailures = 0;
 					this.lastError = undefined;
-				} else {
+				} else if (!this.closed) {
 					// Not ready, rejected, or fenced: wait before trying again rather than spinning.
 					this.presentFailures++;
 					this.presentRetryAt = this.options.clock.now() + backoff(this.presentFailures);
@@ -372,15 +432,17 @@ export class InboxLane {
 		if (!(await this.options.adapter.ready(undefined, options))) return false;
 
 		const check = async () => {
-			this.options.assertCurrent();
+			this.assertActive();
 			await this.options.api.checkInbox(
 				{ ownerId: owner.ownerId, fencingToken: owner.fencingToken },
 				options.signal,
 			);
 
 			this.lastHeartbeat = this.options.clock.now();
+			this.assertActive();
 
-			if (this.batch !== batch) throw new CliError("The event batch changed.", "delivery_suspended");
+			if (this.batch !== batch || this.owner !== owner || !this.options.presentable())
+				throw new CliError("Event delivery paused or its batch changed.", "delivery_suspended");
 		};
 
 		await check();
@@ -400,7 +462,11 @@ export class InboxLane {
 			event: record.event,
 		}));
 
+		let restored = false;
+
 		const restore = () => {
+			if (restored) return;
+			restored = true;
 			batch.attempts = Math.max(0, batch.attempts - 1);
 			batch.lastAttempt = previousAttempt;
 			batch.presented = batch.attempts > 0;
@@ -456,9 +522,27 @@ export class InboxLane {
 		return this.batch;
 	}
 
-	async ack(batch: string, handle: string) {
+	ack(batch: string, handle: string) {
+		const run = this.acknowledgments.then(() => this.acknowledgeReceipt(batch, handle));
+		this.acknowledgments = run.then(
+			() => {},
+			() => {},
+		);
+
+		return run;
+	}
+
+	private async acknowledgeReceipt(batch: string, handle: string) {
+		this.assertActive();
+
+		if (this.completed.get(batch) === handle) return { acknowledged: true };
+
+		if (this.completed.size >= 10000)
+			throw new CliError("Restart this coordinator before acknowledging more event batches.", "receipt_capacity");
+
 		try {
 			await this.acknowledge(this.read(batch, handle));
+			this.completed.set(batch, handle);
 		} catch (error) {
 			if (error instanceof CliError && FENCED.includes(error.code)) this.fail(error.code);
 			throw error;
@@ -478,6 +562,9 @@ export class InboxLane {
 			generation: owner.generation,
 			nextPosition: batch.end,
 		});
+
+		// A takeover or close during the ACK must not resurrect the previous local batch or cursor.
+		if (this.owner !== owner || this.batch !== batch) return;
 
 		for (const entry of batch.entries) this.seen.add(entry.record.deliveryId);
 
@@ -506,7 +593,7 @@ export class InboxLane {
 						attempts: this.batch.attempts,
 					}
 				: null,
-			needsAttention: this.batch?.attempts === 3,
+			needsAttention: this.state === "failed" || this.batch?.attempts === 3,
 			lastError: this.lastError ?? null,
 		};
 	}

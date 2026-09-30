@@ -106,7 +106,7 @@ export class AgentTools {
 					binding,
 					"ack",
 					input,
-					{ chat: input.chat, batch: input.batch, receipt: input.receipt },
+					{ chat: input.chat, inbox: input.inbox, batch: input.batch, receipt: input.receipt },
 					state,
 				),
 			),
@@ -552,7 +552,7 @@ export class AgentTools {
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Exception boundary after a coordinator write may have committed.
 function uncertainWrite(error: unknown, receipt: WriteReceipt) {
 	return new CliError(
-		"Delivery outcome unknown. Inspect this chat before retrying. Preserve the exact original request or batch receipt and content. A frozen writer requires reviewed recovery; do not replace this operation automatically.",
+		"Delivery outcome unknown. Inspect delivery before retrying. Preserve the exact original chat or inbox selector, request or batch receipt, and content. A frozen writer requires reviewed recovery; do not replace this operation automatically.",
 		"delivery_outcome_unknown",
 		undefined,
 		{ ...receipt, cause: error instanceof CliError ? { code: error.code, details: error.details } : undefined },

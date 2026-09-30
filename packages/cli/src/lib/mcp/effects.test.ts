@@ -13,6 +13,7 @@ import type { AgentRuntime } from "@/lib/runtime";
 import { FileStateStorage } from "@/lib/state-storage";
 import { codexBinding } from "./binding";
 import type { ToolName } from "./contract";
+import type { ToolArguments } from "./result";
 import { AgentTools } from "./tools";
 
 const originalConfig = process.env.YELLO_CONFIG_DIR;
@@ -123,7 +124,7 @@ function fixture(
 		runtime,
 		tools,
 		writes: () => writes,
-		call: (name: ToolName, input: Record<string, string>) =>
+		call: (name: ToolName, input: ToolArguments) =>
 			tools.call(name, input, { signal: new AbortController().signal, meta: { threadId: "original" } }),
 	};
 }
@@ -187,6 +188,14 @@ test("a created chat remains visible when the subsequent message is rejected", a
 				cause: { code: "sharing_required" },
 			},
 		},
+	});
+});
+
+test("an interrupted inbox ACK retains its full receipt selector", async () => {
+	const f = fixture("local");
+	expect(await f.call("acknowledge_batch", { inbox: true, batch: "events-1", receipt: "receipt-1" })).toMatchObject({
+		ok: false,
+		error: { code: "delivery_outcome_unknown", details: { inbox: true, batch: "events-1", receipt: "receipt-1" } },
 	});
 });
 

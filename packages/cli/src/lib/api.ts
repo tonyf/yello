@@ -500,8 +500,13 @@ export class YelloApi {
 		);
 	}
 
-	async subscribeEvents(input: { type: string; key: string | null; instruction: string | null }) {
-		return parseResponse(await this.rpc.inbox.subscriptions.$post({ json: input }, this.options("events:subscribe")));
+	async subscribeEvents(
+		input: { type: string; key: string | null; instruction: string | null },
+		onDispatch?: () => void,
+	) {
+		return parseResponse(
+			await this.rpc.inbox.subscriptions.$post({ json: input }, this.options("events:subscribe", onDispatch)),
+		);
 	}
 
 	async eventSubscriptions() {

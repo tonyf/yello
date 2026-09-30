@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { db, type DbTransaction } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import {
 	agentAuth,
 	agentCapabilityGrant,
@@ -121,8 +122,8 @@ export async function capturePublication(userId: string, input: PublishInput) {
 					userId,
 					eventType: input.event.type,
 					eventId: input.event.id,
-					input: normalized,
-					routing: await snapshotRouting(tx, userId, input),
+					input: toJsonb(normalized),
+					routing: toJsonb(await snapshotRouting(tx, userId, input)),
 				})
 				.onConflictDoNothing();
 		const [row] = await tx.select().from(eventPublication).where(identity).for("update");

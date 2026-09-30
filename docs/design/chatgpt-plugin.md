@@ -514,3 +514,36 @@ fence record. Types, lint, formatting, and the E2E's standalone build pass; the
 configured full CLI regression rerun is still running. Native PostgreSQL adapter
 and concurrency checks are recorded above; remote S2 and hosted host acceptance
 remain separate. Source: [Agent Auth documentation](https://better-auth.com/docs/plugins/agent-auth).
+
+The configured full CLI rerun subsequently passed 1,070 tests with 21 environment
+gates in 395.85 seconds. Adversarial review continues on a provider renewal case:
+an active constrained grant discovered during renewal may be auto-approved from
+the host budget. Its disposition remains open; the current draft is not declared
+complete. GitHub's CLI E2E and build pass on `c38e926f`; a macOS x64 privacy job
+failed and is being inspected.
+
+## Shared MCP tool contract
+
+The next draft layer moves the existing native schemas, annotations, descriptions,
+and wire-result encoding into pure server package exports. Native MCP reuses that
+registration with its trusted host context, version, instructions, and Claude-only
+Monitor tool. Receipt schemas retain the current chat-or-inbox selector and
+chat-only atomic reply rule. These exports import no auth or database machinery;
+adapters continue to own identity, authorization, privacy, effects, and delivery.
+
+Modern HTTP fixtures exercise MCP `2026-07-28` discovery and tool calls against
+the same registration. They reject forged acting identity, ambiguous or missing
+receipt selectors, and inbox replies before dispatch, and verify normalized inputs
+and consistent text/structured results. Outbound hosted content remains blocked
+with `hosted_content_requires_local_detection`, reflecting the selected local
+privacy boundary. This layer does not enable hosted tools or production routes.
+
+Verified 2026-09-30 at 19:25 UTC: all 90 native MCP/inbox/runner tests pass, and
+modern HTTP plus hosted-grant tests pass all 57. Full server passes 964 with 83
+environment gates, plus four site-routing checks. CLI and server types, lint,
+formatting, diff checks, and standalone CLI build pass. The first native fixture
+run was blocked by sandbox listener permissions; it passes with authorized local
+listeners and a dedicated temporary configuration directory. The prior full CLI
+run is recorded above; this extraction's affected native tests are green.
+Sources: [MCP TypeScript server SDK](https://github.com/modelcontextprotocol/typescript-sdk/tree/main/packages/server)
+and [OpenAI MCP Events requirements](https://developers.openai.com/plugins/build/mcp-events).

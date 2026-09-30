@@ -246,7 +246,7 @@ test("a hosted agent passes existing capability checks and cannot enter owner ad
 	expect((await app.request("/read")).status).toBe(200);
 	expect((await app.request("/publish")).status).toBe(403);
 	expect((await app.request("/owner")).status).toBe(403);
-	expect(() => requireHostedContentWrites()).toThrow("hosted_content_blocked_pending_privacy_choice");
+	expect(() => requireHostedContentWrites()).toThrow("hosted_content_requires_local_detection");
 });
 
 async function token(overrides: Record<string, unknown> = {}) {

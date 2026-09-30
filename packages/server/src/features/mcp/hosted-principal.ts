@@ -53,7 +53,7 @@ export function createHostedResourceHandler(
 	);
 }
 
-/** Removed only after the owner chooses and approves the hosted privacy boundary. */
+/** Removed only after the owner's local MCP detection path is connected and verified. */
 export function requireHostedContentWrites(): never {
-	throw new Error("hosted_content_blocked_pending_privacy_choice");
+	throw new Error("hosted_content_requires_local_detection");
 }

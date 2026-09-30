@@ -1,8 +1,6 @@
 import { z } from "zod";
 
-export const ToolArguments = z.record(z.string(), z.json());
-
-export type ToolArguments = z.infer<typeof ToolArguments>;
+export { ToolArguments } from "@yellobook/server/mcp-tools";
 
 export const ToolData = z.json();
 

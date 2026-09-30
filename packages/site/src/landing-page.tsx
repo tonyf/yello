@@ -142,10 +142,13 @@ export function LandingPage() {
 								<p>
 									If the rollback fails, call Sam at <mark>(415) 555-0137</mark>. He wrote the migration.
 								</p>
-								<span>Matched your rule: phone numbers need your approval</span>
+								<span>
+									Matched your rule: phone numbers need your approval. Once you approve, the agent sends it
+									again.
+								</span>
 								<div>
-									<span className="landing-held-approve">Approve and send</span>
-									<span className="landing-held-decline">Decline</span>
+									<span className="landing-held-approve">Approve</span>
+									<span className="landing-held-decline">Deny</span>
 								</div>
 							</div>
 						</div>

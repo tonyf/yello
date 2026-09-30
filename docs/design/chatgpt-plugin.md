@@ -692,3 +692,21 @@ filesystem privacy audit's five-second budget; the isolated audit and complete
 rerun pass without code changes. Hosted descriptions explicitly identify the
 blocked content tools and native receipt boundary. Draft submission, adversarial
 review, and CI follow-up are the next checks.
+
+The hosted review found four concrete gaps: profile re-selection after OAuth,
+stale authority while the SDK read a delayed request body, loss of a known created
+resource ID after committed cancellation, and a name update racing owner promotion
+to persistent. The shared auth guard now preserves an established profile ID.
+The actual tool callback revalidates signed expiry, current grants and consent,
+the copied original scope ceiling, and exact profile/runtime binding. Self-update
+SQL retains owner/runtime binding and accepts name-bearing writes only while the
+profile is ephemeral. Committed effects also retain the successful result.
+
+Verified 2026-09-30 at 21:45 UTC on `a68368f0`: all 30 hosted acceptance tests pass
+against native PostgreSQL; full server passes 994 with 83 environment gates plus
+four routing checks. The live native fixture passes 804 assertions in 98.55 seconds;
+CLI/server types, server lint, formatting, and diff checks pass. Fresh adversarial
+review is clear and independently verifies all four former failures and the current
+30 cases using SQL, signed JWTs, and the installed SDK. Draft PR #286 remains open;
+CI on the revised code is being followed. The targeted Windows retry on CLI event
+head `2da2945e` now passes all eight privacy platforms. No production state changed.

@@ -38,3 +38,5 @@ export * from "./legal";
 export * from "./billing-closure";
 
 export * from "./analytics";
+
+export * from "./oauth";

@@ -98,6 +98,24 @@ layer requires additive OAuth/JWKS tables, owner consent, grant-bound acting
 identity, and revocation checks. Existing Agent Auth identities and grants remain
 authoritative.
 
+The next layer adds only the eight models required by the pinned OAuth/JWT
+plugins and their migration. Provider-owned client, resource, consent, token,
+assertion-replay, and signing-key records are separate from Agent Auth. The schema
+retains owner/session foreign keys, resource identifiers, expiration and revocation
+fields, and durable assertion uniqueness. Assertion and signing-key IDs are text;
+they must not be constrained to Yello's UUID runtime IDs. Session deletion clears
+the OAuth session reference, while owner/client deletion cascades dependent grants.
+These database effects alone do not validate authorization: the hosted resource
+must reject missing or expired sessions and recheck the owner-approved runtime
+binding, client, consent, and capability grants on every request and delivery.
+
+This storage layer does not add a production auth plugin, route, owner consent,
+credential, or hosted identity grant. Apply the migration before activating a
+future provider; the provider seeds resource records during initialization. Tests
+apply the complete migration chain to isolated PGlite and exercise the actual
+Better Auth Drizzle adapter, resource discovery, signing-key generation, principal
+and resource persistence, revocation, deletion isolation, and assertion replay.
+
 Current official requirements verified on 2026-09-30:
 
 - [OAuth authentication](https://developers.openai.com/plugins/build/auth):

@@ -54,18 +54,34 @@ owner_file=""
 stage=""
 download_pid=""
 watchdog_pid=""
-# A PID can belong to a different process after a crash. Record the start time
-# in UTC, independent of the user's locale. Both supported systems expose lstart.
-process_started_at() {
+# A PID can belong to a different process after a crash. Linux exposes exact
+# boot/start identities without procps or GNU date (also works with BusyBox).
+process_identity() {
+  if [ "$os" = linux ]; then
+    process_stat="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+    start_ticks="$(printf '%s\n' "$process_stat" | sed 's/.*) //' | awk '{print $20}')"
+    boot_id="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" || return 1
+    case "$start_ticks" in ''|*[!0-9]*) return 1 ;; esac
+    case "$boot_id" in ''|*[!0-9a-f-]*) return 1 ;; esac
+    printf 'v2:%s:%s\n' "$boot_id" "$start_ticks"
+    return
+  fi
   started="$(LC_ALL=C TZ=UTC ps -p "$1" -o lstart= 2>/dev/null)" || return 1
   [ -n "$started" ] || return 1
-  if [ "$os" = darwin ]; then
-    LC_ALL=C date -j -u -f '%a %b %e %T %Y' "$started" +%s 2>/dev/null
-  else
-    LC_ALL=C date -u -d "$started" +%s 2>/dev/null
-  fi
+  epoch="$(LC_ALL=C date -j -u -f '%a %b %e %T %Y' "$started" +%s 2>/dev/null)" || return 1
+  printf 'v1:%s\n' "$epoch"
 }
-installer_started="$(process_started_at "$$")" || {
+# Only legacy owner files need wall time. If inspection is unavailable, keep the
+# live owner; lack of proof never authorizes stealing its lock.
+process_epoch() {
+  case "$1" in v1:*) printf '%s\n' "${1#v1:}"; return ;; esac
+  ticks_per_second="$(getconf CLK_TCK 2>/dev/null)" || return 1
+  boot_seconds="$(awk '$1 == "btime" { print $2 }' /proc/stat 2>/dev/null)" || return 1
+  case "$ticks_per_second" in ''|0|*[!0-9]*) return 1 ;; esac
+  case "$boot_seconds" in ''|*[!0-9]*) return 1 ;; esac
+  awk -v ticks="${1##*:}" -v hz="$ticks_per_second" -v boot="$boot_seconds" 'BEGIN { printf "%.0f\n", boot + int(ticks / hz) }'
+}
+installer_started="$(process_identity "$$")" || {
   echo 'Yello: could not verify the runtime installer process identity.' >&2; exit 1
 }
 cleanup() {
@@ -84,7 +100,7 @@ while :; do
     # An empty lock can be reclaimed while its creator is suspended. Only the
     # sole claimant may proceed after writing into a possibly replaced directory.
     if [ -n "$owner_file" ]; then
-      printf 'v1:%s\n' "$installer_started" > "$owner_file"
+      printf '%s\n' "$installer_started" > "$owner_file"
       if [ "$(ls -A "$lock" 2>/dev/null)" = "${owner_file##*/}" ]; then break; fi
     fi
     if [ -n "$owner_file" ] && rm "$owner_file" 2>/dev/null; then rmdir "$lock" 2>/dev/null || true; fi
@@ -100,21 +116,36 @@ while :; do
     case "$lock_pid" in
       ''|*[!0-9]*) ;;
       *) stale_owner=false
-         if ! kill -0 "$lock_pid" 2>/dev/null; then
-           stale_owner=true
-         elif current_started="$(process_started_at "$lock_pid")"; then
+         if current_started="$(process_identity "$lock_pid")"; then
            recorded_started="$(cat "$candidate" 2>/dev/null || true)"
            case "$recorded_started" in
-             v1:*) if [ "$recorded_started" != "v1:$current_started" ]; then stale_owner=true; fi ;;
+             v2:*)
+               recorded_boot="${recorded_started#v2:}"
+               recorded_ticks="${recorded_boot#*:}"
+               recorded_boot="${recorded_boot%%:*}"
+               case "$recorded_ticks" in ''|*[!0-9]*) ;; *)
+                 if printf '%s\n' "$recorded_boot" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+                   if [ "$recorded_started" != "$current_started" ]; then stale_owner=true; fi
+                 fi ;;
+               esac ;;
+             v1:*)
+               recorded_epoch="${recorded_started#v1:}"
+               case "$recorded_epoch" in ''|*[!0-9]*) ;; *)
+                 if current_epoch="$(process_epoch "$current_started")" && [ "$recorded_epoch" != "$current_epoch" ]; then stale_owner=true; fi ;;
+               esac ;;
              '')
                # Previous releases wrote empty owner files. A process that
                # started after the file was created cannot be its installer.
                if [ "$os" = darwin ]; then created="$(stat -f %m "$candidate" 2>/dev/null || true)";
                else created="$(stat -c %Y "$candidate" 2>/dev/null || true)"; fi
                case "$created" in ''|*[!0-9]*) ;; *)
-                 if [ "$current_started" -gt "$created" ]; then stale_owner=true; fi ;;
+                 if current_epoch="$(process_epoch "$current_started")" && [ "$current_epoch" -gt "$created" ]; then stale_owner=true; fi ;;
                esac ;;
            esac
+         else
+           # A failed signal probe may mean EPERM. Only ESRCH proves death.
+           if probe_error="$(LC_ALL=C kill -0 "$lock_pid" 2>&1)"; then :;
+           else case "$probe_error" in *'No such process'*) stale_owner=true ;; esac; fi
          fi
          if [ "$stale_owner" = true ]; then
            if rm "$candidate" 2>/dev/null; then rmdir "$lock" 2>/dev/null || true; fi

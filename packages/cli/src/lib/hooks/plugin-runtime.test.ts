@@ -82,7 +82,7 @@ async function fixture(
 		YELLO_DOWNLOAD_BASE_URL: `http://127.0.0.1:${server.port}`,
 	};
 
-	const launch = async (fastWait = false) => {
+	const launch = async (fastWait = false, deniedProbe = false) => {
 		const bin = join(root, "fast-wait");
 
 		if (fastWait) {
@@ -90,16 +90,30 @@ async function fixture(
 			writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexec /bin/sleep 0.001\n", { mode: 0o755 });
 		}
 
-		const process = Bun.spawn(["/bin/sh", join(plugin, "scripts/yello"), "mcp", "argument with spaces"], {
-			env: { ...environment, ...(fastWait && { PATH: `${bin}:${environment.PATH}` }) },
+		const command = deniedProbe
+			? [
+					"/bin/sh",
+					"-c",
+					'kill() { if [ "$2" = "$TEST_OWNER_PID" ]; then echo "Operation not permitted" >&2; return 1; fi; /bin/kill "$@"; }; runtime_path=$(. "$1") || exit; exec "$runtime_path" mcp "argument with spaces"',
+					join(plugin, "scripts/runtime"),
+					join(plugin, "scripts/runtime"),
+				]
+			: ["/bin/sh", join(plugin, "scripts/yello"), "mcp", "argument with spaces"];
+
+		const installer = Bun.spawn(command, {
+			env: {
+				...environment,
+				TEST_OWNER_PID: String(process.pid),
+				...(fastWait && { PATH: `${bin}:${environment.PATH}` }),
+			},
 			stdout: "pipe",
 			stderr: "pipe",
 		});
 
 		const [stdout, stderr, exitCode] = await Promise.all([
-			new Response(process.stdout).text(),
-			new Response(process.stderr).text(),
-			process.exited,
+			new Response(installer.stdout).text(),
+			new Response(installer.stderr).text(),
+			installer.exited,
 		]);
 
 		return { stdout, stderr, exitCode };
@@ -107,6 +121,28 @@ async function fixture(
 
 	return {
 		launch,
+		ownerContents(content?: string) {
+			if (!liveOwner) throw new Error("Fixture has no live owner");
+
+			if (content !== undefined) writeFileSync(liveOwner, content);
+
+			return readFileSync(liveOwner, "utf8");
+		},
+		hideOwnerIdentity() {
+			const bin = join(root, "hidden-owner");
+			mkdirSync(bin);
+			writeFileSync(
+				join(bin, "ps"),
+				`#!/bin/sh\nif [ "$2" = ${process.pid} ]; then exit 1; fi\nexec /bin/ps "$@"\n`,
+				{ mode: 0o755 },
+			);
+			writeFileSync(
+				join(bin, "cat"),
+				`#!/bin/sh\nif [ "$1" = /proc/${process.pid}/stat ]; then exit 1; fi\nexec /bin/cat "$@"\n`,
+				{ mode: 0o755 },
+			);
+			environment.PATH = `${bin}:${environment.PATH}`;
+		},
 		releaseOwner() {
 			if (liveOwner) unlinkSync(liveOwner);
 		},
@@ -232,6 +268,42 @@ test("a live installer with the same start identity retains its lock", async () 
 	}
 });
 
+test.each(["v1:", "v1:unknown", "v2:abc:1", "unknown"])(
+	"malformed live-owner identity %s is not reclaimed",
+	async (identity) => {
+		const f = await fixture(false, undefined, "live");
+
+		try {
+			f.ownerContents(identity);
+			const result = await f.launch(true);
+			expect(result.exitCode).not.toBe(0);
+			expect(f.downloads()).toBe(0);
+			expect(f.ownerContents()).toBe(identity);
+		} finally {
+			f.close();
+		}
+	},
+);
+
+test.each([false, true])(
+	"failed identity lookup preserves live ownership (signal probe denied: %s)",
+	async (denied) => {
+		const f = await fixture(false, undefined, "live");
+
+		try {
+			const identity = f.ownerContents();
+			f.hideOwnerIdentity();
+			const result = await f.launch(true, denied);
+			expect(result.exitCode).not.toBe(0);
+			expect(result.stderr).toContain("another runtime installation has not finished");
+			expect(f.downloads()).toBe(0);
+			expect(f.ownerContents()).toBe(identity);
+		} finally {
+			f.close();
+		}
+	},
+);
+
 test("wget has one attempt and a total deadline that releases the install lock", async () => {
 	const f = await fixture();
 
@@ -275,6 +347,35 @@ test("a checksum mismatch never executes or caches the downloaded runtime", asyn
 		f.close();
 	}
 });
+
+test.skipIf(process.env.YELLO_RUN_ALPINE_RUNTIME_TEST !== "1")(
+	"minimal Alpine installs and reclaims locks without procps or GNU date",
+	() => {
+		const result = Bun.spawnSync(
+			[
+				"docker",
+				"run",
+				"--rm",
+				"--network",
+				"none",
+				"-v",
+				`${resolve(import.meta.dir, "../../../skill/scripts/runtime")}:/fixture/runtime:ro`,
+				"-v",
+				`${resolve(import.meta.dir, "fixtures/runtime-alpine.sh")}:/fixture/check.sh:ro`,
+				"alpine:3.22",
+				"/bin/sh",
+				"/fixture/check.sh",
+			],
+			{ timeout: 20_000 },
+		);
+
+		expect(result.exitCode, result.stderr.toString()).toBe(0);
+		expect(result.stdout.toString()).toBe(
+			"fresh: pass\nreused: pass\nlegacy-reused: pass\ndead: pass\noffline-cache: pass\n",
+		);
+	},
+	30_000,
+);
 
 const compiledArchive = process.env.YELLO_RUNTIME_ARCHIVE;
 

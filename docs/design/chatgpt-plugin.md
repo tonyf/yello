@@ -367,17 +367,31 @@ recorded above.
 The ninth layer addresses the inherited
 [#229 PID-reuse finding](https://github.com/tonyf/yello/pull/229#discussion_r4064857531).
 Checking `kill -0` alone mistakes an unrelated process for a crashed installer
-when the OS reuses its PID. New owner files record the process's UTC start time.
-A different start time is reclaimable; matching live owners retain their locks
+when the OS reuses its PID. New Linux owner files record kernel boot ID and process start ticks; macOS
+owners record UTC process start time. A different start identity is reclaimable; matching live owners retain their locks
 regardless of age. Existing empty owner files are reclaimable when the current
 process started after the file's creation. Failed process inspection does not
 authorize reclaiming a live owner. Exact unique filenames continue to protect
 successor locks against competing cleanup.
 
-The implementation uses the supported BSD/Linux `ps -o lstart=` field and the
-platform's native date/stat forms. Sources: [Apple ps manual source](https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/ps.1)
-and [Linux ps manual](https://man7.org/linux/man-pages/man1/ps.1.html).
+Adversarial review identified three issues in the first correction: procps/GNU
+utility assumptions on minimal Alpine, accepting malformed metadata as a mismatch,
+and interpreting an EPERM signal probe as process death. The revision uses Linux
+`/proc` boot/start identity, validates stored identity formats, and reclaims an
+uninspectable process only after an explicit ESRCH signal result. Linux legacy
+wall-time comparisons use the system `getconf CLK_TCK` and boot time; missing
+inspection preserves ownership. macOS uses `ps -o lstart=` with native date/stat.
+The kernel parser removes the final parenthesized command field, so spaces or
+parentheses in process names do not shift start ticks.
+
+Sources: [Apple ps manual source](https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/ps.1),
+[Linux process stat](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html),
+and [Alpine musl utilities](https://pkgs.alpinelinux.org/package/edge/main/x86_64/musl-utils).
 Local tests first reproduced both new-format and legacy PID-reuse failures, then
 passed after the fix. Runtime, wrapper, portable export, and pinned-manifest
-suites pass 23 tests with one release-artifact gate; typecheck, lint, formatting,
+suites pass 30 tests with one release-artifact gate. This includes malformed
+records, unknown identity, EPERM, live matching ownership, and real minimal Alpine
+3.22 under `--network none` (fresh/reused/legacy/dead/offline installation).
+Enable the checked-in Alpine fixture with `YELLO_RUN_ALPINE_RUNTIME_TEST=1`;
+normal unit runs gate Docker-dependent acceptance. Typecheck, lint, formatting,
 and shell syntax pass. No network source is changed and no release is cut.

@@ -2,6 +2,7 @@ import { acquireLoginLease, type FileAgentStorage, type StartupRecord } from "@/
 import { friendlyAgentUsername } from "@/lib/agent-username";
 import { YelloApi } from "@/lib/api";
 import { provisionAssignedAgent } from "@/lib/assigned-agent";
+import { cliCommand } from "@/lib/current-cli";
 import { readDirectorySharing } from "@/lib/directory-sharing";
 import { getHumanSession } from "@/lib/human-agent-bootstrap";
 import { CliError } from "@/lib/json-output";
@@ -59,7 +60,7 @@ export async function startIdentity(
 		const directory = readDirectorySharing(cwd);
 
 		if (!(await getHumanSession(serverUrl)))
-			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
+			throw new CliError(`Run ${cliCommand(["login"])}, then start or resume this thread.`, "missing_human_session");
 		const name = `${context.harness} ${context.key.slice(-8)}`;
 		const username = friendlyAgentUsername([name]);
 		record = storage.reserveStartup(
@@ -97,7 +98,10 @@ export async function startIdentity(
 	}
 
 	if (!record?.assignmentRevision)
-		throw new CliError("Select an identity explicitly with yello agent use.", "assignment_changed");
+		throw new CliError(
+			`Select an identity explicitly with ${cliCommand(["agent", "use", "<handle>"])}.`,
+			"assignment_changed",
+		);
 
 	return record;
 }

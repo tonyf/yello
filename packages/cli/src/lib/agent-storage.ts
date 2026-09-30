@@ -1,3 +1,4 @@
+import { realpathSync, statSync } from "node:fs";
 import {
 	type AgentConnection,
 	generateKeypair,
@@ -295,6 +296,23 @@ export class FileAgentStorage implements Storage {
 		if (!result) throw new CliError("Delivery selection was not saved.", "preference_changed");
 
 		return result;
+	}
+
+	getSessionDirectory(contextKey: string, serverUrl: string): string | undefined {
+		return this.read().sessionDirectories?.[sessionBindingKey(contextKey, serverUrl)];
+	}
+
+	setSessionDirectory(contextKey: string, serverUrl: string, directory: string) {
+		const canonical = realpathSync(directory);
+
+		if (!statSync(canonical).isDirectory())
+			throw new CliError("The host working folder is not a directory.", "sharing_directory_unavailable");
+		this.update((state) => {
+			state.sessionDirectories ??= {};
+			state.sessionDirectories[sessionBindingKey(contextKey, serverUrl)] = canonical;
+
+			return state;
+		});
 	}
 
 	getStartup(contextKey: string): StartupRecord | null {

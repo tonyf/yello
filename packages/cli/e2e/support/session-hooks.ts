@@ -48,7 +48,7 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 
 	try {
 		const missingLogin = await hook("hook-one", first.path, "startup");
-		expect(missingLogin.systemMessage).toContain("Run yello login");
+		expect(missingLogin.systemMessage).toContain(`Run ${harness.executable} login`);
 		expect(missingLogin.hookSpecificOutput.additionalContext).toBe("");
 		const login = harness.alice.spawn(["login", "--headless"]);
 

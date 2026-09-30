@@ -1,4 +1,5 @@
 import { FileAgentStorage } from "./agent-storage";
+import { cliCommand } from "./current-cli";
 import { inspectStartupStatus } from "./hooks/startup-status";
 import { CliError } from "./json-output";
 import { getServerUrl, requireNamedAgentRuntime } from "./runtime";
@@ -38,6 +39,11 @@ async function attachSelection(context: SessionContext) {
 /** Status is local observation; it never registers an agent, switches origin, or repairs credentials. */
 export async function sessionStatus(explicitSession?: string) {
 	const context = resolveSessionContext(explicitSession ?? standaloneSession());
+
+	return inspectSessionStatus(context);
+}
+
+export async function inspectSessionStatus(context: SessionContext) {
 	const storage = new FileAgentStorage(undefined, { readOnly: true });
 	const assignment = storage.getAssignment(context.key);
 	const warnings: Array<{ code: string; message: string }> = [];
@@ -77,8 +83,7 @@ async function checkLocalSelection(
 	if (binding && !(await storage.getAgentConnection(binding.agentId)))
 		warnings.push({
 			code: "missing_credentials",
-			message:
-				"The selected identity's local connection credentials are unavailable. Authorize its handle, then run agent use.",
+			message: `The selected identity's local connection credentials are unavailable. Authorize its handle, then run ${cliCommand(["agent", "use", "<handle>"])}.`,
 		});
 }
 

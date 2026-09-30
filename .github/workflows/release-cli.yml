@@ -317,6 +317,8 @@ jobs:
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT_CLI: ${{ vars.SENTRY_PROJECT_CLI }}
         run: |
+          mkdir -p packages/cli/skill/runtime
+          cp release/SHA256SUMS packages/cli/skill/runtime/SHA256SUMS
           bun run --cwd packages/cli build:npm
           bun .github/scripts/upload-sentry-artifacts.ts cli
 

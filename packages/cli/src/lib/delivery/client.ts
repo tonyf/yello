@@ -3,16 +3,18 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { parseRetryAfter } from "@/lib/api";
+import { cliCommand } from "@/lib/current-cli";
 import { readSupervisor, supervisorIsLive } from "@/lib/hooks/codex-supervisor-state";
 import { codexTransportEndpoint } from "@/lib/hooks/host-connection";
 import { readRegistration } from "@/lib/hooks/registration";
 import { inspectStartupStatus } from "@/lib/hooks/startup-status";
 import { resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
+import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import type { AgentRuntime } from "@/lib/runtime";
 import { assignedAgent, unassignedSessionError } from "@/lib/session-auth";
-import { resolveSessionContext, standaloneSession } from "@/lib/session-context";
+import { resolveSessionContext, standaloneSession, type SessionContext } from "@/lib/session-context";
 import { CODEX_DELIVERY_UNAVAILABLE, requireCodexEndpoint } from "./codex-host";
 import { deliveryIdentity } from "./identity";
 
@@ -81,11 +83,18 @@ async function deliveryStatusError(error: CliError) {
 	return error;
 }
 
-export async function localDeliveryRequest<T>(action: string, payload: T, runtime?: LocalRuntime) {
+export async function localDeliveryRequest<T>(
+	action: string,
+	payload: T,
+	runtime?: LocalRuntime,
+	context?: SessionContext,
+	effect?: { dispatched(): void; committed(result: z.infer<ReturnType<typeof z.json>>): void },
+) {
 	runtime?.assertCurrent();
 
-	const manualSocket = process.env.YELLO_DELIVERY_SOCKET,
-		manualToken = process.env.YELLO_DELIVERY_TOKEN;
+	// Explicit host callers must never inherit another session's manual coordinator.
+	const manualSocket = context ? undefined : process.env.YELLO_DELIVERY_SOCKET,
+		manualToken = context ? undefined : process.env.YELLO_DELIVERY_TOKEN;
 
 	let socket: string,
 		token: string,
@@ -102,7 +111,7 @@ export async function localDeliveryRequest<T>(action: string, payload: T, runtim
 		socket = manualSocket;
 		token = manualToken;
 	} else {
-		const health = supervisorHealth(runtime);
+		const health = supervisorHealth(runtime, context);
 
 		if (health) {
 			if (action === "status") return health;
@@ -114,17 +123,42 @@ export async function localDeliveryRequest<T>(action: string, payload: T, runtim
 			);
 		}
 
-		({ socket, token, path, scope } = nativeEndpoint(action, runtime));
+		({ socket, token, path, scope } = nativeEndpoint(action, runtime, context));
 	}
+
+	runtime?.assertCurrent();
+	effect?.dispatched();
 
 	const response = await fetch(`http://localhost/${path}`, {
 		unix: socket,
 		method: "POST",
 		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
 		body: JSON.stringify({ ...scope, identity: runtime ? deliveryIdentity(runtime) : undefined, payload }),
-		signal: AbortSignal.timeout(30000),
+		signal: localRequestSignal(),
 	});
 
+	const result = await coordinatorResponse(response);
+	effect?.committed(result);
+	assertResponseBinding(action, runtime);
+
+	return result;
+}
+
+function assertResponseBinding(action: string, runtime?: LocalRuntime) {
+	try {
+		runtime?.assertCurrent();
+	} catch (error) {
+		if (action !== "send" && action !== "ack" && action !== "recover") throw error;
+		throw new CliError(
+			"The coordinator completed this write before the session binding changed. Inspect delivery before retrying.",
+			"delivery_outcome_unknown",
+			undefined,
+			{ cause: error instanceof CliError ? error.code : "binding_check_failed" },
+		);
+	}
+}
+
+async function coordinatorResponse(response: Response) {
 	const result = await response.json().catch(() => ({}));
 
 	if (!response.ok) {
@@ -145,9 +179,15 @@ export async function localDeliveryRequest<T>(action: string, payload: T, runtim
 	return z.json().parse(result);
 }
 
-function nativeBinding(runtime?: LocalRuntime) {
+function localRequestSignal() {
+	const caller = requestScope.getStore();
+
+	return AbortSignal.any(caller ? [caller, AbortSignal.timeout(30000)] : [AbortSignal.timeout(30000)]);
+}
+
+function nativeBinding(runtime?: LocalRuntime, explicitContext?: SessionContext) {
 	if (!runtime) throw new CliError("Select the native session's identity first.", "delivery_coordinator_required");
-	const context = nativeContext();
+	const context = explicitContext ?? nativeContext();
 	const storage = new FileAgentStorage();
 	const attachment = storage.getNativeAttachment(context.key);
 	const assignment = storage.getAssignment(context.key);
@@ -156,7 +196,7 @@ function nativeBinding(runtime?: LocalRuntime) {
 
 	if (assignment.cleared)
 		throw new CliError(
-			"This session has no selected agent. Run yello agent use <owner/agent>.",
+			`This session has no selected agent. Run ${cliCommand(["agent", "use", "<owner/agent>"])}.`,
 			"session_unselected",
 		);
 
@@ -196,8 +236,8 @@ function nativeBinding(runtime?: LocalRuntime) {
 	return { context, attachment };
 }
 
-function supervisorHealth(runtime?: LocalRuntime) {
-	const { context, attachment } = nativeBinding(runtime);
+function supervisorHealth(runtime?: LocalRuntime, explicitContext?: SessionContext) {
+	const { context, attachment } = nativeBinding(runtime, explicitContext);
 
 	if (context.harness !== "codex") return undefined;
 	const supervisor = readSupervisor(attachment.connection.registration);
@@ -219,8 +259,8 @@ function supervisorHealth(runtime?: LocalRuntime) {
 	};
 }
 
-function nativeEndpoint(action: string, runtime?: LocalRuntime) {
-	const { context, attachment } = nativeBinding(runtime);
+function nativeEndpoint(action: string, runtime?: LocalRuntime, explicitContext?: SessionContext) {
+	const { context, attachment } = nativeBinding(runtime, explicitContext);
 	const registration = readRegistration(attachment.connection.registration);
 
 	if (

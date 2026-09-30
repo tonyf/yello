@@ -1,7 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { Transport } from "@modelcontextprotocol/server";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { ClaudeAdapter } from "@/lib/delivery/claude";
 import {
@@ -15,8 +15,11 @@ import { PiAdapter } from "@/lib/delivery/pi";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { DeliveryStream } from "@/lib/delivery/stream";
 import { CliError } from "@/lib/json-output";
+import type { ToolBinding } from "@/lib/mcp/binding";
+import { AgentTools } from "@/lib/mcp/tools";
 import { requestScope } from "@/lib/request";
 import { expireArchivedAgent } from "./archive-agent";
+import { resolveSessionContext } from "@/lib/session-context";
 import type { NativeAttachment } from "./attachment";
 import { attachSelectedSession } from "./attachment-service";
 import { refreshBinding } from "./binding-observation";
@@ -94,6 +97,8 @@ class NativeConnector {
 	private readonly lifetime = new AbortController();
 	private archiveRevocation?: Promise<void>;
 	private readonly stateFile: string;
+	private readonly operationReader = crypto.randomUUID();
+	private readonly tools = new AgentTools(() => this.toolBinding());
 	private readonly unboundDeadline = Date.now() + 60000;
 
 	constructor(private readonly options: ConnectorOptions) {
@@ -123,7 +128,7 @@ class NativeConnector {
 			options.via === "codex"
 				? codexPushAdapter(options.contextKey.slice(6), options, this.threadEnded, this.disconnected)
 				: options.via === "pi"
-					? new PiAdapter(options.contextKey, this.stop)
+					? new PiAdapter(options.contextKey, this.stop, process.stdin, process.stdout, this.tools)
 					: new ClaudeAdapter(
 							{
 								read: (input) => this.delivery.nativeRequest("read", input),
@@ -131,6 +136,7 @@ class NativeConnector {
 								closed: this.stop,
 							},
 							this.stream,
+							this.tools,
 						);
 		const storage = new FileAgentStorage();
 		this.stateFile = storage.file;
@@ -143,6 +149,38 @@ class NativeConnector {
 			() => !this.closed && (!isCodexPushAdapter(this.adapter) || this.codex?.ready() === true),
 			this.stream,
 		);
+	}
+	private toolBinding(): ToolBinding {
+		const contextKey = this.binding.contextKey;
+		const generation = this.registration.generation;
+
+		if (!contextKey || !this.binding.selected)
+			throw new CliError(
+				"Yello is waiting for the host session hook. Resume this session before using tools.",
+				"mcp_context_required",
+			);
+
+		const variable =
+			this.options.via === "claude"
+				? "CLAUDE_CODE_SESSION_ID"
+				: this.options.via === "pi"
+					? "PI_SESSION_ID"
+					: "CODEX_THREAD_ID";
+
+		const context = resolveSessionContext(undefined, { [variable]: contextKey.slice(contextKey.indexOf(":") + 1) });
+
+		const assertCurrent = () => {
+			if (this.closed || this.binding.contextKey !== contextKey || this.registration.generation !== generation)
+				throw new CliError(
+					"The host session changed during the tool call. Retry from the current session.",
+					"native_binding_mismatch",
+				);
+			this.binding.assertCurrent();
+		};
+
+		assertCurrent();
+
+		return { context, assertCurrent, operationReader: this.operationReader };
 	}
 	private disconnected = (failure: DeliveryFailure) => {
 		this.outcome = failure.disposition === "retry" ? { kind: "retry" } : { kind: "failed", code: failure.code };
@@ -164,6 +202,7 @@ class NativeConnector {
 	};
 	private stop = () => {
 		this.closed = true;
+		this.tools.close();
 		this.lifetime.abort();
 		clearTimeout(this.selfBindTimer);
 		clearTimeout(this.sessionEndTimer);
@@ -376,7 +415,7 @@ class NativeConnector {
 
 			if (this.adapter instanceof ClaudeAdapter) {
 				void this.trySelfBind();
-				const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
+				const { StdioServerTransport } = await import("@modelcontextprotocol/server/stdio");
 				await this.adapter.attach(transport ?? new StdioServerTransport());
 			}
 

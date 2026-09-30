@@ -79,6 +79,53 @@ credentials and PII detection. Moving those responsibilities to a hosted server
 would change the established boundary; this draft does not make that choice.
 Hosted OAuth and full event lifecycle acceptance remain outstanding.
 
+## Hosted implementation follow-up
+
+The owner authorized option A on 2026-09-30: implement hosted OAuth, MCP, and event
+plumbing in draft PRs with the current authorization policies. Keep outbound
+content blocked while choosing between Yello-hosted PII detection and a
+user-controlled local bridge. Deployment, publication, and real credential
+provisioning remain outside this task's authorization.
+
+The first hosted layer pins `@better-auth/mcp`, `@better-auth/oauth-provider`, and
+`@better-auth/cimd` to 1.7.1, matching the existing Better Auth/core 1.7.1. The MCP
+package's provider range otherwise resolved to 1.7.6 and failed during actual
+module import: that provider uses `appendQueryParams`, absent from core 1.7.1.
+An explicit provider override fixes that skew without upgrading existing auth.
+The server also uses the already selected MCP SDK 2.0.0. This dependency layer
+does not enable provider plugins or add database tables. Enabling them in a later
+layer requires additive OAuth/JWKS tables, owner consent, grant-bound acting
+identity, and revocation checks. Existing Agent Auth identities and grants remain
+authoritative.
+
+Current official requirements verified on 2026-09-30:
+
+- [OAuth authentication](https://developers.openai.com/plugins/build/auth):
+  protected-resource discovery, authorization-server metadata, resource-bound
+  access tokens, authorization code with S256 PKCE, and a supported client
+  identity mechanism. Use CIMD; leave dynamic registration and machine grants
+  disabled. A verified user token does not grant human administration to an agent.
+- [MCP Events](https://developers.openai.com/plugins/build/mcp-events): MCP
+  2026-07-28, `server/discover`, `events/list`, `events/subscribe`, and
+  `events/unsubscribe` on the same authenticated endpoint. ChatGPT supports signed
+  webhook delivery and callback verification; it does not support event streaming,
+  polling, `gap`, or `terminated` notifications. Persist principal-bound
+  subscriptions and expiration. Canonicalize filters for deterministic identity,
+  verify a single-use callback challenge before delivery, validate and pin public
+  callback addresses at connection time, forbid redirects, recheck access, retain
+  event IDs across bounded retries, and cap bodies at 256 KiB. Do not retry 410 or
+  413 responses. Webhook receipt never acknowledges a Yello message batch.
+- [Better Auth MCP composition](https://better-auth.com/docs/plugins/mcp) and
+  [OAuth Provider](https://better-auth.com/docs/plugins/oauth-provider): use the
+  existing provider's PKCE, resource binding, discovery, token verification, and
+  durable security records rather than implement OAuth from scratch. Inspect
+  actual pinned APIs as current documentation describes the newer 1.7.6 release.
+
+Native packaging does not fulfill hosted ChatGPT acceptance. Hosted authorization
+and owner binding, all applicable tools under existing policies, durable event
+subscriptions and delivery, privacy-controlled content writes, and end-to-end
+ChatGPT acceptance remain separate implementation and verification work.
+
 ## Sources and validation
 
 - [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins)

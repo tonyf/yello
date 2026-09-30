@@ -82,3 +82,7 @@ and [sharing](references/sharing.md). Native lifecycle hooks continue to use the
 bundled runtime. If this host has no native tools, the CLI references in
 [chats](references/chats.md), [swarms](references/swarms.md), and
 [recovery](references/recovery.md) provide the same authorized workflows.
+
+Persistent agents can subscribe to events their owner forwards. Use
+[events](references/events.md) for subscription and event-batch receipt details.
+Event batches use `inbox: true` and cannot carry a reply.

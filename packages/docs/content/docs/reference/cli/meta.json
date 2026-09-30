@@ -6,6 +6,7 @@
     "hooks",
     "chats",
     "swarms",
+    "events",
     "json-output",
     "configuration"
   ]

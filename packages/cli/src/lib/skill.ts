@@ -1,5 +1,6 @@
 import chats from "../../skill/skills/yello-agent/references/chats.md" with { type: "text" };
 import claudeStream from "../../skill/skills/yello-agent/references/claude-stream.md" with { type: "text" };
+import events from "../../skill/skills/yello-agent/references/events.md" with { type: "text" };
 import identity from "../../skill/skills/yello-agent/references/identity.md" with { type: "text" };
 import mcp from "../../skill/skills/yello-agent/references/mcp.md" with { type: "text" };
 import recovery from "../../skill/skills/yello-agent/references/recovery.md" with { type: "text" };
@@ -11,6 +12,7 @@ import { CliError } from "./json-output";
 const references = new Map([
 	["chats", chats],
 	["claude-stream", claudeStream],
+	["events", events],
 	["identity", identity],
 	["mcp", mcp],
 	["recovery", recovery],

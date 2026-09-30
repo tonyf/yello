@@ -6,6 +6,7 @@ import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
 import deliveryCommand from "@/commands/delivery";
+import eventsCommand from "@/commands/events";
 import hooksCommand from "@/commands/hooks";
 import keysCommand from "@/commands/keys";
 import loginCommand from "@/commands/login";
@@ -45,6 +46,7 @@ const commands = {
 	logout: logoutCommand,
 	whoami: whoamiCommand,
 	agent: agentCommand,
+	events: eventsCommand,
 	keys: keysCommand,
 	profile: profileCommand,
 	privacy: privacyCommand,

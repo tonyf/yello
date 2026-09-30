@@ -46,6 +46,10 @@
 			"types": "./src/protocol/chat-discovery.ts",
 			"default": "./src/protocol/chat-discovery.ts"
 		},
+		"./events": {
+			"types": "./src/protocol/events.ts",
+			"default": "./src/protocol/events.ts"
+		},
 		"./analytics": {
 			"types": "./src/protocol/analytics.ts",
 			"default": "./src/protocol/analytics.ts"

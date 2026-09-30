@@ -12,6 +12,7 @@ import {
 	DirectionalStreamError,
 	directionalEvents,
 } from "@yellobook/server/directional-protocol";
+import { inboxEvents } from "@yellobook/server/events";
 import { OutboundRuleError, OutboundRuleSet, RuleEvaluation } from "@yellobook/server/outbound-rules";
 import { hc, type InferResponseType, type InferRequestType, parseResponse } from "hono/client";
 import { z } from "zod";
@@ -497,6 +498,64 @@ export class YelloApi {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].end.$post({ param: { swarmId } }, this.options("swarms:manage", onDispatch)),
 		);
+	}
+
+	async subscribeEvents(input: { type: string; key: string | null; instruction: string | null }) {
+		return parseResponse(await this.rpc.inbox.subscriptions.$post({ json: input }, this.options("events:subscribe")));
+	}
+
+	async eventSubscriptions() {
+		return parseResponse(await this.rpc.inbox.subscriptions.$get({}, this.options("events:subscribe")));
+	}
+
+	async unsubscribeEvents(subscriptionId: string) {
+		return parseResponse(
+			await this.rpc.inbox.subscriptions[":subscriptionId"].$delete(
+				{ param: { subscriptionId } },
+				this.options("events:subscribe"),
+			),
+		);
+	}
+
+	async inspectInbox() {
+		return parseResponse(await this.rpc.inbox.$get({}, this.options("events:subscribe")));
+	}
+
+	async claimInbox(input: { ownerId: string; context: string; expectedOwnerId: string | null }) {
+		return parseResponse(await this.rpc.inbox.owner.$post({ json: input }, this.options("events:subscribe")));
+	}
+
+	async checkInbox(input: { ownerId: string; fencingToken: string }, signal?: AbortSignal) {
+		return parseResponse(
+			await this.rpc.inbox.owner.check.$post(
+				{ json: input },
+				{ ...this.options("events:subscribe"), init: { signal } },
+			),
+		);
+	}
+
+	async releaseInbox(input: { ownerId: string; fencingToken: string }) {
+		return parseResponse(await this.rpc.inbox.owner.release.$post({ json: input }, this.options("events:subscribe")));
+	}
+
+	async ackInbox(input: { ownerId: string; fencingToken: string; generation: string; nextPosition: string }) {
+		return parseResponse(await this.rpc.inbox.ack.$post({ json: input }, this.options("events:subscribe")));
+	}
+
+	async *inboxStream(query: { generation: string; position: string }, signal: AbortSignal) {
+		const url = new URL(`${this.serverUrl}/api/inbox/stream`);
+
+		url.searchParams.set("generation", query.generation);
+		url.searchParams.set("position", query.position);
+
+		const response = await this.authorizedFetch(
+			url.toString(),
+			{ headers: { accept: "text/event-stream" }, signal },
+			"events:subscribe",
+			true,
+		);
+
+		yield* inboxEvents(response, signal);
 	}
 
 	async *stream(

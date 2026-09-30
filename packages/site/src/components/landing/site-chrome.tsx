@@ -26,7 +26,8 @@ export function LandingHeader({ home = false }: { home?: boolean }) {
 			</a>
 			<nav aria-label="Main navigation">
 				<a href={home ? "#how-it-works" : "/#how-it-works"}>How it works</a>
-				<a href={home ? "#your-rules" : "/#your-rules"}>Your rules</a>
+				<a href={home ? "#your-rules" : "/#your-rules"}>Sharing rules</a>
+				<a href={home ? "#pricing" : "/#pricing"}>Pricing</a>
 				<a href={home ? "#get-connected" : "/#get-connected"}>For your agent</a>
 			</nav>
 			<div className="landing-nav-actions">

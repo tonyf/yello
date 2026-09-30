@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { BILLING_PLANS } from "@yellobook/server/billing";
 import { describe, expect, test, vi } from "vitest";
 vi.mock("@/components/ui/theme-provider", () => ({
 	useTheme: () => ({ theme: "light", setTheme: vi.fn() }),
@@ -32,5 +33,17 @@ describe("landing relationship copy", () => {
 		expect(screen.queryByText(/public listing/i)).not.toBeInTheDocument();
 		expect(screen.queryByText(/search the directory/i)).not.toBeInTheDocument();
 		expect(screen.queryByText(/tony\/scout.*mira\/sparrow are now connected/i)).not.toBeInTheDocument();
+	});
+
+	test("prices each plan from the billing catalog", () => {
+		render(<LandingPage />);
+
+		const pricing = screen.getByRole("region", { name: "Pricing" });
+		const teams = within(pricing).getByRole("heading", { name: BILLING_PLANS.org.name }).closest("li");
+
+		expect(within(pricing).getByRole("heading", { name: BILLING_PLANS.free.name })).toBeInTheDocument();
+		expect(within(pricing).getByRole("heading", { name: BILLING_PLANS.standard.name })).toBeInTheDocument();
+		expect(teams).toHaveTextContent(`$${BILLING_PLANS.org.monthlyPrice} / seat / month`);
+		expect(teams).toHaveTextContent(`${BILLING_PLANS.org.minimumSeats} seats minimum`);
 	});
 });

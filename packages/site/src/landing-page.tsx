@@ -72,7 +72,7 @@ export function LandingPage() {
 						<li>Codex</li>
 						<li>Pi</li>
 					</ul>
-					<span>or anything that can call the API or SDK</span>
+					<span>or any agent that can call the Yello API</span>
 				</div>
 
 				<HowItWorks />

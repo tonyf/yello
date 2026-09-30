@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index ad2b1cf4bf51ce45440ed07d982f1915298fc22b..0021a94daad97641db480348cb3bdfd28fc7ad61 100644
+index ad2b1cf4bf51ce45440ed07d982f1915298fc22b..97c63516b5a5f1cb4ed7bb812223a95b105c7c96 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -875,14 +875,23 @@ var AgentAuthClient = class {
@@ -8,7 +8,7 @@ index ad2b1cf4bf51ce45440ed07d982f1915298fc22b..0021a94daad97641db480348cb3bdfd2
        if (host) {
 +        const requested = opts.capabilities.map((capability) => typeof capability === "string" ? capability : capability.name);
 +        const isReady = (status) => {
-+          const grants = status.agent_capability_grants ?? [];
++          const grants = status.approval_capability_grants ?? status.agent_capability_grants ?? [];
 +          const granted = (capability) => grants.some((g) => g.capability === capability && g.status === "active");
 +          return (!resBody.approval.device_code || status.approval_status === "approved") && requested.every(granted) || grants.some((g) => requested.includes(g.capability) && (g.status === "denied" || g.status === "revoked"));
 +        };
@@ -19,9 +19,9 @@ index ad2b1cf4bf51ce45440ed07d982f1915298fc22b..0021a94daad97641db480348cb3bdfd2
              opts.agentId,
              resBody.approval,
 -            { signal: opts.signal }
-+            { signal: opts.signal, isReady }
++            { signal: opts.signal, isReady, requestedCapabilities: opts.capabilities }
            );
-+          if (finalStatus.agent_capability_grants.some((g) => requested.includes(g.capability) && (g.status === "denied" || g.status === "revoked"))) {
++          if ((finalStatus.approval_capability_grants ?? finalStatus.agent_capability_grants).some((g) => requested.includes(g.capability) && (g.status === "denied" || g.status === "revoked"))) {
 +            throw new AgentAuthSDKError("agent_rejected", "Capability request was denied.");
 +          }
            conn.capabilityGrants = finalStatus.agent_capability_grants;
@@ -51,7 +51,7 @@ index ad2b1cf4bf51ce45440ed07d982f1915298fc22b..0021a94daad97641db480348cb3bdfd2
        }
      }
 -    return this.pollForApproval(config, host, agentId, approval, signal);
-+    return this.pollForApproval(config, host, agentId, approval, signal, opts?.isReady);
++    return this.pollForApproval(config, host, agentId, approval, signal, opts?.isReady, opts?.requestedCapabilities);
    }
 -  async waitForApprovalSSE(config, host, agentId, notificationUrl, signal) {
 +  async waitForApprovalSSE(config, host, agentId, notificationUrl, signal, isReady) {
@@ -72,19 +72,22 @@ index ad2b1cf4bf51ce45440ed07d982f1915298fc22b..0021a94daad97641db480348cb3bdfd2
      });
    }
 -  async pollForApproval(config, host, agentId, approval, signal) {
-+  async pollForApproval(config, host, agentId, approval, signal, isReady) {
++  async pollForApproval(config, host, agentId, approval, signal, isReady, requestedCapabilities) {
      const interval = (approval.interval ?? 5) * 1e3;
      const deadline = Date.now() + Math.min((approval.expires_in ?? 300) * 1e3, this.approvalTimeoutMs);
      while (Date.now() < deadline) {
-@@ -1568,6 +1579,7 @@ var AgentAuthClient = class {
+@@ -1568,6 +1579,10 @@ var AgentAuthClient = class {
          });
          const url = new URL(this.resolveEndpoint(config, "status", "/agent/status"));
          url.searchParams.set("agent_id", agentId);
-+        if (isReady && approval.device_code) url.searchParams.set("approval_id", approval.device_code);
++        if (isReady && approval.device_code) {
++          url.searchParams.set("approval_id", approval.device_code);
++          url.searchParams.set("approval_capabilities", JSON.stringify(requestedCapabilities));
++        }
          const res = await this.fetchFn(url.toString(), {
            method: "GET",
            headers: {
-@@ -1578,10 +1590,12 @@ var AgentAuthClient = class {
+@@ -1578,10 +1593,12 @@ var AgentAuthClient = class {
          });
          if (!res.ok) continue;
          const status = await res.json();
@@ -99,7 +102,7 @@ index ad2b1cf4bf51ce45440ed07d982f1915298fc22b..0021a94daad97641db480348cb3bdfd2
            throw new AgentAuthSDKError(
              `agent_${status.status}`,
 diff --git a/dist/tools-entry-BiGdEQN2.d.ts b/dist/tools-entry-BiGdEQN2.d.ts
-index 8d9533e8f3de0ef93ae982ab0440f038ed045aa6..b3c1625d941c9eea4b1378bb1078db6127f8e19e 100644
+index 8d9533e8f3de0ef93ae982ab0440f038ed045aa6..f4d3b3b72ae4082cf265457ae53eb4d1f118da7b 100644
 --- a/dist/tools-entry-BiGdEQN2.d.ts
 +++ b/dist/tools-entry-BiGdEQN2.d.ts
 @@ -146,6 +146,8 @@ interface ProviderConfig {
@@ -111,10 +114,11 @@ index 8d9533e8f3de0ef93ae982ab0440f038ed045aa6..b3c1625d941c9eea4b1378bb1078db61
      method: string;
      verification_uri?: string;
      verification_uri_complete?: string;
-@@ -166,6 +168,7 @@ interface RegisterResponse {
+@@ -166,6 +168,8 @@ interface RegisterResponse {
  }
  /** Status response from GET /agent/status — §6.5. */
  interface StatusResponse {
++    approval_capability_grants?: CapabilityGrant[];
 +    approval_status?: "pending" | "approved" | "denied" | "expired";
      agent_id: string;
      name: string;

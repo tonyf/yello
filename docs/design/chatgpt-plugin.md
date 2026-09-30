@@ -555,3 +555,22 @@ seconds. Full server passes 954 with 83 environment gates and four routing check
 types, lint, formatting, diff checks, and frozen offline installation pass. GitHub
 CI on the prior `b3105f36` head passed all twelve checks. Fresh adversarial review
 and CI remain pending for this correction. No production changes were made.
+
+Request disposition alone did not identify which scopes a partial owner approval
+covered. The optional polling query now includes the original requested scopes;
+the provider projects their coverage from every fresh active grant using its
+existing constraint helper. That helper now preserves every existing restricted
+field and treats empty constraints as unrestricted. The projection is separate
+from the complete grant summary, so caching approval cannot discard unrelated
+authority. Neither read grants authority or bypasses native route checks.
+
+Verified 2026-09-30 at 20:26 UTC: all 22 provider/SDK PostgreSQL tests pass, including
+both partial-approval orientations, a later constrained summary hiding an approved
+broad row, omitted restrictions, added restrictions, empty constraints, malformed
+query input, missing/wrong-runtime requests, and preservation of other grants.
+Real registration and owner approval pass five further checks. The final live
+local E2E passes 788 assertions in 98.62 seconds; full server passes 954 with 83
+environment gates and four routing checks. Types, lint, format, diff checks, and
+frozen offline installation pass. The event server's older unit job timed out
+without a failed assertion and has been retried; later descendant heads already
+passed their complete CI suites. Fresh review and CI for this revision are pending.

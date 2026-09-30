@@ -13,7 +13,6 @@ const EventGrant = z.object({
 	capability: z.literal("events:subscribe"),
 	status: z.literal("active"),
 	expires_at: z.string().nullable().optional(),
-	constraints: z.unknown().optional(),
 });
 
 /** Validate known product limits before asking the owner to renew event authority. */
@@ -34,18 +33,14 @@ export async function subscribeAgentEvents(
 	runtime.assertCurrent();
 	const grants = status.agent_capability_grants.map((grant) => EventGrant.safeParse(grant));
 
-	const current = grants.find(
+	const current = grants.some(
 		(grant) => grant.success && (grant.data.expires_at == null || Date.parse(grant.data.expires_at) > Date.now()),
 	);
 
-	if (current?.success && !z.strictObject({}).nullable().optional().safeParse(current.data.constraints).success)
-		throw new CliError(
-			"This event grant has constraints that event subscriptions cannot yet evaluate.",
-			"event_authority_unavailable",
-			403,
-		);
-
-	if (!current?.success)
+	// Agent Auth summarizes one grant per capability. A newer constrained grant can
+	// hide an older unrestricted grant; the fresh server guard evaluates all rows.
+	if (current) await runtime.api.eventSubscriptions();
+	else
 		await runtime.auth.requestCapability({
 			agentId: runtime.authAgentId,
 			capabilities: ["events:subscribe"],

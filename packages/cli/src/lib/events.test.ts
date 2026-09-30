@@ -9,11 +9,12 @@ const input = { type: "gmail", key: null, instruction: null };
 function fixture(
 	options: {
 		kind?: "persistent" | "ephemeral";
-		grant?: Record<string, unknown>;
-		changeAt?: "status" | "approval";
+		grants?: Record<string, unknown>[];
+		authorityError?: Error;
+		changeAt?: "status" | "authority" | "approval";
 	} = {},
 ) {
-	const calls = { status: 0, approvals: 0, subscriptions: 0 };
+	const calls = { status: 0, authority: 0, approvals: 0, subscriptions: 0 };
 	let current = true;
 
 	const runtime = {
@@ -28,7 +29,7 @@ function fixture(
 
 				if (options.changeAt === "status") current = false;
 
-				return { agent_capability_grants: options.grant ? [options.grant] : [] };
+				return { agent_capability_grants: options.grants ?? [] };
 			},
 			requestCapability: async () => {
 				calls.approvals++;
@@ -37,6 +38,15 @@ function fixture(
 			},
 		} as unknown as AgentAuthClient,
 		api: {
+			eventSubscriptions: async () => {
+				calls.authority++;
+
+				if (options.changeAt === "authority") current = false;
+
+				if (options.authorityError) throw options.authorityError;
+
+				return { data: [] };
+			},
 			subscribeEvents: async () => {
 				calls.subscriptions++;
 
@@ -56,43 +66,64 @@ test("invalid subscription input and ephemeral agents never request approval", a
 		).rejects.toMatchObject({
 			code: options.kind === "ephemeral" ? "persistent_agent_required" : "invalid_arguments",
 		});
-		expect(calls).toEqual({ status: 0, approvals: 0, subscriptions: 0 });
+		expect(calls).toEqual({ status: 0, authority: 0, approvals: 0, subscriptions: 0 });
 	}
 });
 
-test("an expired active event grant requests renewal before subscribing", async () => {
-	const { runtime, calls } = fixture({
-		grant: { capability: "events:subscribe", status: "active", expires_at: "2020-01-01T00:00:00Z" },
+for (const grants of [[], [{ capability: "events:subscribe", status: "active", expires_at: "2020-01-01T00:00:00Z" }]]) {
+	test(`missing or expired event grants request renewal (${JSON.stringify(grants)})`, async () => {
+		const { runtime, calls } = fixture({ grants });
+
+		await subscribeAgentEvents(runtime, input);
+		expect(calls).toEqual({ status: 1, authority: 0, approvals: 1, subscriptions: 1 });
 	});
+}
 
-	await subscribeAgentEvents(runtime, input);
-	expect(calls).toEqual({ status: 1, approvals: 1, subscriptions: 1 });
-});
-
-for (const constraints of [undefined, null, {}]) {
-	test(`a current unrestricted event grant does not renew (${JSON.stringify(constraints)})`, async () => {
+for (const constraints of [undefined, null, {}, { type: { eq: "gmail" } }, "malformed"]) {
+	test(`a current summary defers to server authority (${JSON.stringify(constraints)})`, async () => {
 		const { runtime, calls } = fixture({
-			grant: { capability: "events:subscribe", status: "active", constraints, expires_at: null },
+			grants: [{ capability: "events:subscribe", status: "active", constraints, expires_at: null }],
 		});
 
 		await subscribeAgentEvents(runtime, input);
-		expect(calls).toEqual({ status: 1, approvals: 0, subscriptions: 1 });
+		expect(calls).toEqual({ status: 1, authority: 1, approvals: 0, subscriptions: 1 });
 	});
 }
 
-for (const constraints of [{ type: { eq: "gmail" } }, "malformed"]) {
-	test(`a constrained or malformed event grant stays denied (${JSON.stringify(constraints)})`, async () => {
-		const { runtime, calls } = fixture({ grant: { capability: "events:subscribe", status: "active", constraints } });
-		await expect(subscribeAgentEvents(runtime, input)).rejects.toMatchObject({ code: "event_authority_unavailable" });
-		expect(calls).toEqual({ status: 1, approvals: 0, subscriptions: 0 });
+for (const code of ["event_authority_unavailable", "runtime_changed", "http_503"]) {
+	test(`a rejected fresh authority check cannot widen or subscribe (${code})`, async () => {
+		const { runtime, calls } = fixture({
+			grants: [{ capability: "events:subscribe", status: "active", constraints: { type: { eq: "gmail" } } }],
+			authorityError: new CliError("Denied", code, code === "http_503" ? 503 : 403),
+		});
+
+		await expect(subscribeAgentEvents(runtime, input)).rejects.toMatchObject({ code });
+		expect(calls).toEqual({ status: 1, authority: 1, approvals: 0, subscriptions: 0 });
 	});
 }
 
-for (const changeAt of ["status", "approval"] as const) {
+for (const reversed of [false, true]) {
+	test(`duplicate grant summary ordering cannot change authorization (${reversed})`, async () => {
+		const grants = [
+			{ capability: "events:subscribe", status: "active", constraints: { type: { eq: "gmail" } } },
+			{ capability: "events:subscribe", status: "active", constraints: null },
+		];
+
+		const { runtime, calls } = fixture({ grants: reversed ? [...grants].reverse() : grants });
+		await subscribeAgentEvents(runtime, input);
+		expect(calls).toEqual({ status: 1, authority: 1, approvals: 0, subscriptions: 1 });
+	});
+}
+
+for (const changeAt of ["status", "authority", "approval"] as const) {
 	test(`a selection changed during ${changeAt} cannot subscribe`, async () => {
-		const { runtime, calls } = fixture({ changeAt });
+		const { runtime, calls } = fixture({
+			changeAt,
+			grants: changeAt === "authority" ? [{ capability: "events:subscribe", status: "active" }] : [],
+		});
+
 		await expect(subscribeAgentEvents(runtime, input)).rejects.toMatchObject({ code: "assignment_changed" });
-		expect(calls.approvals).toBe(changeAt === "status" ? 0 : 1);
+		expect(calls.approvals).toBe(changeAt === "approval" ? 1 : 0);
 		expect(calls.subscriptions).toBe(0);
 	});
 }

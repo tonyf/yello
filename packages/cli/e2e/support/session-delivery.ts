@@ -8,6 +8,7 @@ import { z } from "zod";
 import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
 import { closeRegistration, readRegistration } from "../../src/lib/hooks/registration";
+import { exerciseEventAuthority } from "./event-authority";
 import type { CliE2EHarness } from "./harness";
 import { basicProcessEnvironment } from "./managed-process";
 
@@ -339,7 +340,7 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		expect(storage.getStartup(`claude:${claudeId}`)).toBeNull();
 		expect(storage.listIdentities(harness.serverOrigin)).toHaveLength(before);
 		// Subscribing is the opt-in: events reach the agent while its chat selection is still unconfigured.
-		await run(["events", "subscribe", "--type", "gmail", "--key", "gmail-*"], claudeEnv);
+		await exerciseEventAuthority(harness, storage, persistent.agent.id, claudeEnv);
 		const { key } = await harness.aliceHuman.createApiKey(["events:publish"]);
 
 		const publish = async (id: string) => {
@@ -369,7 +370,7 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		expect((await claude.callTool({ name: "acknowledge_batch", arguments: eventInput })).isError).not.toBe(true);
 		expect((await publish("message-1")).deliveries).toEqual([expect.objectContaining({ status: "duplicate" })]);
 		expect(await run(["delivery", "status"], claudeEnv)).toMatchObject({
-			inbox: { state: "listening", position: "1", pending: null },
+			inbox: { state: "listening", position: "2", pending: null },
 		});
 		const eventNotifications = notifications.length;
 

@@ -494,3 +494,23 @@ deadline; the configured suite passed when rerun without competing native tests.
 Types, lint, formatting, and diff checks pass. The CLI E2E will validate the delivery
 write through the real local server after this correction reaches its draft layer.
 Source: [Bun SQL documentation](https://bun.sh/docs/runtime/sql).
+
+The CLI review found that Agent Auth 0.6.2 summarizes only one grant per
+capability, preferring the newest active row. A constrained summary can hide an
+older valid unrestricted grant. The CLI now uses the existing subscription read
+endpoint's fresh database guard before dispatch, instead of treating that summary
+as effective authority. Missing or expired grants still use the existing owner
+renewal flow; rejected authority checks never request broader permission.
+
+Verified 2026-09-30 at 19:09 UTC: sixteen preflight tests pass, including summary
+ordering, unavailable authority, and binding changes during each wait. The live
+local CLI E2E passes 788 assertions through real auth/HTTP, Bun SQL over an
+isolated PGlite PostgreSQL wire server, Redis, and S2 Lite. Its real-provider
+regression verifies the collapsed constrained summary, accepts the older valid
+grant, and denies constrained-only authority without creating another approval.
+The same run verifies publication JSON, delivery JSON, native Claude receipt ACK,
+and duplicate publication. The inbox cursor assertion now includes its generation
+fence record. Types, lint, formatting, and the E2E's standalone build pass; the
+configured full CLI regression rerun is still running. Native PostgreSQL adapter
+and concurrency checks are recorded above; remote S2 and hosted host acceptance
+remain separate. Source: [Agent Auth documentation](https://better-auth.com/docs/plugins/agent-auth).

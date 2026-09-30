@@ -724,7 +724,58 @@ until the callback lifecycle is implemented and configured.
 The installed-package tests cover ESM and CommonJS discovery, extension dispatch,
 the optional list-change flag, tool-only discovery, missing handlers, and legacy
 tool-only initialization. Frozen offline installation and server type checking
-pass. Full regression and adversarial review are being followed.
+pass. Full server regression passed 999 tests with 83 explicit gates and four
+routing tests. Adversarial review is clear on `8062bc43`. PR #287 remains a draft;
+quality/build and live E2E passed. Its unit retry remains in progress after a
+Better Auth browser cleanup timer raised `window is not defined` after all 691
+web assertions passed. The failure is retained, without weakening assertions.
 Sources: [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events),
 [MCP server SDK](https://github.com/modelcontextprotocol/typescript-sdk/tree/main/packages/server),
 and [Bun dependency patches](https://bun.com/docs/pm/cli/patch).
+
+## Hosted webhook lifecycle
+
+The next draft layer adds opt-in Events on the same authenticated modern MCP
+endpoint. `yello.event.available` subscribes to an existing native event rule and
+contains only bounded agent, subscription, and delivery identifiers. The shared
+`read_event` tool fetches the original delivered record through current owner,
+runtime, rule, retention, and event-authority checks. Neither webhook receipt nor
+that read claims or acknowledges the native inbox.
+
+Callback verification and every delivery use the existing public HTTPS transport:
+all resolved addresses must be public, the connection pins an approved address,
+TLS retains the callback hostname, redirects are forbidden, and response/time
+bounds apply. Standard Webhooks signs exact serialized bytes with a fresh
+timestamp on each attempt. Deterministic subscription and delivery IDs survive
+restart and response loss. Callback keys are encrypted under a trusted explicit
+configuration key and bound to the subscription identity; rotation signs with
+both keys for five minutes and cleanup removes retired keys.
+
+Additive SQL tables retain finite subscriptions and pending delivery jobs. A
+bounded explicit-start worker reconciles the native durable journal and reserves
+an attempt before network dispatch. Concurrent workers claim one job, crashes
+consume the reserved attempt, and uncertainty retries the original ID and bytes
+at most six times. 410, 413, and other terminal client responses stop retries.
+No replay or native cursor advancement is promised. Each dispatch locks and
+revalidates immutable OAuth binding, consent, human session, runtime/host,
+capabilities, original native rule, legal acceptance, and expiry. Refresh only
+narrows the existing scope ceiling. Revocation stops dispatch and further queuing.
+
+Verified 2026-09-30 at 22:30 UTC: 27 native PostgreSQL/TLS protocol and lifecycle
+tests pass, including callback challenges, DNS rebinding, exact uncertain
+receipts, rotation, revocation, concurrent limits, worker races, and crash
+recovery. Full server passed 1,023 tests with 83 explicit gates plus four routing
+tests. Native MCP tests passed all 86; server/CLI type checks and lint pass.
+Native live E2E passed 810 assertions, including MCP event fetch with unchanged
+inbox receipt state. Draft PR publication, adversarial review, and CI are being
+followed. Production routes and workers remain unmounted; content writes stay
+closed pending the selected MCP-local detector path. Tests use disposable local
+credentials and TLS material, and no production migration has been applied.
+
+Earlier event-server #282 and shared-contract #284 unit retries now pass. The
+CLI-events #283 retry reached web tests and hit the job's fifteen-minute deadline;
+its CLI, server, quality/build, live E2E, and all eight privacy platform checks
+passed. The CI timing limit remains under investigation.
+
+Sources: [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)
+and [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/tree/main/libraries/javascript).

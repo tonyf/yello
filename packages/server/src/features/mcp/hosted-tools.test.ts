@@ -280,10 +280,10 @@ async function call(name: string, args: Record<string, unknown> = {}, bearer?: s
 	return result.body.result;
 }
 
-test("modern discovery exposes 30 applicable tools and no native session controls", async () => {
+test("modern discovery exposes 31 applicable tools and no native session controls", async () => {
 	expect((await rpc("server/discover")).body.result.capabilities).toMatchObject({ tools: {} });
 	const tools = (await rpc("tools/list")).body.result.tools;
-	expect(tools).toHaveLength(30);
+	expect(tools).toHaveLength(31);
 
 	for (const name of [
 		"read_batch",

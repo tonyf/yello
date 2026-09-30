@@ -24,10 +24,12 @@ const metadataSchema = z.record(z.string(), z.union([z.string(), z.number(), z.b
 export async function resolveHostedAgentPrincipal(
 	claims: HostedGrantClaims,
 	resource: string,
+	options: { database?: Pick<typeof db, "select">; lock?: boolean } = {},
 ): Promise<HostedAgentPrincipal | null> {
 	const now = new Date();
+	const database = options.database ?? db;
 
-	const bindings = await db
+	const bindingQuery = database
 		.select({
 			grant: mcpAgentGrant,
 			owner: user,
@@ -112,6 +114,8 @@ export async function resolveHostedAgentPrincipal(
 		)
 		.limit(2);
 
+	const bindings = await (options.lock ? bindingQuery.for("share") : bindingQuery);
+
 	// The provider stores consent independently. An ambiguous binding cannot be
 	// resolved by choosing whichever consent happens to be returned first.
 	if (bindings.length !== 1) return null;
@@ -127,7 +131,7 @@ export async function resolveHostedAgentPrincipal(
 		grant.approvedScopes.filter((scope) => tokenScopes.has(scope) && consentScopes.includes(scope)),
 	);
 
-	const grants = await db
+	const grantQuery = database
 		.select()
 		.from(agentCapabilityGrant)
 		.where(
@@ -137,6 +141,8 @@ export async function resolveHostedAgentPrincipal(
 				or(isNull(agentCapabilityGrant.expiresAt), gt(agentCapabilityGrant.expiresAt, now)),
 			),
 		);
+
+	const grants = await (options.lock ? grantQuery.for("share") : grantQuery);
 
 	const effectiveGrants = grants.filter(
 		(entry) => scopes.has(entry.capability) && AGENT_CAPABILITY_NAMES.some((name) => name === entry.capability),

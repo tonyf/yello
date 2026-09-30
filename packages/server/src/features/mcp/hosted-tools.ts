@@ -211,6 +211,9 @@ class HostedAgentTools {
 		list_event_subscriptions: action(toolInputs.list_event_subscriptions, async () =>
 			read(await this.api.inbox.subscriptions.$get()),
 		),
+		read_event: action(toolInputs.read_event, async (input) =>
+			read(await this.api.inbox.events[":deliveryId"].$get({ param: { deliveryId: input.delivery_id } })),
+		),
 		subscribe_events: action(toolInputs.subscribe_events, async (value) => {
 			if (this.principal.auth.agent.kind !== "persistent")
 				throw new HostedToolError("persistent_required", "Only persistent agents can subscribe to events.");

@@ -42,10 +42,13 @@ export function legalScope(userId: string, organizationId?: string | null): Lega
 		: { scopeId: userId, scopeType: "user" };
 }
 
-export async function hasAcceptedTerms(scope: LegalScope) {
+export async function hasAcceptedTerms(
+	scope: LegalScope,
+	options: { database?: Pick<typeof db, "select">; lock?: boolean } = {},
+) {
 	if (!legalPublished()) return true;
 
-	const [record] = await db
+	const query = (options.database ?? db)
 		.select({ digest: legalAcceptance.documentDigest })
 		.from(legalAcceptance)
 		.where(
@@ -56,6 +59,8 @@ export async function hasAcceptedTerms(scope: LegalScope) {
 			),
 		)
 		.limit(1);
+
+	const [record] = await (options.lock ? query.for("share") : query);
 
 	return record?.digest === legalDocumentDigest;
 }

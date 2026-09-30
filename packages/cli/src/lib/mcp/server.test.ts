@@ -104,7 +104,7 @@ async function fixture(options: { uncertain?: boolean; revoked?: () => boolean; 
 test("legacy MCP hosts discover agent and swarm tools without identity selectors", async () => {
 	const { client, call } = await fixture();
 	const listed = await client.listTools();
-	expect(listed.tools).toHaveLength(37);
+	expect(listed.tools).toHaveLength(38);
 	expect(listed.tools.some((tool) => tool.name === "create_chat" || tool.name === "switch_identity")).toBe(false);
 	expect(listed.tools.every((tool) => tool.outputSchema !== undefined)).toBe(true);
 	const missing = await call("list_chats", {});

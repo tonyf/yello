@@ -90,5 +90,6 @@ export const eventDelivery = pgTable(
 	(table) => [
 		unique("event_delivery_event_agent_uidx").on(table.publicationId, table.agentId),
 		index("event_delivery_agentId_idx").on(table.agentId),
+		index("event_delivery_subscription_created_idx").on(table.subscriptionId, table.createdAt, table.id),
 	],
 );

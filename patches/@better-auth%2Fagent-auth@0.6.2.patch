@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d28ac0e512 100644
+index 2b0aee610763da607022234b76cb9a21a5f3ae1d..15edd8aa36540f55706fa35f7e875d6e1c3389ed 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -300,7 +300,8 @@ async function createGrantRows(adapter, agentId, capabilityIds, grantedBy, grant
@@ -128,7 +128,28 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d2
        );
        if (pendingCapNames.length > 0) {
          await createGrantRows(ctx.context.adapter, agent.id, pendingCapNames, agentUserId, {
-@@ -5084,6 +5080,9 @@ function createHost(opts) {
+@@ -4441,12 +4437,18 @@ function requestCapability(opts) {
+       const hasRevokedOrDenied = (capId) => existingGrants.some(
+         (g) => g.capability === capId && (g.status === "revoked" || g.status === "denied")
+       );
++      // Yello event routes cannot evaluate constraints yet. A fresh constrained
++      // event grant must not be broadened automatically from the host budget.
++      const requiresOwnerApproval = (capId) => hasRevokedOrDenied(capId) ||
++        (capId === "events:subscribe" && activeGrants2.some(
++          (g) => g.capability === capId && g.constraints && Object.keys(g.constraints).length > 0
++        ));
+       let autoApprove;
+       let needsApproval;
+       if (hostIsActive && hostBudget.length > 0) {
+-        autoApprove = newOnly.filter((c) => hasCapability(hostBudget, c) && !hasRevokedOrDenied(c));
++        autoApprove = newOnly.filter((c) => hasCapability(hostBudget, c) && !requiresOwnerApproval(c));
+         needsApproval = newOnly.filter(
+-          (c) => !hasCapability(hostBudget, c) || hasRevokedOrDenied(c)
++          (c) => !hasCapability(hostBudget, c) || requiresOwnerApproval(c)
+         );
+       } else {
+         autoApprove = [];
+@@ -5084,6 +5086,9 @@ function createHost(opts) {
            }
            const reactivateUpdate = {
              defaultCapabilities: defaultCapabilityIds,
@@ -138,7 +159,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d2
              publicKey: JSON.stringify(publicKey),
              jwksUrl: jwksUrl ?? null,
              userId: session.user.id,
-@@ -6561,6 +6560,12 @@ var agentSchema = () => ({
+@@ -6561,6 +6566,12 @@ var agentSchema = () => ({
            }
          }
        },

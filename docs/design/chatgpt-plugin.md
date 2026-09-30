@@ -515,12 +515,28 @@ configured full CLI regression rerun is still running. Native PostgreSQL adapter
 and concurrency checks are recorded above; remote S2 and hosted host acceptance
 remain separate. Source: [Agent Auth documentation](https://better-auth.com/docs/plugins/agent-auth).
 
-The configured full CLI rerun subsequently passed 1,070 tests with 21 environment
-gates in 395.85 seconds. Adversarial review continues on a provider renewal case:
-an active constrained grant discovered during renewal may be auto-approved from
-the host budget. Its disposition remains open; the current draft is not declared
-complete. GitHub's CLI E2E and build pass on `c38e926f`; a macOS x64 privacy job
-failed and is being inspected.
+The configured full CLI rerun passed 1,070 tests with 21 environment gates in
+395.85 seconds. Adversarial review then reproduced a renewal race: after a stale
+empty status response, Agent Auth could discover a constrained event grant and
+automatically create broader authority from the host budget. An ahead client
+clock could also misclassify a server-current grant as expired. The provider patch
+now sends event broadening through its existing owner approval flow when its
+fresh read finds a current nonempty constrained event grant. The CLI trusts the
+provider's server-filtered active summary and leaves final authority to the fresh
+event guard. The correction is limited to event renewal and retains existing
+host-budget behavior for unrestricted or expired grants.
+
+Verified 2026-09-30 at 19:38 UTC: all fifteen real-provider PostgreSQL tests pass,
+including stale status followed by a new constrained grant without revoked/denied
+history, pending broader authority, preserved constraints, mixed grants, and
+ordinary renewal. Sixteen CLI preflight tests pass, including an ahead local clock
+and no automatic renewal of the server-active constrained summary. The live local
+E2E passes all 788 assertions after the provider correction; full server passes
+954 with 83 environment gates plus four routing checks. Types, lint, formatting,
+diff checks, and frozen offline dependency installation pass. A macOS x64 privacy
+CI failure on the prior head was a GitHub DNS lookup error downloading the pinned
+notification binary; that failed job has been retried. Fresh review and CI on this
+revision remain pending.
 
 ## Shared MCP tool contract
 

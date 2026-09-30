@@ -222,6 +222,145 @@ describe("reactivation preserves approved grants", () => {
 		expect(await activeGrants(agentId)).toEqual([...capabilities].sort());
 	}, 30_000);
 
+	async function requestGrant(agentId: string, agentKeypair: Keypair, capability = "events:subscribe") {
+		const jwt = await signAgentJWT({ agentKeypair, agentId, audience: issuer });
+
+		return auth.handler(
+			new Request(`${issuer}/agent/request-capability`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
+				body: JSON.stringify({ capabilities: [capability] }),
+			}),
+		);
+	}
+
+	test("a current constrained event grant requires owner approval before broadening", async () => {
+		const { agentId, agentKeypair } = await register(["events:subscribe"]);
+		const constraints = JSON.stringify({ type: { eq: "gmail" } });
+		await db
+			.update(schema.agentCapabilityGrant)
+			.set({ constraints, expiresAt: new Date(Date.now() + 60_000) })
+			.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+		const response = await requestGrant(agentId, agentKeypair);
+		const body = await response.json();
+
+		expect(response.status, JSON.stringify(body)).toBe(200);
+		expect(body).toMatchObject({ status: "pending", approval: { method: "device_authorization" } });
+
+		const rows = await db
+			.select()
+			.from(schema.agentCapabilityGrant)
+			.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+
+		expect(rows).toHaveLength(2);
+		expect(rows).toContainEqual(expect.objectContaining({ status: "active", constraints }));
+		expect(rows).toContainEqual(expect.objectContaining({ status: "pending", constraints: null }));
+		expect(rows.some((row) => row.status === "active" && row.constraints === null)).toBe(false);
+	}, 30_000);
+
+	test("a constrained event grant appearing after an empty status read cannot be auto-approved", async () => {
+		const { agentId, agentKeypair } = await register(["profile:read"]);
+		const jwt = await signAgentJWT({ agentKeypair, agentId, audience: issuer });
+
+		const status = await auth.handler(
+			new Request(`${issuer}/agent/status`, { headers: { authorization: `Bearer ${jwt}` } }),
+		);
+
+		const snapshot = await status.json();
+
+		expect(status.status).toBe(200);
+		expect(
+			snapshot.agent_capability_grants.some(
+				(grant: { capability: string }) => grant.capability === "events:subscribe",
+			),
+		).toBe(false);
+		await db.insert(schema.agentCapabilityGrant).values({
+			agentId,
+			capability: "events:subscribe",
+			constraints: JSON.stringify({ type: { eq: "gmail" } }),
+			status: "active",
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		});
+		const response = await requestGrant(agentId, agentKeypair);
+		const body = await response.json();
+
+		expect(response.status, JSON.stringify(body)).toBe(200);
+		expect(body.status).toBe("pending");
+
+		const rows = await db
+			.select()
+			.from(schema.agentCapabilityGrant)
+			.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+
+		expect(
+			rows.some(
+				(row) => row.status === "active" && row.capability === "events:subscribe" && row.constraints === null,
+			),
+		).toBe(false);
+		expect(rows.some((row) => row.status === "revoked" || row.status === "denied")).toBe(false);
+	}, 30_000);
+
+	for (const constraints of [null, "{}"]) {
+		test(`unrestricted event renewal retains its host budget behavior (${constraints})`, async () => {
+			const { agentId, agentKeypair } = await register(["events:subscribe"]);
+			await db
+				.update(schema.agentCapabilityGrant)
+				.set({ constraints })
+				.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+			const response = await requestGrant(agentId, agentKeypair);
+
+			expect(response.status).toBe(constraints === null ? 409 : 200);
+			expect(new Set(await activeGrants(agentId))).toEqual(new Set(["events:subscribe"]));
+		}, 30_000);
+	}
+
+	test("a mixed current event grant remains covered by its unrestricted row", async () => {
+		const { agentId, agentKeypair } = await register(["events:subscribe"]);
+		await db.insert(schema.agentCapabilityGrant).values({
+			agentId,
+			capability: "events:subscribe",
+			constraints: JSON.stringify({ type: { eq: "gmail" } }),
+			status: "active",
+			createdAt: new Date(Date.now() + 1000),
+			updatedAt: new Date(),
+		});
+		const response = await requestGrant(agentId, agentKeypair);
+
+		expect(response.status).toBe(409);
+		expect(await activeGrants(agentId)).toEqual(["events:subscribe", "events:subscribe"]);
+	}, 30_000);
+
+	test("expired constrained event grants can renew from the authorized host budget", async () => {
+		const { agentId, agentKeypair } = await register(["events:subscribe"]);
+		await db
+			.update(schema.agentCapabilityGrant)
+			.set({
+				constraints: JSON.stringify({ type: { eq: "gmail" } }),
+				expiresAt: new Date(Date.now() - 60_000),
+			})
+			.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+		const response = await requestGrant(agentId, agentKeypair);
+		const body = await response.json();
+
+		expect(response.status, JSON.stringify(body)).toBe(200);
+		expect(body.status).toBe("active");
+		expect(await activeGrants(agentId)).toEqual(["events:subscribe"]);
+	}, 30_000);
+
+	test("other capability renewal retains its existing host budget behavior", async () => {
+		const { agentId, agentKeypair } = await register(["profile:read"]);
+		await db
+			.update(schema.agentCapabilityGrant)
+			.set({ constraints: JSON.stringify({ example: { eq: "value" } }) })
+			.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+		const response = await requestGrant(agentId, agentKeypair, "profile:read");
+		const body = await response.json();
+
+		expect(response.status, JSON.stringify(body)).toBe(200);
+		expect(body.status).toBe("active");
+	}, 30_000);
+
 	test("closing registration keeps the host budget for existing runtimes", async () => {
 		const narrowed = ["profile:read"];
 		const { agentId, agentKeypair } = await register(narrowed);

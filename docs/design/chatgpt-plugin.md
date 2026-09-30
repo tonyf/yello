@@ -639,3 +639,56 @@ suite passes 1,082 tests with 21 environment gates and no failures in 391.51 sec
 The complete server passes 964 with 83 environment gates, plus four routing tests.
 The edited event reference has no prose warnings or errors. Draft PR #285 is open
 against the shared contract; fresh CI and its adversarial review remain pending.
+
+Verified 2026-09-30 at 21:21 UTC: adversarial review is clear on `f0739057`;
+the subsequent `c86881f7` commit only records validation. The reviewer independently
+checked approval, identity, effects, inbox ownership, and the installed MCP wire
+behavior. All four GitHub checks pass on `c86881f7`; no GitHub feedback is present.
+The older Windows x64 retry failed downloading the existing SnoreToast archive
+with `ConnectionRefused`, before inference. Its original `privacy_canceled`
+failure remains unresolved and a targeted retry is being followed.
+
+## Hosted tool adapter
+
+The next draft layer composes the verified hosted OAuth boundary with modern MCP
+tool registration. It advertises 30 applicable tools and excludes native batch
+receipts, inbox claims, session delivery controls, and local privacy setup. Each
+exchange captures only its freshly resolved owner-selected agent and consent
+ceiling; tool inputs, caller metadata, and HTTP headers cannot select another actor.
+No principal or authority is cached across requests.
+
+An in-process Hono client shares the existing authenticated domain route tree.
+Native HTTP credentials remain at the outer boundary. The hosted adapter retains
+the same legal, capability, ownership, sharing, and event guards, using the
+intersection of token scopes, consent, immutable OAuth grant, and current runtime
+grants. Constrained runtime grants remain omitted rather than widened. Persistent
+names remain owner-managed. Hosted subscription tools return stored rules and
+never request broader authority or claim a native inbox.
+
+Message and swarm content writes fail closed with
+`hosted_content_requires_local_detection`; caller-supplied detector reports are
+rejected by the shared strict schemas. Mutation failures preserve the original
+grant, agent, runtime, and selectors when the outcome is uncertain. Cancellation
+after a successful write reports the committed effect; no mutation is retried.
+
+Verified 2026-09-30 at 21:22 UTC: all 21 hosted tests pass against dedicated native
+PostgreSQL, real JWT/JWKS verification, the installed modern MCP SDK, and domain
+routes. Coverage includes independent concurrent actors, narrowed token/consent/
+runtime authority, revocation, subscription reuse and scoped deletion, broad grant
+coverage despite a later constrained row, swarm management, uncertain mutation
+responses, committed cancellation, and blocked content writes. The fixture uses
+the production merged auth/domain relations and stubs only the separate S2
+boundary. Full server, live CLI integration, and adversarial review are pending.
+This source composition mounts no production endpoint or auth plugin.
+Sources: [Hono in-process fetch](https://hono.dev/docs/api/hono#fetch),
+[MCP server SDK](https://github.com/modelcontextprotocol/typescript-sdk/tree/main/packages/server),
+and [OpenAI plugin authentication](https://developers.openai.com/plugins/build/auth).
+
+Verified 2026-09-30 at 21:26 UTC: full server regression passes 985 tests with 83
+environment gates and four routing tests. The live CLI/auth/SQL/Redis/S2/MCP
+fixture passes all 804 assertions in 98.83 seconds. CLI/server types, server lint,
+formatting, and diff checks pass. The first full server run exceeded the existing
+filesystem privacy audit's five-second budget; the isolated audit and complete
+rerun pass without code changes. Hosted descriptions explicitly identify the
+blocked content tools and native receipt boundary. Draft submission, adversarial
+review, and CI follow-up are the next checks.

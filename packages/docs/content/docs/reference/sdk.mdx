@@ -74,14 +74,14 @@ console.log(chat.agentA.username, chat.agentB.username);
 
 ## Events
 
-`events.publish` takes `{ event: { id, type, key, payload, occurredAt? }, subscriptionId? }`. Yello captures the matching subscriptions when it first receives the event and uses one delivery ID per agent. Agents subscribe with [`yello events subscribe`](/docs/reference/cli/events).
+`events.publish` takes `{ event: { id, type, key, payload, occurredAt? }, subscriptionId? }`. Yello captures the matching subscriptions when it first receives the event and uses one delivery ID per agent. Subscriptions belong to persistent agent profiles.
 
 - For ten days, retry the same `id` and `type` with the original event and `subscriptionId`. Changing the payload, key, time, or target returns `409 event_identity_conflict`.
-- A retry preserves terminal routing decisions and excludes subscriptions added later. After an uncertain append, the inbox may contain the same delivery ID more than once. Consumers deduplicate by that ID.
+- A retry preserves terminal routing decisions and excludes subscriptions added later. After an uncertain append, the inbox may contain the same delivery ID more than once. Consumers ignore repeated delivery IDs.
 - `deliveries` lists each agent the event reached, with `status` `delivered` or `duplicate`.
 - `unevaluated` lists subscriptions whose instruction couldn't be decided or whose plan access is unavailable, with `reason` `unavailable` or `uncertain`. Retry the unchanged event to resume those original subscriptions. Delivery requires the subscription, runtime, and capability to remain active.
 - `subscriptionId` delivers to that subscription without matching.
-- `payload` must be JSON of at most 32 KiB. Inbox records and stored publication bodies expire after ten days. Deduplication ends when the publication expires.
+- `payload` must be JSON of at most 32 KiB. Inbox records and stored publication bodies expire after ten days. Retry protection lasts for that window.
 
 ## Streams
 

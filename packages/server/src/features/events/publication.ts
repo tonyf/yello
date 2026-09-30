@@ -10,6 +10,7 @@ import {
 } from "@server/db/schema";
 import { EventRoutingDecision, type InboundEvent, matchesKey } from "@server/protocol/events";
 import { and, eq, gt, isNull, or } from "drizzle-orm";
+import { eventCapabilityCondition } from "./authority";
 import { EventError } from "./inbox";
 
 export type Publication = typeof eventPublication.$inferSelect;
@@ -51,11 +52,7 @@ export async function currentSubscription(
 				eq(agentHost.status, "active"),
 				or(isNull(agentHost.userId), eq(agentHost.userId, ownerId)),
 				or(isNull(agentHost.expiresAt), gt(agentHost.expiresAt, now)),
-				eq(agentCapabilityGrant.capability, "events:subscribe"),
-				eq(agentCapabilityGrant.status, "active"),
-				or(isNull(agentCapabilityGrant.expiresAt), gt(agentCapabilityGrant.expiresAt, now)),
-				// No argument evaluator exists for instructed event publishing; constrained authority stays denied.
-				or(isNull(agentCapabilityGrant.constraints), eq(agentCapabilityGrant.constraints, "{}")),
+				eventCapabilityCondition(decision.runtimeId, now),
 			),
 		)
 		.limit(1);

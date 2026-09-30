@@ -206,7 +206,11 @@ async function refreshDecision(
 		decision.blockedReason = "unavailable";
 
 		if (decision.outcome !== "matches") decision.outcome = "unavailable";
+
+		return;
 	}
+
+	return current.organizationId;
 }
 
 function pendingInstruction(decision: EventRoutingDecision): decision is Instructed {
@@ -242,13 +246,19 @@ async function routePublication(publication: Publication, signal: AbortSignal) {
 
 		// Model/billing waits can outlive subscription deletion, grant revocation, rebinding, or plan changes.
 		const freshBilling: BillingCache = new Map();
+		const billingScopes = new Map<string, string | null>();
 
-		for (const decision of routing)
-			if (decision.outcome === "matches") await refreshDecision(tx, row, decision, freshBilling);
+		for (const decision of routing) {
+			if (decision.outcome !== "matches") continue;
+			const organizationId = await refreshDecision(tx, row, decision, freshBilling);
+
+			if (organizationId !== undefined) billingScopes.set(decision.subscriptionId, organizationId);
+		}
+
 		signal.throwIfAborted();
 		await tx.update(eventPublication).set({ routing }).where(eq(eventPublication.id, row.id));
 
-		return { ...row, routing };
+		return { ...row, routing, billingScopes };
 	});
 }
 
@@ -257,7 +267,12 @@ async function routePublication(publication: Publication, signal: AbortSignal) {
  * append whose acknowledgment was lost leaves the row in doubt and a retry appends it again under the
  * same delivery ID, which the CLI deduplicates. The row stays locked across the append so retries serialize.
  */
-async function deliver(publication: Publication, decision: EventRoutingDecision, signal: AbortSignal) {
+async function deliver(
+	publication: Publication,
+	decision: EventRoutingDecision,
+	signal: AbortSignal,
+	billingScope: string | null | undefined,
+) {
 	const event = publication.input.event;
 	const deliveryId = crypto.randomUUID();
 
@@ -302,7 +317,17 @@ async function deliver(publication: Publication, decision: EventRoutingDecision,
 		if (!original || publication.expiresAt <= new Date()) throw new EventError("event_identity_expired");
 
 		// Hold the exact live rule/runtime/grant rows across the bounded append. Revocation linearizes before or after it.
-		if (!(await currentSubscription(tx, publication.userId, original, true))) return null;
+		const current = await currentSubscription(tx, publication.userId, original, true);
+
+		if (!current) return null;
+
+		if (decision.instruction && !publication.input.subscriptionId && current.organizationId !== billingScope) {
+			// Billing returned for a different customer while the profile moved; retry with fresh entitlement.
+			decision.blockedReason = "unavailable";
+
+			return null;
+		}
+
 		signal.throwIfAborted();
 		const { generation, position } = await appendToInbox(row.record, tx, signal);
 		await tx.update(eventDelivery).set({ generation, position }).where(eq(eventDelivery.id, row.id));
@@ -330,7 +355,12 @@ export async function publishEvent(
 	const deliveries = [];
 
 	for (const decision of targets.values()) {
-		const delivery = await deliver(publication, decision, signal);
+		const delivery = await deliver(
+			publication,
+			decision,
+			signal,
+			publication.billingScopes.get(decision.subscriptionId),
+		);
 
 		if (delivery) deliveries.push(delivery);
 	}

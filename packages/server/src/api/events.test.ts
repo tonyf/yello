@@ -8,8 +8,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const s2 = vi.hoisted(() => ({
 	streams: new Map<string, ReadRecord[]>(),
 	configs: new Map<string, unknown>(),
+	fences: new Map<string, string>(),
 	appends: 0,
 	loseAck: 0,
+	loseAckStatus: 503,
 	resetBeforeAppend: false,
 }));
 
@@ -21,6 +23,10 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 				if (s2.streams.has(stream)) throw new S2Error({ message: "Exists", status: 409 });
 				s2.streams.set(stream, []);
 				s2.configs.set(stream, config);
+			},
+			reconfigure: async ({ stream, retentionPolicy }: { stream: string; retentionPolicy: unknown }) => {
+				if (!s2.streams.has(stream)) throw new S2Error({ message: "Missing stream", status: 404 });
+				s2.configs.set(stream, { retentionPolicy });
 			},
 		},
 		stream: (name: string) => {
@@ -37,6 +43,8 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 				append: async (input: AppendInput) => {
 					if (s2.resetBeforeAppend) {
 						s2.streams.delete(name);
+						s2.fences.delete(name);
+						s2.configs.delete(name);
 						s2.resetBeforeAppend = false;
 					}
 
@@ -44,13 +52,30 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 					s2.streams.set(name, found);
 
 					if (input.matchSeqNum !== found.length) throw new S2Error({ message: "Sequence mismatch", status: 412 });
+
+					if (input.fencingToken !== undefined && input.fencingToken !== (s2.fences.get(name) ?? ""))
+						throw new S2Error({ message: "Fence mismatch", status: 412 });
 					const start = found.length;
-					s2.appends++;
 
-					for (const record of input.records)
-						found.push({ seqNum: found.length, body: String(record.body), headers: [], timestamp: new Date() });
+					for (const record of input.records) {
+						const text = (value: string | Uint8Array) =>
+							typeof value === "string" ? value : new TextDecoder().decode(value);
 
-					if (s2.loseAck && s2.loseAck--) throw new S2Error({ message: "Connection reset", status: 503 });
+						const headers = record.headers?.map(([key, value]) => [text(key), text(value)] as const) ?? [];
+
+						if (headers.some(([key, value]) => key === "" && value === "fence"))
+							s2.fences.set(name, String(record.body));
+						else s2.appends++;
+						found.push({
+							seqNum: found.length,
+							body: String(record.body),
+							headers,
+							timestamp: new Date(),
+						});
+					}
+
+					if (s2.loseAck && s2.loseAck--)
+						throw new S2Error({ message: "Lost acknowledgment", status: s2.loseAckStatus });
 
 					return { start: { seqNum: start }, end: { seqNum: found.length } };
 				},
@@ -227,8 +252,10 @@ afterEach(() => {
 beforeEach(async () => {
 	s2.streams.clear();
 	s2.configs.clear();
+	s2.fences.clear();
 	s2.appends = 0;
 	s2.loseAck = 0;
+	s2.loseAckStatus = 503;
 	s2.resetBeforeAppend = false;
 	vi.mocked(publishDiscoveryInvalidation).mockClear();
 	vi.stubEnv("TYPESAFE_API_KEY", "synthetic-test-key");
@@ -339,6 +366,69 @@ beforeEach(async () => {
 });
 
 describe("event subscriptions", () => {
+	it("denies retained reads, ACKs, and rule operations when a grant is narrowed without an evaluator", async () => {
+		const rule = await subscribe(alpha, { type: "gmail" });
+		await published(gmail());
+		const original = await state(alpha);
+
+		const claimed = (await (
+			await call(
+				"/inbox/owner",
+				{ agent: alpha },
+				{
+					method: "POST",
+					body: { ownerId: crypto.randomUUID(), context: "ctx", expectedOwnerId: null },
+				},
+			)
+		).json()) as { ownerId: string; fencingToken: string };
+
+		await db
+			.update(s.agentCapabilityGrant)
+			.set({ constraints: JSON.stringify({ type: { eq: "calendar" } }) })
+			.where(eq(s.agentCapabilityGrant.agentId, runtimeId(alpha)));
+
+		const requests = [
+			{ path: "/inbox" },
+			{ path: "/inbox/subscriptions" },
+			{ path: `/inbox/stream?generation=${original.generation}&position=1` },
+			{
+				path: "/inbox/ack",
+				method: "POST",
+				body: {
+					ownerId: claimed.ownerId,
+					fencingToken: claimed.fencingToken,
+					generation: original.generation,
+					nextPosition: "2",
+				},
+			},
+			{ path: "/inbox/subscriptions", method: "POST", body: { type: "calendar", key: null, instruction: null } },
+			{ path: `/inbox/subscriptions/${rule.id}`, method: "DELETE" },
+		];
+
+		for (const request of requests) {
+			const response = await call(request.path, { agent: alpha }, request);
+			expect(response.status, request.path).toBe(403);
+			expect(await response.json()).toEqual({ error: "event_authority_unavailable" });
+		}
+
+		expect((await db.query.agentEventInbox.findFirst({ where: { agentId: { eq: alpha } } }))?.ackPosition).toBe(1);
+		expect((await db.query.eventSubscription.findMany()).map(({ id }) => id)).toEqual([rule.id]);
+		expect((await published(gmail("after-narrowing"))).deliveries).toEqual([]);
+	});
+
+	it.each([null, "null", "{}"])(
+		"accepts an explicitly unrestricted grant with constraints %s",
+		async (constraints) => {
+			await db
+				.update(s.agentCapabilityGrant)
+				.set({ constraints })
+				.where(eq(s.agentCapabilityGrant.agentId, runtimeId(alpha)));
+			await subscribe(alpha, { type: "gmail" });
+			expect((await published(gmail())).deliveries).toHaveLength(1);
+			expect((await call("/inbox", { agent: alpha })).status).toBe(200);
+		},
+	);
+
 	it("returns the existing subscription when an agent subscribes to the same rule twice", async () => {
 		const first = await subscribe(alpha, { type: "gmail", key: "gmail-*" });
 		const second = await subscribe(alpha, { type: "gmail", key: "gmail-*" });
@@ -464,7 +554,7 @@ describe("publishing events", () => {
 		await subscribe(alpha, { type: "gmail", key: "gmail-*" });
 
 		expect((await published(gmail())).deliveries).toHaveLength(1);
-		expect((await state(alpha)).tail).toBe("1");
+		expect((await state(alpha)).tail).toBe("2");
 	});
 
 	it("never routes to another owner's agents", async () => {
@@ -504,7 +594,10 @@ describe("publishing events", () => {
 		expect((await publish(gmail())).status).toBe(500);
 
 		const [retried] = (await published(gmail())).deliveries;
-		const records = [...s2.streams.values()][0]?.map((record) => JSON.parse(record.body).deliveryId);
+
+		const records = [...s2.streams.values()][0]
+			?.filter((record) => !record.headers.some(([key]) => key === ""))
+			.map((record) => JSON.parse(record.body).deliveryId);
 
 		expect(retried?.status).toBe("delivered");
 		expect(records).toEqual([retried?.deliveryId, retried?.deliveryId]);
@@ -519,7 +612,10 @@ describe("publishing events", () => {
 
 		routeOutcome = "does_not_match";
 		const { deliveries } = await published(gmail());
-		const records = [...s2.streams.values()][0]?.map((record) => JSON.parse(record.body));
+
+		const records = [...s2.streams.values()][0]
+			?.filter((record) => !record.headers.some(([key]) => key === ""))
+			.map((record) => JSON.parse(record.body));
 
 		expect(deliveries).toMatchObject([{ agentId: alpha, subscriptionId: rule.id, status: "delivered" }]);
 		expect(records?.map(({ deliveryId, instruction }) => ({ deliveryId, instruction }))).toEqual([
@@ -627,7 +723,11 @@ describe("durable publication retries", () => {
 
 		expect(s2.appends).toBe(1);
 		await published(gmail());
-		const records = [...s2.streams.values()][0]?.map((record) => JSON.parse(record.body));
+
+		const records = [...s2.streams.values()][0]
+			?.filter((record) => !record.headers.some(([key]) => key === ""))
+			.map((record) => JSON.parse(record.body));
+
 		expect(records).toHaveLength(2);
 		expect(records?.[1]).toEqual(records?.[0]);
 	});
@@ -735,6 +835,50 @@ describe("durable publication retries", () => {
 		},
 	);
 
+	it.skipIf(!process.env.YELLO_EVENTS_TEST_DATABASE_URL)(
+		"binds final billing approval to the organization locked for append",
+		async () => {
+			const rule = await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
+			const oldOrganization = crypto.randomUUID();
+			const newOrganization = crypto.randomUUID();
+			await db.insert(s.organization).values(
+				[oldOrganization, newOrganization].map((id) => ({
+					id,
+					name: id,
+					slug: id,
+					createdAt: new Date(),
+				})),
+			);
+			await db.update(s.agentProfile).set({ organizationId: oldOrganization }).where(eq(s.agentProfile.id, alpha));
+			const scopes: Array<string | null> = [];
+			vi.spyOn(ruleBilling, "outboundRuleAccess").mockImplementation(async (scope) => {
+				scopes.push(scope.organizationId);
+
+				if (scopes.length === 2)
+					await db
+						.update(s.agentProfile)
+						.set({ organizationId: newOrganization })
+						.where(eq(s.agentProfile.id, alpha));
+
+				return {
+					status: scope.organizationId === oldOrganization ? "included" : "upgrade_required",
+					organizationId: scope.organizationId,
+					requiredPlanIds: [],
+				};
+			});
+			const result = await published(gmail());
+			expect(scopes).toEqual([oldOrganization, oldOrganization]);
+			expect(result.deliveries).toEqual([]);
+			expect(result.unevaluated).toEqual([{ subscriptionId: rule.id, reason: "unavailable" }]);
+			expect(s2.appends).toBe(0);
+			routeOutcome = "does_not_match";
+			expect((await published(gmail())).deliveries).toEqual([]);
+			expect(scopes.slice(2)).toEqual([newOrganization, newOrganization]);
+			expect(providerCalls).toHaveLength(1);
+			expect(s2.appends).toBe(0);
+		},
+	);
+
 	it.skipIf(!process.env.YELLO_EVENTS_TEST_DATABASE_URL).each(["removed", "rebound", "runtime_revoked"])(
 		"does not append after an independent connection changes the subscription authority to %s",
 		async (change) => {
@@ -798,6 +942,83 @@ describe("durable publication retries", () => {
 });
 
 describe("event inbox", () => {
+	it("restores retention when deletion races with initial fence provisioning", async () => {
+		s2.resetBeforeAppend = true;
+		await subscribe(alpha, { type: "gmail" });
+		const current = await state(alpha);
+		expect(current).toMatchObject({ tail: "1", ackPosition: "1" });
+		expect(s2.configs.get(`agents/${alpha}/events/${current.generation}`)).toEqual({
+			retentionPolicy: { ageSecs: 10 * 24 * 60 * 60 },
+		});
+		await published(gmail());
+		expect((await state(alpha)).generation).toBe(current.generation);
+	});
+
+	it("does not expose a generation when its initial fence acknowledgment is uncertain", async () => {
+		s2.loseAck = 1;
+
+		const response = await call(
+			"/inbox/subscriptions",
+			{ agent: alpha },
+			{
+				method: "POST",
+				body: { type: "gmail", key: null, instruction: null },
+			},
+		);
+
+		expect(response.status).toBe(500);
+		expect(await db.query.agentEventInbox.findFirst({ where: { agentId: { eq: alpha } } })).toBeUndefined();
+		expect(await db.query.eventSubscription.findMany()).toEqual([]);
+		await subscribe(alpha, { type: "gmail" });
+		await published(gmail());
+		expect(s2.appends).toBe(1);
+	});
+
+	it("rotates an unacknowledged inbox reset before its tail is inspected", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		await published(gmail("one"));
+		const original = await state(alpha);
+		const name = `agents/${alpha}/events/${original.generation}`;
+		s2.streams.set(name, []);
+		s2.fences.delete(name);
+		await published(gmail("two"));
+		expect((await state(alpha)).generation).not.toBe(original.generation);
+	});
+
+	it("fences a recreated stream even when its replacement tail has the same length", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		await published(gmail("one"));
+		const original = await state(alpha);
+		const name = `agents/${alpha}/events/${original.generation}`;
+		s2.fences.delete(name);
+		await published(gmail("two"));
+		expect((await state(alpha)).generation).not.toBe(original.generation);
+	});
+
+	it("rotates an empty inbox deleted during its first event append and preserves retention", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		const original = await state(alpha);
+		s2.resetBeforeAppend = true;
+		await published(gmail());
+		const current = await state(alpha);
+		expect(current.generation).not.toBe(original.generation);
+		expect(s2.configs.get(`agents/${alpha}/events/${current.generation}`)).toEqual({
+			retentionPolicy: { ageSecs: 10 * 24 * 60 * 60 },
+		});
+	});
+
+	it("preserves the generation when an SDK conditional retry follows a successful append with a lost ACK", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		const original = await state(alpha);
+		s2.loseAck = 1;
+		s2.loseAckStatus = 412;
+		expect((await publish(gmail())).status).toBe(503);
+		expect((await state(alpha)).generation).toBe(original.generation);
+		await published(gmail());
+		expect((await state(alpha)).generation).toBe(original.generation);
+		expect(s2.appends).toBe(2);
+	});
+
 	it("rotates a missing stream and fences the previous owner before delivering again", async () => {
 		await subscribe(alpha, { type: "gmail" });
 		await published(gmail("one"));
@@ -821,7 +1042,7 @@ describe("event inbox", () => {
 			{ agent: alpha },
 			{
 				method: "POST",
-				body: { ...proof, generation: original.generation, nextPosition: "1" },
+				body: { ...proof, generation: original.generation, nextPosition: "2" },
 			},
 		);
 
@@ -829,7 +1050,7 @@ describe("event inbox", () => {
 		s2.streams.delete(`agents/${alpha}/events/${original.generation}`);
 		await published(gmail("two"));
 		const current = await state(alpha);
-		expect(current).toMatchObject({ tail: "1", ackPosition: "0", owner: null });
+		expect(current).toMatchObject({ tail: "2", ackPosition: "1", owner: null });
 		expect(current.generation).not.toBe(original.generation);
 		expect(s2.configs.get(`agents/${alpha}/events/${current.generation}`)).toEqual({
 			retentionPolicy: { ageSecs: 10 * 24 * 60 * 60 },
@@ -845,10 +1066,11 @@ describe("event inbox", () => {
 		await published(gmail("two"));
 		const current = await state(alpha);
 		expect(current.generation).not.toBe(original.generation);
-		expect(current).toMatchObject({ tail: "1", ackPosition: "0" });
+		expect(current).toMatchObject({ tail: "2", ackPosition: "1" });
 		expect(
 			s2.streams
 				.get(`agents/${alpha}/events/${current.generation}`)
+				?.filter((entry) => !entry.headers.some(([key]) => key === ""))
 				?.map((entry) => JSON.parse(entry.body).event.id),
 		).toEqual(["two"]);
 	});
@@ -856,7 +1078,7 @@ describe("event inbox", () => {
 	it("returns the current acknowledgment cursor atomically with the ownership claim", async () => {
 		await subscribe(alpha, { type: "gmail" });
 		await published(gmail("one"));
-		await db.update(s.agentEventInbox).set({ ackPosition: 1 }).where(eq(s.agentEventInbox.agentId, alpha));
+		await db.update(s.agentEventInbox).set({ ackPosition: 2 }).where(eq(s.agentEventInbox.agentId, alpha));
 
 		const response = await call(
 			"/inbox/owner",
@@ -868,7 +1090,7 @@ describe("event inbox", () => {
 		);
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ ackPosition: "1" });
+		expect(await response.json()).toMatchObject({ ackPosition: "2" });
 	});
 
 	it("streams deliveries from a position and advances a fenced, monotonic ack cursor", async () => {
@@ -877,7 +1099,7 @@ describe("event inbox", () => {
 		await published(gmail("two"));
 
 		const inboxState = await state(alpha);
-		expect(inboxState).toMatchObject({ tail: "2", ackPosition: "0", owner: null });
+		expect(inboxState).toMatchObject({ tail: "3", ackPosition: "1", owner: null });
 
 		const claimed = await call(
 			"/inbox/owner",
@@ -888,10 +1110,10 @@ describe("event inbox", () => {
 		expect(claimed.status).toBe(200);
 		const owner = (await claimed.json()) as { ownerId: string; fencingToken: string; generation: string };
 
-		const stream = await call(`/inbox/stream?generation=${inboxState.generation}&position=1`, { agent: alpha });
+		const stream = await call(`/inbox/stream?generation=${inboxState.generation}&position=2`, { agent: alpha });
 		const frames = (await stream.text()).split("\n").filter((line) => line.startsWith("data:"));
 		expect(frames.map((line) => InboxEntry.parse(JSON.parse(line.slice(5))))).toMatchObject([
-			{ position: "1", record: { type: "event.delivery", agentId: alpha, event: { id: "two" }, instruction: null } },
+			{ position: "2", record: { type: "event.delivery", agentId: alpha, event: { id: "two" }, instruction: null } },
 		]);
 
 		const ack = (nextPosition: string, proof = owner) =>
@@ -909,10 +1131,10 @@ describe("event inbox", () => {
 				},
 			);
 
-		expect(await (await ack("2")).json()).toEqual({ ackPosition: "2" });
-		expect(await (await ack("1")).json()).toEqual({ ackPosition: "2" });
-		expect((await state(alpha)).ackPosition).toBe("2");
-		expect((await ack("3")).status).toBe(409);
+		expect(await (await ack("3")).json()).toEqual({ ackPosition: "3" });
+		expect(await (await ack("2")).json()).toEqual({ ackPosition: "3" });
+		expect((await state(alpha)).ackPosition).toBe("3");
+		expect((await ack("4")).status).toBe(409);
 		expect((await ack("2", { ...owner, fencingToken: crypto.randomUUID() })).status).toBe(403);
 	});
 

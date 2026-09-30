@@ -33,7 +33,10 @@ vi.mock("@server/db", async () => {
 
 vi.mock("@server/features/avatars/service", () => ({ deleteManagedAvatar: vi.fn() }));
 
-vi.mock("@server/infra/s2", () => ({ deleteChatStreams: vi.fn(), deleteAgentStreams: vi.fn() }));
+vi.mock("@server/infra/s2", () => ({
+	deleteChatStreams: vi.fn(),
+	deleteAgentStreams: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock("@server/infra/logger", () => ({ logger: { warn: vi.fn() } }));
 

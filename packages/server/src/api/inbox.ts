@@ -1,4 +1,5 @@
 import { type AgentAuthType, requireAgent, requireAgentCapability, requireAuth } from "@server/features/auth";
+import { requireEventAuthority } from "@server/features/events/authority";
 import {
 	ackInbox,
 	claimInbox,
@@ -26,7 +27,7 @@ import { streamSSE } from "hono/streaming";
 
 // The calling agent's own event inbox and the subscriptions that fill it. API keys never reach these routes.
 const app = new Hono<{ Variables: AgentAuthType }>()
-	.use("*", requireAuth, requireAgent, requireAgentCapability("events:subscribe", false))
+	.use("*", requireAuth, requireAgent, requireAgentCapability("events:subscribe", false), requireEventAuthority)
 	.onError((error, c) => {
 		if (error instanceof EventError) return c.json({ error: error.code }, error.status);
 		throw error;

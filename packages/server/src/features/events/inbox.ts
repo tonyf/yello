@@ -29,6 +29,34 @@ export function inboxStream(agentId: string, generation: string) {
 
 type Executor = Pick<typeof db, "query" | "insert">;
 
+/** The generation is also the S2 writer identity. A recreated stream has no matching fence. */
+async function createInboxStream(agentId: string, generation: string, signal: AbortSignal) {
+	const basin = getS2Basin();
+	await basin.streams.create(
+		{
+			stream: inboxStream(agentId, generation),
+			config: { retentionPolicy: { ageSecs: EVENT_INBOX_RETENTION_SECONDS } },
+		},
+		{ signal },
+	);
+
+	const ack = await basin
+		.stream(inboxStream(agentId, generation))
+		.append(AppendInput.create([AppendRecord.fence(generation, Date.now())], { matchSeqNum: 0, fencingToken: "" }), {
+			signal,
+		});
+
+	if (ack.start.seqNum !== 0 || ack.end.seqNum !== 1) throw new EventError("append_uncertain", 503);
+	// The fence append can auto-create a stream deleted after create; confirm its retention before publishing the generation.
+	await basin.streams.reconfigure(
+		{
+			stream: inboxStream(agentId, generation),
+			retentionPolicy: { ageSecs: EVENT_INBOX_RETENTION_SECONDS },
+		},
+		{ signal },
+	);
+}
+
 /**
  * Idempotent; the first subscription gives an agent its inbox. The basin creates streams on append,
  * so the stream is created here, inside the subscribing transaction, to carry its retention.
@@ -36,23 +64,13 @@ type Executor = Pick<typeof db, "query" | "insert">;
 export async function ensureInbox(agentId: string, tx: Executor = db) {
 	const [created] = await tx
 		.insert(agentEventInbox)
-		.values({ agentId, generation: crypto.randomUUID() })
+		.values({ agentId, generation: crypto.randomUUID(), ackPosition: 1 })
 		.onConflictDoNothing()
 		.returning();
 
 	if (!created) return;
 
-	try {
-		await getS2Basin().streams.create(
-			{
-				stream: inboxStream(agentId, created.generation),
-				config: { retentionPolicy: { ageSecs: EVENT_INBOX_RETENTION_SECONDS } },
-			},
-			{ signal: AbortSignal.timeout(INBOX_TIMEOUT_MS) },
-		);
-	} catch (error) {
-		if (!(error instanceof S2Error && error.status === 409)) throw error;
-	}
+	await createInboxStream(agentId, created.generation, AbortSignal.timeout(INBOX_TIMEOUT_MS));
 }
 
 async function loadInbox(agentId: string, tx: Pick<typeof db, "query"> = db) {
@@ -65,18 +83,12 @@ async function loadInbox(agentId: string, tx: Pick<typeof db, "query"> = db) {
 
 async function rotateWritableInbox(agentId: string, tx: DbTransaction, signal: AbortSignal) {
 	const generation = crypto.randomUUID();
-	await getS2Basin().streams.create(
-		{
-			stream: inboxStream(agentId, generation),
-			config: { retentionPolicy: { ageSecs: EVENT_INBOX_RETENTION_SECONDS } },
-		},
-		{ signal },
-	);
+	await createInboxStream(agentId, generation, signal);
 	await tx
 		.update(agentEventInbox)
 		.set({
 			generation,
-			ackPosition: 0,
+			ackPosition: 1,
 			ownerId: null,
 			context: null,
 			fencingToken: null,
@@ -84,7 +96,7 @@ async function rotateWritableInbox(agentId: string, tx: DbTransaction, signal: A
 		})
 		.where(eq(agentEventInbox.agentId, agentId));
 
-	return { generation, tail: 0 };
+	return { generation, tail: 1 };
 }
 
 async function writableInbox(agentId: string, tx: DbTransaction, signal: AbortSignal) {
@@ -114,7 +126,10 @@ export async function appendToInbox(record: InboxRecord, tx: DbTransaction, pare
 		getS2Basin()
 			.stream(inboxStream(record.agentId, target.generation))
 			.append(
-				AppendInput.create([AppendRecord.string({ body: JSON.stringify(record) })], { matchSeqNum: target.tail }),
+				AppendInput.create([AppendRecord.string({ body: JSON.stringify(record) })], {
+					matchSeqNum: target.tail,
+					fencingToken: target.generation,
+				}),
 				{ signal },
 			);
 
@@ -124,9 +139,14 @@ export async function appendToInbox(record: InboxRecord, tx: DbTransaction, pare
 		ack = await append(writable);
 	} catch (error) {
 		if (!(error instanceof S2Error && error.status === 412)) throw error;
-		const tail = await inboxTail(record.agentId, writable.generation, signal);
 
-		if (tail >= writable.tail) throw new EventError("inbox_changed", 503);
+		const tail = await inboxTail(record.agentId, writable.generation, signal).catch((cause) => {
+			if (cause instanceof EventError && cause.code === "inbox_unavailable") return 0;
+			throw cause;
+		});
+
+		// An advanced tail may be this append with a lost ACK; preserve it for a stable-ID retry.
+		if (tail > writable.tail) throw new EventError("inbox_changed", 503);
 		writable = await rotateWritableInbox(record.agentId, tx, signal);
 		ack = await append(writable);
 	}
@@ -313,6 +333,7 @@ export async function openInbox(agentId: string, input: { generation: string; po
 
 	return (async function* (): AsyncGenerator<InboxEntry> {
 		for await (const raw of session) {
+			if (raw.headers.some(([key, value]) => key === "" && value === "fence")) continue;
 			let record: InboxRecord;
 
 			try {

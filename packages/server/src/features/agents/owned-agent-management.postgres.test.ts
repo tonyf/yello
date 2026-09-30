@@ -71,6 +71,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 
 	beforeEach(async () => {
 		vi.resetAllMocks();
+		cleanup.agentStreams.mockResolvedValue(undefined);
 		await db.delete(schema.user);
 		await db.delete(schema.organization);
 		const now = new Date();
@@ -554,6 +555,16 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 			expect.objectContaining({ chatId }),
 		);
 		expect(cleanup.avatar).toHaveBeenCalledOnce();
+	});
+	it("keeps a committed deletion successful when event stream cleanup rejects", async () => {
+		cleanup.agentStreams.mockRejectedValue(new Error("S2 event inbox unavailable"));
+		expect((await request("DELETE")).status).toBe(200);
+		expect(await getProfile()).toBeUndefined();
+		expect(cleanup.agentStreams).toHaveBeenCalledWith(profileId);
+		expect(cleanup.warn).toHaveBeenCalledWith(
+			"agent event inbox cleanup failed",
+			expect.objectContaining({ agentId: profileId }),
+		);
 	});
 	it("serializes concurrent partial changes without overwriting unrelated fields", async () => {
 		const results = await Promise.all([

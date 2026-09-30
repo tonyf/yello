@@ -415,22 +415,35 @@ Instruction routing reuses outbound-rule owner/agent admission and plan checks.
 Subscriptions and their runtime, host, and capability are rechecked after remote
 waits. The bounded append holds the current authority rows with shared locks,
 serializing revocation against publication. Constraint-bearing grants stay denied
-until an argument evaluator exists. Existing active-runtime age-deadline removal
+for inbox reads, acknowledgments, and subscription changes as well as publication
+until an argument evaluator exists. A profile move during the final billing wait
+requires a retry against the new customer's plan. Existing active-runtime age-deadline removal
 remains intact; runtime status is authoritative.
 
 Publication identities and stored raw bodies expire after ten days, with indexed,
 bounded pruning and cascading delivery cleanup. Inbox writes serialize on their
-database row and use an S2 conditional append. Missing streams or sequence resets
+database row and use an S2 conditional append with a generation-specific writer
+fence. Provisioning confirms ten-day retention after fencing before publishing
+the generation. Missing streams or sequence resets
 rotate the generation and clear old ownership; claims return the current ACK
 cursor atomically. This reuses the inbox rather than adding a message queue.
+
+Adversarial review found stream recreation at sequence zero could reuse a
+generation, a profile move could reuse the old customer's billing result, and
+native inbox endpoints accepted constraints they could not evaluate. The writer
+fence, customer-scope comparison, and shared current-grant condition address those
+findings. A lost append acknowledgment with an advanced tail preserves the
+generation and stored delivery identity for retry.
 
 Sources: [CloudEvents identity](https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md),
 [S2 appends](https://s2.dev/docs/concepts/appends), and
 [S2 retry preconditions](https://s2.dev/docs/sdk/retries-timeouts).
-Verified 2026-09-30 at 17:28 UTC: native PostgreSQL 17.11 passes all 42 event
-tests, including independent-connection duplicate publishes and authority changes
-during model waits. The portable PGlite run passes 37 with five native gates.
-The full server suite passes 944 with 81 environment gates, plus four site-routing
-checks. SDK tests pass 14 with four live-server gates; SDK examples typecheck.
+Verified 2026-09-30 at 18:07 UTC: native PostgreSQL 17.11 passes all 53 event
+tests, including independent-connection duplicate publishes, writer-fence races,
+customer moves during billing, and current grant checks. The portable PGlite run
+passes 47 with six native gates. The full server suite passes 954 with 83
+environment gates, plus four site-routing checks. Native agent lifecycle, billing,
+and seat tests pass all 72; their event-cleanup mocks now return promises like the
+production API. SDK tests pass 14 with four live-server gates; SDK examples typecheck.
 Server typecheck, lint, formatting, and migration history checks pass. Hosted MCP
 events, real S2 provider acceptance, and CLI event reconciliation are still pending.

@@ -10,7 +10,7 @@ import {
 	type Storage,
 } from "@auth/agent";
 import { makeSignature } from "better-auth/crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 const databaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
 
@@ -310,13 +310,18 @@ describe("reactivation preserves approved grants", () => {
 		expect(rows.some((row) => row.status === "revoked" || row.status === "denied")).toBe(false);
 	}, 30_000);
 
-	for (const decision of ["approve", "deny", "expire", "partial"] as const) {
+	for (const decision of ["approve", "deny", "expire", "partial", "partial_inverse"] as const) {
 		test(`the real SDK waits for exact constrained-event approval and observes ${decision}`, async () => {
-			const { agentId, agentKeypair } = await register(["events:subscribe"]);
+			const { agentId, agentKeypair } = await register(["events:subscribe", "chats:read"]);
 			await db
 				.update(schema.agentCapabilityGrant)
 				.set({ constraints: JSON.stringify({ type: { eq: "gmail" } }), createdAt: new Date(Date.now() + 60_000) })
-				.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+				.where(
+					and(
+						eq(schema.agentCapabilityGrant.agentId, agentId),
+						eq(schema.agentCapabilityGrant.capability, "events:subscribe"),
+					),
+				);
 
 			let connection: AgentConnection = {
 				agentId,
@@ -325,7 +330,7 @@ describe("reactivation preserves approved grants", () => {
 				issuer,
 				mode: "delegated",
 				providerName: "Yello",
-				capabilityGrants: [],
+				capabilityGrants: [{ capability: "chats:read", status: "active" }],
 				createdAt: Date.now(),
 			};
 
@@ -386,13 +391,15 @@ describe("reactivation preserves approved grants", () => {
 				),
 			});
 
-			if (decision === "partial")
+			if (decision === "partial" || decision === "partial_inverse")
 				await db.update(schema.agentHost).set({ defaultCapabilities: "[]" }).where(eq(schema.agentHost.id, hostId));
 
 			const pending = client
 				.requestCapability({
 					agentId,
-					capabilities: decision === "partial" ? ["events:subscribe", "profile:read"] : ["events:subscribe"],
+					capabilities: ["partial", "partial_inverse"].includes(decision)
+						? ["events:subscribe", "profile:read"]
+						: ["events:subscribe"],
 				})
 				.then(
 					(result) => {
@@ -412,7 +419,7 @@ describe("reactivation preserves approved grants", () => {
 				await polled.promise;
 				expect(polls).toBeGreaterThan(0);
 				expect(settled).toBe(false);
-				expect(connection.capabilityGrants).toEqual([]);
+				expect(connection.capabilityGrants).toEqual([{ capability: "chats:read", status: "active" }]);
 				expect(approval.device_code).toBeString();
 
 				if (decision === "expire") {
@@ -442,8 +449,8 @@ describe("reactivation preserves approved grants", () => {
 							body: JSON.stringify({
 								agent_id: agentId,
 								user_code: approval.user_code,
-								action: decision === "partial" ? "approve" : decision,
-								capabilities: ["events:subscribe"],
+								action: ["partial", "partial_inverse"].includes(decision) ? "approve" : decision,
+								capabilities: decision === "partial_inverse" ? ["profile:read"] : ["events:subscribe"],
 							}),
 						}),
 					);
@@ -454,18 +461,29 @@ describe("reactivation preserves approved grants", () => {
 				const outcome = await pending;
 
 				if (decision === "approve") {
-					expect(outcome).toEqual({ result: { granted: ["events:subscribe"], pending: [], denied: [] } });
-					expect(connection.capabilityGrants).toMatchObject([
-						{ capability: "events:subscribe", status: "active" },
-					]);
+					expect(outcome).toEqual({
+						result: {
+							granted: expect.arrayContaining(["events:subscribe", "chats:read"]),
+							pending: [],
+							denied: [],
+						},
+					});
+					expect(connection.capabilityGrants).toEqual(
+						expect.arrayContaining([
+							expect.objectContaining({ capability: "events:subscribe", status: "active" }),
+							expect.objectContaining({ capability: "chats:read", status: "active" }),
+						]),
+					);
 					expect(
 						await db.query.agentCapabilityGrant.findMany({ where: { agentId: { eq: agentId } } }),
-					).toContainEqual(expect.objectContaining({ status: "active", constraints: null }));
+					).toContainEqual(
+						expect.objectContaining({ capability: "events:subscribe", status: "active", constraints: null }),
+					);
 				} else {
 					expect(outcome).toMatchObject({
 						error: { code: decision === "expire" ? "approval_timeout" : "agent_rejected" },
 					});
-					expect(connection.capabilityGrants).toEqual([]);
+					expect(connection.capabilityGrants).toEqual([{ capability: "chats:read", status: "active" }]);
 					expect(
 						await db.query.agentCapabilityGrant.findMany({ where: { agentId: { eq: agentId } } }),
 					).not.toContainEqual(
@@ -527,6 +545,66 @@ describe("reactivation preserves approved grants", () => {
 		expect(await response.json()).not.toHaveProperty("approval_status");
 	}, 30_000);
 
+	test("exact approval status uses provider constraint coverage and validates the request projection", async () => {
+		const runtime = await register(["events:subscribe"]);
+		await db
+			.update(schema.agentCapabilityGrant)
+			.set({ constraints: JSON.stringify({ type: { eq: "gmail" } }) })
+			.where(eq(schema.agentCapabilityGrant.agentId, runtime.agentId));
+		const response = await requestGrant(runtime.agentId, runtime.agentKeypair);
+		const body = await response.json();
+		const approvalId = body.approval.device_code as string;
+
+		const query = async (capabilities: string, id = approvalId) => {
+			const jwt = await signAgentJWT({
+				agentKeypair: runtime.agentKeypair,
+				agentId: runtime.agentId,
+				audience: issuer,
+			});
+
+			const params = new URLSearchParams({ approval_capabilities: capabilities });
+
+			if (id) params.set("approval_id", id);
+
+			return auth.handler(
+				new Request(`${issuer}/agent/status?${params}`, { headers: { authorization: `Bearer ${jwt}` } }),
+			);
+		};
+
+		for (const constraints of [null, {}, { key: { eq: "meeting" } }, { type: { eq: "other" } }]) {
+			const requested = constraints === null ? "events:subscribe" : { name: "events:subscribe", constraints };
+			const broad = await query(JSON.stringify([requested]));
+			expect(broad.status).toBe(200);
+			expect(await broad.json()).toMatchObject({
+				approval_status: "pending",
+				approval_capability_grants: [{ capability: "events:subscribe", status: "pending" }],
+			});
+		}
+
+		for (const constraints of [{ type: { eq: "gmail" } }, { type: { eq: "gmail" }, key: { eq: "meeting" } }]) {
+			const covered = await query(JSON.stringify([{ name: "events:subscribe", constraints }]));
+			expect(covered.status).toBe(200);
+			expect(await covered.json()).toMatchObject({
+				approval_capability_grants: [
+					{ capability: "events:subscribe", status: "active", constraints: { type: { eq: "gmail" } } },
+				],
+			});
+		}
+
+		for (const invalid of ["not JSON", "{}", "[]", JSON.stringify(["unknown:capability"])])
+			expect((await query(invalid)).status).toBe(400);
+		expect((await query(JSON.stringify(["events:subscribe"]), "")).status).toBe(400);
+		await db
+			.update(schema.agentCapabilityGrant)
+			.set({ constraints: "{}" })
+			.where(eq(schema.agentCapabilityGrant.agentId, runtime.agentId));
+		const empty = await query(JSON.stringify(["events:subscribe"]));
+		expect(empty.status).toBe(200);
+		expect(await empty.json()).toMatchObject({
+			approval_capability_grants: [{ capability: "events:subscribe", status: "active", constraints: {} }],
+		});
+	}, 30_000);
+
 	for (const constraints of [null, "{}"]) {
 		test(`unrestricted event renewal retains its host budget behavior (${constraints})`, async () => {
 			const { agentId, agentKeypair } = await register(["events:subscribe"]);
@@ -536,7 +614,7 @@ describe("reactivation preserves approved grants", () => {
 				.where(eq(schema.agentCapabilityGrant.agentId, agentId));
 			const response = await requestGrant(agentId, agentKeypair);
 
-			expect(response.status).toBe(constraints === null ? 409 : 200);
+			expect(response.status).toBe(409);
 			expect(new Set(await activeGrants(agentId))).toEqual(new Set(["events:subscribe"]));
 		}, 30_000);
 	}

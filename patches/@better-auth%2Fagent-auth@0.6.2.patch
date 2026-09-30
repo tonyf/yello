@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 2b0aee610763da607022234b76cb9a21a5f3ae1d..15edd8aa36540f55706fa35f7e875d6e1c3389ed 100644
+index 2b0aee610763da607022234b76cb9a21a5f3ae1d..73fade2b6c24d26ad537b82f11cb747059da912b 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -300,7 +300,8 @@ async function createGrantRows(adapter, agentId, capabilityIds, grantedBy, grant
@@ -149,7 +149,47 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..15edd8aa36540f55706fa35f7e875d6e
          );
        } else {
          autoApprove = [];
-@@ -5084,6 +5086,9 @@ function createHost(opts) {
+@@ -4866,7 +4868,8 @@ function agentStatus(opts) {
+     {
+       method: "GET",
+       query: z17.object({
+-        agent_id: z17.string().optional()
++        agent_id: z17.string().optional(),
++        approval_id: z17.string().optional()
+       }).optional(),
+       metadata: {
+         openapi: {
+@@ -4902,6 +4905,21 @@ function agentStatus(opts) {
+       if (hostSession && agent.hostId !== hostSession.host.id) {
+         throw agentError("FORBIDDEN", AGENT_AUTH_ERROR_CODES.UNAUTHORIZED);
+       }
++      // Observe this authenticated runtime's exact device approval, whose result
++      // can be hidden by an older ACTIVE grant in the capability summary.
++      let approvalStatus;
++      if (ctx.query?.approval_id) {
++        const approval = await ctx.context.adapter.findOne({
++          model: TABLE.approval,
++          where: [
++            { field: "id", value: ctx.query.approval_id },
++            { field: "agentId", value: agent.id }
++          ]
++        });
++        if (!approval) throw agentError("NOT_FOUND", AGENT_AUTH_ERROR_CODES.CAPABILITY_REQUEST_NOT_FOUND);
++        approvalStatus = approval.status === "pending" && approval.expiresAt && new Date(approval.expiresAt) <= new Date()
++          ? "expired" : approval.status;
++      }
+       const grants = await ctx.context.adapter.findMany({
+         model: TABLE.grant,
+         where: [{ field: "agentId", value: agent.id }]
+@@ -4921,6 +4939,7 @@ function agentStatus(opts) {
+         }
+       }
+       return ctx.json({
++        ...approvalStatus ? { approval_status: approvalStatus } : {},
+         agent_id: agent.id,
+         name: agent.name,
+         host_id: agent.hostId,
+@@ -5084,6 +5103,9 @@ function createHost(opts) {
            }
            const reactivateUpdate = {
              defaultCapabilities: defaultCapabilityIds,
@@ -159,7 +199,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..15edd8aa36540f55706fa35f7e875d6e
              publicKey: JSON.stringify(publicKey),
              jwksUrl: jwksUrl ?? null,
              userId: session.user.id,
-@@ -6561,6 +6566,12 @@ var agentSchema = () => ({
+@@ -6561,6 +6583,12 @@ var agentSchema = () => ({
            }
          }
        },

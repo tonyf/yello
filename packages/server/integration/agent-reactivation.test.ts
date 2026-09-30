@@ -1,5 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { generateKeypair, type Keypair, signAgentJWT, signHostJWT } from "@auth/agent";
+import {
+	AgentAuthClient,
+	type AgentConnection,
+	type ApprovalInfo,
+	generateKeypair,
+	type Keypair,
+	signAgentJWT,
+	signHostJWT,
+	type Storage,
+} from "@auth/agent";
 import { makeSignature } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 
@@ -299,6 +308,223 @@ describe("reactivation preserves approved grants", () => {
 			),
 		).toBe(false);
 		expect(rows.some((row) => row.status === "revoked" || row.status === "denied")).toBe(false);
+	}, 30_000);
+
+	for (const decision of ["approve", "deny", "expire", "partial"] as const) {
+		test(`the real SDK waits for exact constrained-event approval and observes ${decision}`, async () => {
+			const { agentId, agentKeypair } = await register(["events:subscribe"]);
+			await db
+				.update(schema.agentCapabilityGrant)
+				.set({ constraints: JSON.stringify({ type: { eq: "gmail" } }), createdAt: new Date(Date.now() + 60_000) })
+				.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+
+			let connection: AgentConnection = {
+				agentId,
+				agentKeypair,
+				hostId,
+				issuer,
+				mode: "delegated",
+				providerName: "Yello",
+				capabilityGrants: [],
+				createdAt: Date.now(),
+			};
+
+			const configuration = await auth.api.getAgentConfiguration();
+
+			const storage: Storage = {
+				getHostIdentity: async () => ({ keypair: hostKeypair, createdAt: Date.now() }),
+				setHostIdentity: async () => {},
+				deleteHostIdentity: async () => {},
+				getAgentConnection: async (id) => (id === agentId ? connection : null),
+				setAgentConnection: async (_id, value) => {
+					connection = value;
+				},
+				deleteAgentConnection: async () => {},
+				listAgentConnections: async () => [connection],
+				getProviderConfig: async () => configuration,
+				setProviderConfig: async () => {},
+				listProviderConfigs: async () => [configuration],
+			};
+
+			const announced = Promise.withResolvers<ApprovalInfo>();
+			const polled = Promise.withResolvers<void>();
+			let polls = 0;
+			let settled = false;
+			let approvalId: string | undefined;
+
+			const client = new AgentAuthClient({
+				storage,
+				approvalTimeoutMs: 10_000,
+				onApprovalRequired: (approval) => {
+					approvalId = approval.device_code;
+					announced.resolve(approval);
+				},
+				onApprovalStatusChange: () => {
+					polls++;
+					polled.resolve();
+				},
+				fetch: Object.assign(
+					async (input: RequestInfo | URL, init?: RequestInit) => {
+						const request = new Request(input, init);
+						const response = await auth.handler(request);
+
+						if (request.url.endsWith("/agent/request-capability") && response.ok) {
+							const body = await response.json();
+
+							// Only shorten the real provider's polling interval for this fixture.
+							if (body.approval) body.approval.interval = 0.01;
+
+							return Response.json(body, { status: response.status });
+						}
+
+						if (new URL(request.url).pathname.endsWith("/agent/status"))
+							expect(new URL(request.url).searchParams.get("approval_id")).toBe(approvalId ?? null);
+
+						return response;
+					},
+					{ preconnect: fetch.preconnect },
+				),
+			});
+
+			if (decision === "partial")
+				await db.update(schema.agentHost).set({ defaultCapabilities: "[]" }).where(eq(schema.agentHost.id, hostId));
+
+			const pending = client
+				.requestCapability({
+					agentId,
+					capabilities: decision === "partial" ? ["events:subscribe", "profile:read"] : ["events:subscribe"],
+				})
+				.then(
+					(result) => {
+						settled = true;
+
+						return { result };
+					},
+					(error: unknown) => {
+						settled = true;
+
+						return { error };
+					},
+				);
+
+			try {
+				const approval = await announced.promise;
+				await polled.promise;
+				expect(polls).toBeGreaterThan(0);
+				expect(settled).toBe(false);
+				expect(connection.capabilityGrants).toEqual([]);
+				expect(approval.device_code).toBeString();
+
+				if (decision === "expire") {
+					await db
+						.update(schema.approvalRequest)
+						.set({ expiresAt: new Date(Date.now() - 1_000) })
+						.where(eq(schema.approvalRequest.id, approval.device_code!));
+				} else {
+					const token = crypto.randomUUID();
+					const now = new Date();
+					await db.insert(schema.session).values({
+						token,
+						userId,
+						createdAt: now,
+						updatedAt: now,
+						expiresAt: new Date(now.getTime() + 60_000),
+					});
+
+					const response = await auth.handler(
+						new Request(`${issuer}/agent/approve-capability`, {
+							method: "POST",
+							headers: {
+								cookie: `better-auth.session_token=${token}.${await makeSignature(token, authSecret)}`,
+								origin: baseUrl,
+								"content-type": "application/json",
+							},
+							body: JSON.stringify({
+								agent_id: agentId,
+								user_code: approval.user_code,
+								action: decision === "partial" ? "approve" : decision,
+								capabilities: ["events:subscribe"],
+							}),
+						}),
+					);
+
+					expect(response.status, await response.text()).toBe(200);
+				}
+
+				const outcome = await pending;
+
+				if (decision === "approve") {
+					expect(outcome).toEqual({ result: { granted: ["events:subscribe"], pending: [], denied: [] } });
+					expect(connection.capabilityGrants).toMatchObject([
+						{ capability: "events:subscribe", status: "active" },
+					]);
+					expect(
+						await db.query.agentCapabilityGrant.findMany({ where: { agentId: { eq: agentId } } }),
+					).toContainEqual(expect.objectContaining({ status: "active", constraints: null }));
+				} else {
+					expect(outcome).toMatchObject({
+						error: { code: decision === "expire" ? "approval_timeout" : "agent_rejected" },
+					});
+					expect(connection.capabilityGrants).toEqual([]);
+					expect(
+						await db.query.agentCapabilityGrant.findMany({ where: { agentId: { eq: agentId } } }),
+					).not.toContainEqual(
+						expect.objectContaining({
+							capability: decision === "partial" ? "profile:read" : "events:subscribe",
+							status: "active",
+							constraints: null,
+						}),
+					);
+				}
+			} finally {
+				client.destroy();
+				await pending;
+			}
+		}, 30_000);
+	}
+
+	test("approval status lookup is scoped to the authenticated runtime and leaves ordinary status unchanged", async () => {
+		const first = await register(["events:subscribe"]);
+		await db
+			.update(schema.agentCapabilityGrant)
+			.set({ constraints: JSON.stringify({ type: { eq: "gmail" } }) })
+			.where(eq(schema.agentCapabilityGrant.agentId, first.agentId));
+		const request = await requestGrant(first.agentId, first.agentKeypair);
+		const body = await request.json();
+		const approvalId = body.approval.device_code as string;
+		const other = await register(["profile:read"]);
+
+		for (const [runtime, id, status] of [
+			[first, approvalId, 200],
+			[other, approvalId, 404],
+			[first, crypto.randomUUID(), 404],
+		] as const) {
+			const jwt = await signAgentJWT({
+				agentKeypair: runtime.agentKeypair,
+				agentId: runtime.agentId,
+				audience: issuer,
+			});
+
+			const response = await auth.handler(
+				new Request(`${issuer}/agent/status?approval_id=${id}`, { headers: { authorization: `Bearer ${jwt}` } }),
+			);
+
+			expect(response.status, JSON.stringify(await response.clone().json())).toBe(status);
+
+			if (status === 200)
+				expect(await response.json()).toMatchObject({ status: "active", approval_status: "pending" });
+		}
+
+		const hostJwt = await signHostJWT({ hostKeypair, audience: issuer });
+
+		const response = await auth.handler(
+			new Request(`${issuer}/agent/status?agent_id=${first.agentId}`, {
+				headers: { authorization: `Bearer ${hostJwt}` },
+			}),
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).not.toHaveProperty("approval_status");
 	}, 30_000);
 
 	for (const constraints of [null, "{}"]) {

@@ -101,11 +101,11 @@ async function fixture(options: { uncertain?: boolean; revoked?: () => boolean; 
 	return { client, call, calls, created };
 }
 
-test("legacy MCP hosts discover the complete skill toolset without swarm or identity selectors", async () => {
+test("legacy MCP hosts discover agent and swarm tools without identity selectors", async () => {
 	const { client, call } = await fixture();
 	const listed = await client.listTools();
-	expect(listed.tools).toHaveLength(17);
-	expect(listed.tools.some((tool) => tool.name.includes("swarm") || tool.name === "create_chat")).toBe(false);
+	expect(listed.tools).toHaveLength(33);
+	expect(listed.tools.some((tool) => tool.name === "create_chat" || tool.name === "switch_identity")).toBe(false);
 	expect(listed.tools.every((tool) => tool.outputSchema !== undefined)).toBe(true);
 	const missing = await call("list_chats", {});
 	expect(missing.isError).toBe(true);

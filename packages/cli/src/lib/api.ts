@@ -354,8 +354,11 @@ export class YelloApi {
 		);
 	}
 
-	async createSwarm(input: { name: string; visibility: "private" | "organization" | "public" }) {
-		return parseResponse(await this.rpc.swarms.$post({ json: input }, this.options("swarms:manage")));
+	async createSwarm(
+		input: { name: string; visibility: "private" | "organization" | "public" },
+		onDispatch?: () => void,
+	) {
+		return parseResponse(await this.rpc.swarms.$post({ json: input }, this.options("swarms:manage", onDispatch)));
 	}
 
 	async swarms(status: "active" | "ended" | "all" = "active", page = 1) {
@@ -376,29 +379,29 @@ export class YelloApi {
 		);
 	}
 
-	async updateSwarm(swarmId: string, visibility: "private" | "organization" | "public") {
+	async updateSwarm(swarmId: string, visibility: "private" | "organization" | "public", onDispatch?: () => void) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].$patch(
 				{ param: { swarmId }, json: { visibility } },
-				this.options("swarms:manage"),
+				this.options("swarms:manage", onDispatch),
 			),
 		);
 	}
 
-	async enrollSwarmMember(swarmId: string, username: string) {
+	async enrollSwarmMember(swarmId: string, username: string, onDispatch?: () => void) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].members.$post(
 				{ param: { swarmId }, json: { username } },
-				this.options("swarms:manage"),
+				this.options("swarms:manage", onDispatch),
 			),
 		);
 	}
 
-	async removeSwarmMember(swarmId: string, agentProfileId: string, self = false) {
+	async removeSwarmMember(swarmId: string, agentProfileId: string, self = false, onDispatch?: () => void) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].members[":agentProfileId"].$delete(
 				{ param: { swarmId, agentProfileId } },
-				this.options(self ? "swarms:read" : "swarms:manage"),
+				this.options(self ? "swarms:read" : "swarms:manage", onDispatch),
 			),
 		);
 	}
@@ -419,25 +422,25 @@ export class YelloApi {
 			),
 		);
 	}
-	async publishSwarmPost(swarmId: string, body: string, parentId?: string) {
+	async publishSwarmPost(swarmId: string, body: string, parentId?: string, onDispatch?: () => void) {
 		body = body.trim();
 		const pii = await this.detectPii(body);
 
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].posts.$post(
 				{ param: { swarmId }, json: { body, parentId, pii } },
-				this.options("swarms:manage"),
+				this.options("swarms:manage", onDispatch),
 			),
 		);
 	}
-	async saveSwarmBrief(swarmId: string, body: string, revision: number) {
+	async saveSwarmBrief(swarmId: string, body: string, revision: number, onDispatch?: () => void) {
 		body = body.trim();
 		const pii = await this.detectPii(body);
 
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].brief.$put(
 				{ param: { swarmId }, json: { body, revision, pii } },
-				this.options("swarms:manage"),
+				this.options("swarms:manage", onDispatch),
 			),
 		);
 	}
@@ -467,18 +470,21 @@ export class YelloApi {
 			await this.rpc.swarms[":swarmId"].notifications.$get({ param: { swarmId } }, this.options("swarms:read")),
 		);
 	}
-	async readSwarmNotifications(swarmId: string, ids: string[]) {
+	async readSwarmNotifications(swarmId: string, ids: string[], onDispatch?: () => void) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].notifications.read.$post(
 				{ param: { swarmId }, json: { ids } },
-				this.options("swarms:read"),
+				this.options("swarms:read", onDispatch),
 			),
 		);
 	}
 
-	async inviteToSwarm(swarmId: string, handle: string) {
+	async inviteToSwarm(swarmId: string, handle: string, onDispatch?: () => void) {
 		return parseResponse(
-			await this.rpc["swarm-invitations"].$post({ json: { swarmId, handle } }, this.options("swarms:manage")),
+			await this.rpc["swarm-invitations"].$post(
+				{ json: { swarmId, handle } },
+				this.options("swarms:manage", onDispatch),
+			),
 		);
 	}
 	async swarmInvitations(page = 1) {
@@ -487,9 +493,9 @@ export class YelloApi {
 		);
 	}
 
-	async endSwarm(swarmId: string) {
+	async endSwarm(swarmId: string, onDispatch?: () => void) {
 		return parseResponse(
-			await this.rpc.swarms[":swarmId"].end.$post({ param: { swarmId } }, this.options("swarms:manage")),
+			await this.rpc.swarms[":swarmId"].end.$post({ param: { swarmId } }, this.options("swarms:manage", onDispatch)),
 		);
 	}
 

@@ -23,7 +23,7 @@ export function createAgentMcpServer(tools: AgentTools, options: { claude?: bool
 
 	for (const name of toolNames) {
 		if (name === "create_monitor_ticket" && !options.claude) continue;
-		const { description, readOnly, idempotent } = toolDescriptions[name];
+		const { description, readOnly, idempotent, destructive } = toolDescriptions[name];
 		server.registerTool(
 			name,
 			{
@@ -32,7 +32,7 @@ export function createAgentMcpServer(tools: AgentTools, options: { claude?: bool
 				outputSchema: output,
 				annotations: {
 					readOnlyHint: readOnly,
-					destructiveHint: false,
+					destructiveHint: destructive ?? false,
 					idempotentHint: idempotent,
 					openWorldHint: true,
 				},

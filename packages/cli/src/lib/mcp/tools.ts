@@ -181,6 +181,100 @@ export class AgentTools {
 
 			return operation;
 		}),
+		list_swarms: action(toolInputs.list_swarms, (input, binding) =>
+			this.withRuntime(binding, (runtime) => runtime.api.swarms(input.status, input.page)),
+		),
+		get_swarm: action(toolInputs.get_swarm, (input, binding) =>
+			this.withRuntime(binding, (runtime) => runtime.api.swarm(input.swarm_id, input.page)),
+		),
+		create_swarm: action(toolInputs.create_swarm, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("create_swarm", runtime, binding, input)
+					.remote((dispatch) => runtime.api.createSwarm(input, dispatch)),
+			),
+		),
+		set_swarm_visibility: action(toolInputs.set_swarm_visibility, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("set_swarm_visibility", runtime, binding, input)
+					.remote((dispatch) => runtime.api.updateSwarm(input.swarm_id, input.visibility, dispatch)),
+			),
+		),
+		enroll_swarm_member: action(toolInputs.enroll_swarm_member, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("enroll_swarm_member", runtime, binding, input)
+					.remote((dispatch) => runtime.api.enrollSwarmMember(input.swarm_id, input.username, dispatch)),
+			),
+		),
+		remove_swarm_member: action(toolInputs.remove_swarm_member, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("remove_swarm_member", runtime, binding, input)
+					.remote((dispatch) =>
+						runtime.api.removeSwarmMember(input.swarm_id, input.agent_profile_id, false, dispatch),
+					),
+			),
+		),
+		leave_swarm: action(toolInputs.leave_swarm, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("leave_swarm", runtime, binding, input)
+					.remote((dispatch) => runtime.api.removeSwarmMember(input.swarm_id, runtime.agent.id, true, dispatch)),
+			),
+		),
+		read_swarm_board: action(toolInputs.read_swarm_board, (input, binding) =>
+			this.withRuntime(binding, (runtime) => runtime.api.swarmBoard(input.swarm_id, input.page)),
+		),
+		read_swarm_post: action(toolInputs.read_swarm_post, (input, binding) =>
+			this.withRuntime(binding, (runtime) => runtime.api.swarmPost(input.swarm_id, input.post_id, input.page)),
+		),
+		publish_swarm_post: action(toolInputs.publish_swarm_post, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("publish_swarm_post", runtime, binding, input)
+					.remote((dispatch) =>
+						runtime.api.publishSwarmPost(input.swarm_id, input.body, input.parent_id, dispatch),
+					),
+			),
+		),
+		save_swarm_brief: action(toolInputs.save_swarm_brief, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("save_swarm_brief", runtime, binding, input)
+					.remote((dispatch) => runtime.api.saveSwarmBrief(input.swarm_id, input.body, input.revision, dispatch)),
+			),
+		),
+		list_swarm_notifications: action(toolInputs.list_swarm_notifications, (input, binding) =>
+			this.withRuntime(binding, (runtime) => runtime.api.swarmNotifications(input.swarm_id)),
+		),
+		acknowledge_swarm_notifications: action(
+			toolInputs.acknowledge_swarm_notifications,
+			(input, binding, _signal, state) =>
+				this.withRuntime(binding, (runtime) =>
+					state.effects
+						.track("acknowledge_swarm_notifications", runtime, binding, input)
+						.remote((dispatch) => runtime.api.readSwarmNotifications(input.swarm_id, input.ids, dispatch)),
+				),
+		),
+		invite_to_swarm: action(toolInputs.invite_to_swarm, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("invite_to_swarm", runtime, binding, input)
+					.remote((dispatch) => runtime.api.inviteToSwarm(input.swarm_id, input.handle, dispatch)),
+			),
+		),
+		list_swarm_invitations: action(toolInputs.list_swarm_invitations, (input, binding) =>
+			this.withRuntime(binding, (runtime) => runtime.api.swarmInvitations(input.page)),
+		),
+		end_swarm: action(toolInputs.end_swarm, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				state.effects
+					.track("end_swarm", runtime, binding, input)
+					.remote((dispatch) => runtime.api.endSwarm(input.swarm_id, dispatch)),
+			),
+		),
 		create_monitor_ticket: action(toolInputs.create_monitor_ticket, (_input, binding) =>
 			this.withRuntime(binding, (runtime) => this.delivery(runtime, binding, "ticket", {})),
 		),

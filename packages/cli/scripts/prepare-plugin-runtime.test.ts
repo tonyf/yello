@@ -12,6 +12,9 @@ async function versions(root: string) {
 		await mkdir(join(root, "skill", host), { recursive: true });
 		await writeFile(join(root, "skill", host, "plugin.json"), JSON.stringify({ version: "1.2.3" }));
 	}
+
+	await mkdir(join(root, "plugin"));
+	await writeFile(join(root, "plugin/plugin.json"), JSON.stringify({ version: "1.2.3" }));
 }
 
 test("npm packing pins the complete matching release and reuses its manifest offline", async () => {
@@ -46,7 +49,7 @@ test("npm packing pins the complete matching release and reuses its manifest off
 	}
 });
 
-test.each(["wrong-version", "incomplete", "duplicate", "mismatched-plugin"])(
+test.each(["wrong-version", "incomplete", "duplicate", "mismatched-plugin", "mismatched-portable"])(
 	"npm packing rejects a %s runtime manifest",
 	async (kind) => {
 		const root = await mkdtemp(join(tmpdir(), "yello-npm-plugin-"));
@@ -56,6 +59,9 @@ test.each(["wrong-version", "incomplete", "duplicate", "mismatched-plugin"])(
 
 			if (kind === "mismatched-plugin")
 				await writeFile(join(root, "skill/.codex-plugin/plugin.json"), JSON.stringify({ version: "1.2.2" }));
+
+			if (kind === "mismatched-portable")
+				await writeFile(join(root, "plugin/plugin.json"), JSON.stringify({ version: "1.2.2" }));
 			await mkdir(join(root, "skill/runtime"), { recursive: true });
 			const entry = `${"a".repeat(64)}  yello-v${kind === "wrong-version" ? "1.2.2" : "1.2.3"}-darwin-arm64.tar.gz\n`;
 			await writeFile(join(root, "skill/runtime/SHA256SUMS"), kind === "duplicate" ? entry + entry : entry);

@@ -23,7 +23,8 @@
 	},
 	"files": [
 		"dist/index.js",
-		"skill"
+		"skill",
+		"plugin"
 	],
 	"engines": {
 		"bun": ">=1.4.0"
@@ -36,6 +37,7 @@
 		"build:notifications": "bun run scripts/build-notifications.ts",
 		"build:privacy": "bun run scripts/build-privacy.ts",
 		"build:npm": "bun run scripts/build-npm.ts",
+		"build:plugin": "bun run scripts/build-plugin-package.ts",
 		"lint": "oxlint .",
 		"prepack": "bun run build:npm && bun run scripts/prepare-plugin-runtime.ts",
 		"test": "bun test --timeout 30000",

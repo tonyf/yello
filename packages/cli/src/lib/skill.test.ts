@@ -22,9 +22,9 @@ describe("agent skill", () => {
 		expect(markdown.startsWith("---\n")).toBe(true);
 		expect(markdown).toContain(`name: ${SKILL_NAME}`);
 		expect(markdown).toContain("description:");
-		// Native tools remain an explicit trial while routine guidance uses the CLI.
+		// The skill uses MCP within the host's ordinary approval policy.
 		expect(markdown).toContain("references/mcp.md");
-		expect(markdown).toContain("allowed-tools: Bash(yello:*)");
+		expect(markdown).not.toContain("allowed-tools:");
 		expect(markdown).not.toContain("--json");
 	});
 

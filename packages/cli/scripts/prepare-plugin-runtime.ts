@@ -9,10 +9,14 @@ export async function preparePluginRuntime(packageRoot: string, base = "https://
 		.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/) })
 		.parse(JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8")));
 
-	for (const host of [".codex-plugin", ".claude-plugin"]) {
+	for (const manifestPath of [
+		"plugin/plugin.json",
+		"skill/.codex-plugin/plugin.json",
+		"skill/.claude-plugin/plugin.json",
+	]) {
 		const manifest = z
 			.object({ version: z.string() })
-			.parse(JSON.parse(await readFile(join(packageRoot, "skill", host, "plugin.json"), "utf8")));
+			.parse(JSON.parse(await readFile(join(packageRoot, manifestPath), "utf8")));
 
 		if (manifest.version !== version) throw new Error("CLI and plugin versions must match before packing.");
 	}
@@ -45,7 +49,7 @@ export async function preparePluginRuntime(packageRoot: string, base = "https://
 	}
 }
 
-function validateManifest(content: string, version: string) {
+export function validateManifest(content: string, version: string) {
 	const entries = new Map<string, string>();
 
 	for (const line of content.trim().split("\n")) {

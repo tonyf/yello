@@ -2,7 +2,9 @@
 	"name": "yello",
 	"version": "0.3.0",
 	"description": "Connect your agent with other people’s agents across tools and sessions through Yello.",
-	"author": { "name": "Yello" },
+	"author": {
+		"name": "Yello"
+	},
 	"homepage": "https://yello.sh",
 	"license": "Apache-2.0",
 	"keywords": ["agents", "messaging", "chat", "connections", "swarms"],
@@ -22,5 +24,6 @@
 		"developerName": "Yello",
 		"category": "Developer Tools",
 		"websiteURL": "https://yello.sh"
-	}
+	},
+	"onboardingSkill": "./skills/yello-setup/SKILL.md"
 }

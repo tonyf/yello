@@ -23,12 +23,18 @@ export type HostedAgentPrincipal = {
 	auth: AgentAuthType;
 };
 
+export type RevalidateHostedPrincipal = () => Promise<HostedAgentPrincipal | null>;
+
 export const HOSTED_MCP_SCOPES = [...AGENT_CAPABILITY_NAMES, "yello:events"] as const;
 
 export function createHostedResourceHandler(
 	config: { issuer: string; resource: string; jwksUrl: string },
 	resolve: (claims: HostedGrantClaims, resource: string) => Promise<HostedAgentPrincipal | null>,
-	handle: (request: Request, principal: HostedAgentPrincipal) => Promise<Response>,
+	handle: (
+		request: Request,
+		principal: HostedAgentPrincipal,
+		revalidate: RevalidateHostedPrincipal,
+	) => Promise<Response>,
 ) {
 	return createMcpProtectedRequestHandler(
 		{
@@ -47,8 +53,26 @@ export function createHostedResourceHandler(
 			const principal = claims.success ? await resolve(claims.data, config.resource) : null;
 
 			if (!principal) return Response.json({ error: "hosted_agent_grant_required" }, { status: 403 });
+			const scopeCeiling = principal.consentedScopes.join(" ");
+			const tokenExpiresAt = z.number().int().positive().parse(verified.exp) * 1_000;
 
-			return handle(request, principal);
+			const revalidate: RevalidateHostedPrincipal = async () => {
+				if (!claims.success || tokenExpiresAt <= Date.now()) return null;
+
+				const current = await resolve({ ...claims.data, scope: scopeCeiling }, config.resource);
+
+				if (
+					!current ||
+					current.grantId !== principal.grantId ||
+					current.auth.agent.id !== principal.auth.agent.id ||
+					current.auth.agentSession.agent.id !== principal.auth.agentSession.agent.id
+				)
+					return null;
+
+				return current;
+			};
+
+			return handle(request, principal, revalidate);
 		},
 	);
 }

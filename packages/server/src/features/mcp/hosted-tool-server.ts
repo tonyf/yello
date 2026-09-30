@@ -1,18 +1,25 @@
 import { createMcpHandler, McpServer, type AuthInfo } from "@modelcontextprotocol/server";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
-import { createHostedResourceHandler, type HostedAgentPrincipal } from "./hosted-principal";
+import {
+	createHostedResourceHandler,
+	type HostedAgentPrincipal,
+	type RevalidateHostedPrincipal,
+} from "./hosted-principal";
 import { callHostedTool, hostedToolDescriptions, hostedToolNames } from "./hosted-tools";
 import { registerMcpTools } from "./tool-server";
 
 /** Each modern exchange receives only the principal freshly verified by the outer OAuth boundary. */
 export function createHostedToolTransport() {
-	const principals = new WeakMap<AuthInfo, HostedAgentPrincipal>();
+	const principals = new WeakMap<
+		AuthInfo,
+		{ principal: HostedAgentPrincipal; revalidate: RevalidateHostedPrincipal }
+	>();
 
 	const handler = createMcpHandler(
 		({ authInfo }) => {
-			const principal = authInfo && principals.get(authInfo);
+			const binding = authInfo && principals.get(authInfo);
 
-			if (!principal) throw new Error("A freshly verified hosted principal is required");
+			if (!binding) throw new Error("A freshly verified hosted principal is required");
 
 			const server = new McpServer(
 				{ name: "yello", version: "1" },
@@ -25,7 +32,21 @@ export function createHostedToolTransport() {
 
 			registerMcpTools(
 				server,
-				(name, input, context) => callHostedTool(principal, name, input, context.mcpReq.signal),
+				async (name, input, context) => {
+					const principal = await binding.revalidate();
+
+					if (!principal)
+						return {
+							ok: false,
+							error: {
+								code: "hosted_agent_grant_required",
+								message: "Current owner consent is required.",
+								status: 403,
+							},
+						};
+
+					return callHostedTool(principal, name, input, context.mcpReq.signal);
+				},
 				{ names: hostedToolNames, descriptions: hostedToolDescriptions },
 			);
 
@@ -35,10 +56,10 @@ export function createHostedToolTransport() {
 	);
 
 	return {
-		fetch: async (request: Request, principal: HostedAgentPrincipal) => {
+		fetch: async (request: Request, principal: HostedAgentPrincipal, revalidate: RevalidateHostedPrincipal) => {
 			// This object is server-created and used only as an opaque per-exchange key, never an access token.
 			const authInfo: AuthInfo = { token: "", clientId: principal.grantId, scopes: principal.consentedScopes };
-			principals.set(authInfo, principal);
+			principals.set(authInfo, { principal, revalidate });
 
 			try {
 				return await handler.fetch(request, { authInfo });

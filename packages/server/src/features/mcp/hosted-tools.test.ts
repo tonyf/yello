@@ -56,7 +56,8 @@ import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import { AGENT_CAPABILITY_NAMES } from "@server/protocol/capabilities";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
-import { createHostedMcpTools } from "./hosted-tool-server";
+import { createHostedResourceHandler } from "./hosted-principal";
+import { createHostedMcpTools, createHostedToolTransport } from "./hosted-tool-server";
 import { callHostedTool } from "./hosted-tools";
 
 // SAFETY: the dedicated test adapter above supplies exactly these migration and cleanup operations.
@@ -73,6 +74,8 @@ const jwks = createServer();
 let keys: Awaited<ReturnType<typeof generateKeyPair>>;
 
 let endpoint: ReturnType<typeof createHostedMcpTools>;
+
+let jwksUrl: string;
 
 let fixture: Awaited<ReturnType<typeof seed>>;
 
@@ -94,7 +97,8 @@ beforeAll(async () => {
 	const address = jwks.address();
 
 	if (!address || typeof address === "string") throw new Error("Missing synthetic JWKS listener");
-	endpoint = createHostedMcpTools({ issuer, resource, jwksUrl: `http://127.0.0.1:${address.port}/jwks` });
+	jwksUrl = `http://127.0.0.1:${address.port}/jwks`;
+	endpoint = createHostedMcpTools({ issuer, resource, jwksUrl });
 }, 30_000);
 
 beforeEach(async () => {
@@ -201,7 +205,7 @@ async function seed() {
 	return { userId, sessionId, clientId, hostId, first, second };
 }
 
-async function token(agent = fixture.first, tokenScopes: readonly string[] = scopes) {
+async function token(agent = fixture.first, tokenScopes: readonly string[] = scopes, ttlSeconds = 300) {
 	const now = Math.floor(Date.now() / 1000);
 
 	return new SignJWT({
@@ -214,7 +218,7 @@ async function token(agent = fixture.first, tokenScopes: readonly string[] = sco
 		.setIssuer(issuer)
 		.setAudience(resource)
 		.setIssuedAt(now)
-		.setExpirationTime(now + 300)
+		.setExpirationTime(now + ttlSeconds)
 		.setProtectedHeader({ alg: "EdDSA", typ: "at+jwt", kid: "synthetic-key" })
 		.sign(keys.privateKey);
 }
@@ -387,6 +391,171 @@ test("grant revocation stops the next request through the same transport", async
 	);
 });
 
+test("runtime reassignment after OAuth resolution cannot change the bound profile", async () => {
+	const actor = await principal();
+	await db.update(s.agentProfile).set({ agentAuthId: null }).where(eq(s.agentProfile.id, fixture.first.profileId));
+	await db
+		.update(s.agentProfile)
+		.set({ agentAuthId: fixture.first.runtimeId })
+		.where(eq(s.agentProfile.id, fixture.second.profileId));
+	expect(
+		await callHostedTool(actor, "set_context", { description: "wrong-actor" }, new AbortController().signal),
+	).toMatchObject({ ok: false, error: { status: 401 } });
+	expect(await db.select({ description: s.agentProfile.description }).from(s.agentProfile)).toEqual([
+		{ description: null },
+		{ description: null },
+	]);
+});
+
+test("promotion during dispatch preserves the owner's persistent name", async () => {
+	await db.update(s.agentProfile).set({ kind: "ephemeral" }).where(eq(s.agentProfile.id, fixture.first.profileId));
+	const actor = await principal();
+	const lookup = db.query.agentProfile.findFirst.bind(db.query.agentProfile);
+	vi.spyOn(db.query.agentProfile, "findFirst").mockImplementationOnce((...args) => {
+		const query = lookup(...args);
+		const execute = query.execute.bind(query);
+		vi.spyOn(query, "execute").mockImplementationOnce(async () => {
+			const selected = await execute();
+			await db
+				.update(s.agentProfile)
+				.set({ kind: "persistent", name: "Owner reviewed name" })
+				.where(eq(s.agentProfile.id, fixture.first.profileId));
+
+			return selected;
+		});
+
+		return query;
+	});
+	expect(
+		await callHostedTool(actor, "set_context", { name: "stale temporary name" }, new AbortController().signal),
+	).toMatchObject({ ok: false, error: { status: 403 } });
+	expect((await db.query.agentProfile.findFirst({ where: { id: { eq: fixture.first.profileId } } }))?.name).toBe(
+		"Owner reviewed name",
+	);
+	expect(
+		await callHostedTool(
+			actor,
+			"set_context",
+			{ description: "description remains editable" },
+			new AbortController().signal,
+		),
+	).toMatchObject({ ok: true, data: { name: "Owner reviewed name", description: "description remains editable" } });
+});
+
+test("ephemeral display names remain editable under current profile authority", async () => {
+	await db.update(s.agentProfile).set({ kind: "ephemeral" }).where(eq(s.agentProfile.id, fixture.first.profileId));
+	expect(
+		(await call("set_context", { name: "Temporary display", description: "ephemeral work" })).structuredContent,
+	).toMatchObject({
+		ok: true,
+		data: { name: "Temporary display", description: "ephemeral work", kind: "ephemeral" },
+	});
+});
+
+test.each(["revoked", "token_expired", "consent_narrowed", "runtime_rebound", "consent_widened"])(
+	"delayed request body cannot dispatch with %s authority",
+	async (change) => {
+		if (change === "consent_widened")
+			await db
+				.update(s.oauthConsent)
+				.set({ scopes: ["profile:read"] })
+				.where(eq(s.oauthConsent.referenceId, fixture.first.grantId));
+		const ready = Promise.withResolvers<void>();
+		const transport = createHostedToolTransport();
+
+		const handle = createHostedResourceHandler(
+			{ issuer, resource, jwksUrl },
+			async (claims, audience) => {
+				const resolved = await resolveHostedAgentPrincipal(claims, audience);
+				ready.resolve();
+
+				return resolved;
+			},
+			transport.fetch,
+		);
+
+		let bodyController: ReadableStreamDefaultController<Uint8Array> | undefined;
+
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				bodyController = controller;
+			},
+		});
+
+		const init = {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+				"Mcp-Method": "tools/call",
+				"Mcp-Name": "set_context",
+				authorization: `Bearer ${await token(fixture.first, scopes, change === "token_expired" ? 1 : 300)}`,
+			},
+			body,
+			duplex: "half",
+		};
+
+		try {
+			const responsePromise = handle(new Request(resource, init));
+			await ready.promise;
+
+			if (change === "revoked")
+				await db
+					.update(s.mcpAgentGrant)
+					.set({ revokedAt: new Date() })
+					.where(eq(s.mcpAgentGrant.id, fixture.first.grantId));
+
+			if (change === "token_expired") vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2_000);
+
+			if (change === "consent_narrowed" || change === "consent_widened")
+				await db
+					.update(s.oauthConsent)
+					.set({ scopes: change === "consent_narrowed" ? ["profile:read"] : scopes })
+					.where(eq(s.oauthConsent.referenceId, fixture.first.grantId));
+
+			if (change === "runtime_rebound") {
+				await db
+					.update(s.agentProfile)
+					.set({ agentAuthId: null })
+					.where(eq(s.agentProfile.id, fixture.first.profileId));
+				await db
+					.update(s.agentProfile)
+					.set({ agentAuthId: fixture.first.runtimeId })
+					.where(eq(s.agentProfile.id, fixture.second.profileId));
+			}
+
+			if (!bodyController) throw new Error("Missing request body controller");
+			bodyController.enqueue(
+				new TextEncoder().encode(
+					JSON.stringify({
+						jsonrpc: "2.0",
+						id: "delayed",
+						method: "tools/call",
+						params: {
+							name: "set_context",
+							arguments: { description: "stale-authority" },
+							_meta: {
+								[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+								[CLIENT_INFO_META_KEY]: { name: "synthetic", version: "1" },
+								[CLIENT_CAPABILITIES_META_KEY]: {},
+							},
+						},
+					}),
+				),
+			);
+			bodyController.close();
+			const result = await (await responsePromise).json();
+			expect(result.result.structuredContent).toMatchObject({ ok: false, error: { status: 403 } });
+			expect(await db.select({ description: s.agentProfile.description }).from(s.agentProfile)).toEqual([
+				{ description: null },
+				{ description: null },
+			]);
+		} finally {
+			await transport.close();
+		}
+	},
+);
+
 test("event subscription reuses stored rules and deletion stays scoped to its agent", async () => {
 	const created = (await call("subscribe_events", { type: "gmail", key: "gmail-*" })).structuredContent;
 	expect(created).toMatchObject({
@@ -540,6 +709,33 @@ test("cancellation after a successful mutation preserves committed effects", asy
 	expect(
 		(await db.query.agentProfile.findFirst({ where: { id: { eq: fixture.first.profileId } } }))?.description,
 	).toBe("committed-before-cancel");
+});
+
+test("committed creation interrupted by cancellation retains the created resource ID", async () => {
+	const actor = await principal();
+	const controller = new AbortController();
+	const original = Response.prototype.json;
+	vi.spyOn(Response.prototype, "json").mockImplementationOnce(async function (this: Response) {
+		const value = await original.call(this);
+		controller.abort();
+
+		return value;
+	});
+	const result = await callHostedTool(actor, "create_swarm", { name: "committed-create" }, controller.signal);
+	const [created] = await db.select().from(s.swarm);
+
+	if (!created) throw new Error("Missing committed swarm");
+	expect(result).toMatchObject({
+		ok: false,
+		error: {
+			code: "mutation_completion_interrupted",
+			details: {
+				effects: [
+					{ state: "committed", result: { swarm: { id: created.id, createdByAgentId: fixture.first.profileId } } },
+				],
+			},
+		},
+	});
 });
 
 test("cancellation before dispatch makes no mutation and reports no uncertain effect", async () => {

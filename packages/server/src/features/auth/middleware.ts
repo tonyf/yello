@@ -60,9 +60,11 @@ export const requireAuth = createMiddleware<{
 
 	if (agentSession) {
 		if (!agentSession.userId) return c.json({ error: "Unauthorized" }, 401);
+		const boundAgent = c.get("agent");
 
 		const agent = await db.query.agentProfile.findFirst({
 			where: {
+				...(boundAgent && { id: { eq: boundAgent.id } }),
 				agentAuthId: { eq: agentSession.agent.id },
 				userId: { eq: agentSession.userId },
 			},

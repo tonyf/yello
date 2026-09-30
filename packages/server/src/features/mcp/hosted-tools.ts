@@ -99,6 +99,7 @@ function action<S extends z.ZodType>(schema: S, run: (input: z.output<S>) => Too
 class HostedAgentTools {
 	private dispatched = false;
 	private committed = false;
+	private committedResult: ToolData | undefined;
 	private readonly api: ReturnType<typeof createHostedAgentApi>;
 	constructor(
 		private readonly principal: HostedAgentPrincipal,
@@ -320,6 +321,8 @@ class HostedAgentTools {
 				);
 			const data = await this.actions[name](input);
 			this.committed = this.dispatched && !toolDescriptions[name].readOnly;
+
+			if (this.committed) this.committedResult = data;
 			this.signal.throwIfAborted();
 
 			return { ok: true, data };
@@ -375,6 +378,7 @@ class HostedAgentTools {
 							agent_id: this.principal.auth.agent.id,
 							runtime_id: this.principal.auth.agentSession.agent.id,
 							selectors: input,
+							...(this.committed && { result: this.committedResult }),
 						},
 					],
 				},

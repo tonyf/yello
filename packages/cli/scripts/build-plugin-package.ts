@@ -1,5 +1,5 @@
-import { cp, mkdir, readdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { cp, mkdir, readdir, readFile, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { validateManifest } from "./prepare-plugin-runtime";
 
@@ -7,6 +7,17 @@ import { validateManifest } from "./prepare-plugin-runtime";
 export async function buildPluginPackage(packageRoot: string, destination: string) {
 	const source = join(packageRoot, "skill");
 	const portable = join(packageRoot, "plugin");
+	const requested = resolve(destination);
+	const output = join(await realpath(dirname(requested)), basename(requested));
+
+	for (const input of [source, portable]) {
+		const path = relative(await realpath(input), output);
+
+		if (!path || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`))) {
+			throw new Error("Export destination must be outside the plugin source.");
+		}
+	}
+
 	const versionSchema = z.object({ name: z.literal("yello"), version: z.string() });
 	const manifest = versionSchema.parse(JSON.parse(await readFile(join(portable, "plugin.json"), "utf8")));
 
@@ -21,14 +32,14 @@ export async function buildPluginPackage(packageRoot: string, destination: strin
 
 	validateManifest(checksums, manifest.version);
 	// Refuse an existing destination so this command cannot overwrite an installed plugin.
-	await mkdir(destination, { recursive: false });
+	await mkdir(output, { recursive: false });
 
 	for (const entry of await readdir(source)) {
-		await cp(join(source, entry), join(destination, entry), { recursive: true, force: false, errorOnExist: true });
+		await cp(join(source, entry), join(output, entry), { recursive: true, force: false, errorOnExist: true });
 	}
 
-	await cp(join(portable, "plugin.json"), join(destination, "plugin.json"));
-	await cp(join(portable, "mcp.json"), join(destination, "mcp.json"));
+	await cp(join(portable, "plugin.json"), join(output, "plugin.json"));
+	await cp(join(portable, "mcp.json"), join(output, "mcp.json"));
 
 	return destination;
 }

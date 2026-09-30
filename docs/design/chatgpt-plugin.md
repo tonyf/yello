@@ -633,3 +633,9 @@ reached passing summaries for every package. Its Windows x64 real inference job
 failed on `privacy_canceled`; the failure is retained for follow-up. No hosted
 endpoint, production migration, credentials, merge, release, or deployment changed.
 Source: [MCP tool schemas and structured results](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+
+Verified 2026-09-30 at 20:55 UTC on native tools head `f0739057`: the complete CLI
+suite passes 1,082 tests with 21 environment gates and no failures in 391.51 seconds.
+The complete server passes 964 with 83 environment gates, plus four routing tests.
+The edited event reference has no prose warnings or errors. Draft PR #285 is open
+against the shared contract; fresh CI and its adversarial review remain pending.

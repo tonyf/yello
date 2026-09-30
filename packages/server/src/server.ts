@@ -5,6 +5,7 @@ import { dbPool } from "@server/db";
 import { startAnalyticsDeletionWorker } from "@server/features/analytics-deletion";
 import { startChatDeletionWorker } from "@server/features/chat/deletion";
 import { startChatRetentionWorker } from "@server/features/chat/retention";
+import { startEventRetentionWorker } from "@server/features/events/retention";
 import { legalPublished } from "@server/features/legal";
 import { validateEnv } from "@server/infra/env";
 import { configureStreamingRequestTimeout } from "@server/infra/http-server";
@@ -31,6 +32,7 @@ if (import.meta.main) {
 
 	logger.info(`server listening on :${server.port}`);
 	const stopAnalyticsDeletionWorker = startAnalyticsDeletionWorker();
+	const stopEventRetentionWorker = startEventRetentionWorker();
 	const stopChatDeletionWorker = process.env.S2_ACCESS_TOKEN ? startChatDeletionWorker() : async () => {};
 
 	const stopChatRetentionWorker = process.env.S2_ACCESS_TOKEN ? startChatRetentionWorker() : async () => {};
@@ -50,7 +52,12 @@ if (import.meta.main) {
 		// stop(false) stops accepting new connections and waits for in-flight requests.
 		// SSE requests may outlive the drain window. Start the bounded SDK flush now.
 		await Promise.all([server.stop(false), shutdownServerUsage()]);
-		await Promise.all([stopChatDeletionWorker(), stopChatRetentionWorker(), stopAnalyticsDeletionWorker()]);
+		await Promise.all([
+			stopChatDeletionWorker(),
+			stopChatRetentionWorker(),
+			stopAnalyticsDeletionWorker(),
+			stopEventRetentionWorker(),
+		]);
 		await Promise.allSettled([dbPool.close({ timeout: 1 }), closeSentry(2_000)]);
 		closeRedisClient();
 		clearTimeout(hardStop);

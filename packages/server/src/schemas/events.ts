@@ -41,6 +41,7 @@ export const InboxClaim = z.object({
 	context: z.string(),
 	fencingToken: z.uuid(),
 	generation: z.uuid(),
+	ackPosition: Position,
 });
 
 export const InboxProof = z.strictObject({ ownerId: z.uuid(), fencingToken: z.uuid() });

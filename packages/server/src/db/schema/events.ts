@@ -1,5 +1,6 @@
+import type { EventRoutingDecision, InboundEvent, InboxRecord } from "@server/protocol/events";
 import { sql } from "drizzle-orm";
-import { bigint, index, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, index, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { agentProfile, user } from "./auth";
 
 export const eventSubscription = pgTable(
@@ -41,11 +42,37 @@ export const agentEventInbox = pgTable("agent_event_inbox", {
 	leaseExpiresAt: timestamp({ withTimezone: true }),
 });
 
+/** Captures the original event, candidate set, and terminal decisions, including events with no deliveries. */
+export const eventPublication = pgTable(
+	"event_publication",
+	{
+		id: uuid().defaultRandom().primaryKey(),
+		userId: uuid()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		eventType: text().notNull(),
+		eventId: text().notNull(),
+		input: jsonb().$type<{ event: InboundEvent; subscriptionId: string | null }>().notNull(),
+		routing: jsonb().$type<EventRoutingDecision[]>().notNull(),
+		createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+		expiresAt: timestamp({ withTimezone: true })
+			.default(sql`now() + interval '10 days'`)
+			.notNull(),
+	},
+	(table) => [
+		unique("event_publication_identity_uidx").on(table.userId, table.eventType, table.eventId),
+		index("event_publication_expiresAt_idx").on(table.expiresAt),
+	],
+);
+
 /** Publish idempotency: one delivery per owner, event, and agent. A null position is an append in doubt. */
 export const eventDelivery = pgTable(
 	"event_delivery",
 	{
 		id: uuid().defaultRandom().primaryKey(),
+		publicationId: uuid()
+			.notNull()
+			.references(() => eventPublication.id, { onDelete: "cascade" }),
 		userId: uuid()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -55,12 +82,13 @@ export const eventDelivery = pgTable(
 			.notNull()
 			.references(() => agentProfile.id, { onDelete: "cascade" }),
 		subscriptionId: uuid().notNull(),
+		record: jsonb().$type<InboxRecord>().notNull(),
 		generation: uuid(),
 		position: bigint({ mode: "number" }),
 		createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 	},
 	(table) => [
-		unique("event_delivery_event_agent_uidx").on(table.userId, table.eventType, table.eventId, table.agentId),
+		unique("event_delivery_event_agent_uidx").on(table.publicationId, table.agentId),
 		index("event_delivery_agentId_idx").on(table.agentId),
 	],
 );

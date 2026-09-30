@@ -10,6 +10,7 @@ const s2 = vi.hoisted(() => ({
 	configs: new Map<string, unknown>(),
 	appends: 0,
 	loseAck: 0,
+	resetBeforeAppend: false,
 }));
 
 vi.mock("@server/infra/s2", async (importOriginal) => ({
@@ -34,8 +35,15 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 			return {
 				// Like the production basin, an append creates a missing stream with default config.
 				append: async (input: AppendInput) => {
+					if (s2.resetBeforeAppend) {
+						s2.streams.delete(name);
+						s2.resetBeforeAppend = false;
+					}
+
 					const found = s2.streams.get(name) ?? [];
 					s2.streams.set(name, found);
+
+					if (input.matchSeqNum !== found.length) throw new S2Error({ message: "Sequence mismatch", status: 412 });
 					const start = found.length;
 					s2.appends++;
 
@@ -59,9 +67,27 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 vi.mock("@server/features/chat-discovery/fanout", () => ({ publishDiscoveryInvalidation: vi.fn() }));
 
 vi.mock("@server/db", async () => {
+	const { relations } = await import("@server/db/relations");
+	const databaseUrl = process.env.YELLO_EVENTS_TEST_DATABASE_URL;
+
+	if (databaseUrl) {
+		const url = new URL(databaseUrl);
+
+		if (url.pathname !== "/yello_events_test" || !["localhost", "127.0.0.1"].includes(url.hostname))
+			throw new Error("Event tests require the isolated local yello_events_test database");
+		const { Pool } = await import("pg");
+		const { drizzle } = await import("drizzle-orm/node-postgres");
+		const pool = new Pool({ connectionString: databaseUrl, max: 5 });
+
+		return {
+			db: drizzle({ client: pool, relations }),
+			dbPool: { exec: (statement: string) => pool.query(statement), close: () => pool.end() },
+		};
+	}
+
+	if (process.env.YELLO_EVENTS_REQUIRE_DATABASE === "1") throw new Error("Native event test database is required");
 	const { PGlite } = await import("@electric-sql/pglite");
 	const { drizzle } = await import("drizzle-orm/pglite");
-	const { relations } = await import("@server/db/relations");
 	const client = new PGlite();
 
 	return { db: drizzle({ client, relations }), dbPool: client };
@@ -74,7 +100,11 @@ vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import { publishDiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
+import * as ruleBilling from "@server/features/communication-rules/billing";
+import { pruneEventPublications } from "@server/features/events/retention";
+import { resetRateLimitMemory } from "@server/infra/rate-limit";
 import { InboxEntry } from "@server/protocol/events";
+import { eq } from "drizzle-orm";
 import events from "./events";
 import inbox from "./inbox";
 
@@ -97,6 +127,8 @@ const runtimeId = (id: string) => id.replace(/^2/, "4");
 let routeOutcome: "matches" | "does_not_match" | "insufficient_context" | "partial" | "down" = "matches";
 
 const providerCalls: Array<{ questions: Record<string, unknown> }> = [];
+
+let providerHook: (() => Promise<void>) | undefined;
 
 type Caller = { user: string } | { agent: string; capabilities?: string[] } | null;
 
@@ -176,6 +208,8 @@ async function state(agent: string) {
 }
 
 beforeAll(async () => {
+	if (process.env.YELLO_EVENTS_TEST_DATABASE_URL)
+		await client.exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
 	const directory = new URL("../../drizzle/", import.meta.url);
 
 	for (const folder of (await readdir(directory)).sort())
@@ -185,6 +219,7 @@ beforeAll(async () => {
 afterAll(() => client.close());
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
 	vi.unstubAllGlobals();
 });
@@ -194,16 +229,20 @@ beforeEach(async () => {
 	s2.configs.clear();
 	s2.appends = 0;
 	s2.loseAck = 0;
+	s2.resetBeforeAppend = false;
 	vi.mocked(publishDiscoveryInvalidation).mockClear();
 	vi.stubEnv("TYPESAFE_API_KEY", "synthetic-test-key");
 	vi.stubEnv("AUTUMN_SECRET_KEY", "");
 	routeOutcome = "matches";
 	providerCalls.length = 0;
+	providerHook = undefined;
+	resetRateLimitMemory();
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (_url, init) => {
 			const body = JSON.parse(String(init.body));
 			providerCalls.push(body);
+			await providerHook?.();
 
 			if (routeOutcome === "down") return new Response("unavailable", { status: 503 });
 
@@ -284,6 +323,15 @@ beforeEach(async () => {
 			agentAuthId: runtimeId(id),
 			visibility: "private" as const,
 			kind,
+			createdAt: now,
+			updatedAt: now,
+		})),
+	);
+	await db.insert(s.agentCapabilityGrant).values(
+		agents.map(({ id }) => ({
+			agentId: runtimeId(id),
+			capability: "events:subscribe",
+			status: "active",
 			createdAt: now,
 			updatedAt: now,
 		})),
@@ -424,7 +472,7 @@ describe("publishing events", () => {
 		const theirs = await subscribe(foreign, { type: "slack" });
 
 		expect((await published(gmail())).deliveries).toEqual([]);
-		expect((await publish(gmail(), theirs.id)).status).toBe(404);
+		expect((await publish(gmail("foreign-target"), theirs.id)).status).toBe(404);
 		expect(s2.appends).toBe(0);
 	});
 
@@ -542,7 +590,287 @@ describe("instruction routing", () => {
 	});
 });
 
+describe("durable publication retries", () => {
+	it("preserves terminal non-matches and excludes subscriptions created after admission", async () => {
+		await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
+		routeOutcome = "does_not_match";
+		expect((await published(gmail())).deliveries).toEqual([]);
+
+		await subscribe(beta, { type: "gmail" });
+		routeOutcome = "matches";
+		expect((await published(gmail())).deliveries).toEqual([]);
+		expect(providerCalls).toHaveLength(1);
+		expect(s2.appends).toBe(0);
+	});
+
+	it("freezes an empty candidate set without blocking a later event identity", async () => {
+		expect((await published(gmail())).deliveries).toEqual([]);
+		await subscribe(alpha, { type: "gmail" });
+		expect((await published(gmail())).deliveries).toEqual([]);
+		expect((await published(gmail("new-event"))).deliveries).toMatchObject([{ agentId: alpha }]);
+	});
+
+	it("rejects changed retry content and retains the exact body after a lost append acknowledgment", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		s2.loseAck = 1;
+		expect((await publish(gmail())).status).toBe(500);
+
+		for (const changed of [
+			{ ...gmail(), key: "changed-key" },
+			{ ...gmail(), payload: { from: "changed@example.test", subject: "new body" } },
+			{ ...gmail(), occurredAt: "2026-09-30T00:00:00Z" },
+		]) {
+			const response = await publish(changed);
+			expect(response.status).toBe(409);
+			expect(await response.json()).toEqual({ error: "event_identity_conflict" });
+		}
+
+		expect(s2.appends).toBe(1);
+		await published(gmail());
+		const records = [...s2.streams.values()][0]?.map((record) => JSON.parse(record.body));
+		expect(records).toHaveLength(2);
+		expect(records?.[1]).toEqual(records?.[0]);
+	});
+
+	it("accepts an identical JSON payload with different object key order", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		await published(gmail());
+		expect(
+			(await published({ ...gmail(), payload: { subject: "Hi", from: "a@example.test" } })).deliveries,
+		).toMatchObject([{ status: "duplicate" }]);
+		expect(s2.appends).toBe(1);
+	});
+
+	it("binds the first target to the event identity", async () => {
+		const first = await subscribe(alpha, { type: "gmail" });
+		const other = await subscribe(beta, { type: "gmail" });
+		await published(gmail(), first.id);
+		expect((await publish(gmail(), other.id)).status).toBe(409);
+		expect(s2.appends).toBe(1);
+	});
+
+	it.each(["revoked", "expired"])("does not enqueue normal or targeted events for a %s capability", async (state) => {
+		const rule = await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
+		await db
+			.update(s.agentCapabilityGrant)
+			.set(state === "revoked" ? { status: "revoked" } : { expiresAt: new Date(Date.now() - 1_000) })
+			.where(eq(s.agentCapabilityGrant.agentId, runtimeId(alpha)));
+		expect((await published(gmail())).deliveries).toEqual([]);
+		expect((await published(gmail("targeted"), rule.id)).deliveries).toEqual([]);
+		expect(providerCalls).toHaveLength(0);
+		expect(s2.appends).toBe(0);
+	});
+
+	it("does not resume an in-doubt append after its subscription is removed", async () => {
+		const rule = await subscribe(alpha, { type: "gmail" });
+		s2.loseAck = 1;
+		expect((await publish(gmail())).status).toBe(500);
+		await db.delete(s.eventSubscription).where(eq(s.eventSubscription.id, rule.id));
+		expect((await published(gmail())).deliveries).toEqual([]);
+		expect(s2.appends).toBe(1);
+	});
+
+	it("charges instruction evaluations to independent owner budgets", async () => {
+		const rule = await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
+		await subscribe(foreign, { type: "gmail", instruction: "Only invoices" });
+		vi.stubEnv("RATE_LIMIT_FORCE", "1");
+		vi.stubEnv("RATE_LIMIT_OUTBOUND_RULE_OWNER", "1");
+		vi.stubEnv("REDIS_URL", "");
+		await published(gmail("first"));
+		expect((await published(gmail("second"))).unevaluated).toEqual([
+			{ subscriptionId: rule.id, reason: "unavailable" },
+		]);
+		expect((await publish(gmail("other-owner"), undefined, { user: stranger })).status).toBe(200);
+		expect(providerCalls).toHaveLength(2);
+		expect(s2.appends).toBe(2);
+	});
+
+	it("preserves a terminal match while billing is unavailable instead of reclassifying it", async () => {
+		await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
+		s2.loseAck = 1;
+		expect((await publish(gmail())).status).toBe(500);
+
+		const billing = vi.spyOn(ruleBilling, "outboundRuleAccess").mockResolvedValue({
+			status: "upgrade_required",
+			organizationId: null,
+			requiredPlanIds: [],
+		});
+
+		expect((await published(gmail())).unevaluated).toHaveLength(1);
+		expect(s2.appends).toBe(1);
+		billing.mockRestore();
+		routeOutcome = "does_not_match";
+		expect((await published(gmail())).deliveries).toMatchObject([{ status: "delivered" }]);
+		expect(providerCalls).toHaveLength(1);
+	});
+
+	it("prunes expired publications and delivery bodies while preserving the active deduplication window", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		await published(gmail("expired"));
+		await published(gmail("current"));
+		await db
+			.update(s.eventPublication)
+			.set({ expiresAt: new Date(Date.now() - 1_000) })
+			.where(eq(s.eventPublication.eventId, "expired"));
+		expect((await publish(gmail("expired"))).status).toBe(409);
+		expect(await pruneEventPublications()).toBe(1);
+		expect((await db.query.eventPublication.findMany()).map((row) => row.eventId)).toEqual(["current"]);
+		expect((await db.query.eventDelivery.findMany()).map((row) => row.record.event.id)).toEqual(["current"]);
+		expect((await published(gmail("current"))).deliveries).toMatchObject([{ status: "duplicate" }]);
+	});
+
+	it.skipIf(!process.env.YELLO_EVENTS_TEST_DATABASE_URL)(
+		"rechecks a grant revoked during model evaluation on an independent connection",
+		async () => {
+			await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
+			providerHook = async () => {
+				await db
+					.update(s.agentCapabilityGrant)
+					.set({ status: "revoked" })
+					.where(eq(s.agentCapabilityGrant.agentId, runtimeId(alpha)));
+			};
+
+			expect((await published(gmail())).deliveries).toEqual([]);
+			expect(s2.appends).toBe(0);
+		},
+	);
+
+	it.skipIf(!process.env.YELLO_EVENTS_TEST_DATABASE_URL).each(["removed", "rebound", "runtime_revoked"])(
+		"does not append after an independent connection changes the subscription authority to %s",
+		async (change) => {
+			const rule = await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
+			let changed = false;
+			providerHook = async () => {
+				if (change === "removed") await db.delete(s.eventSubscription).where(eq(s.eventSubscription.id, rule.id));
+				else if (change === "rebound") {
+					await db.update(s.agentProfile).set({ agentAuthId: null }).where(eq(s.agentProfile.id, beta));
+					await db
+						.update(s.agentProfile)
+						.set({ agentAuthId: runtimeId(beta) })
+						.where(eq(s.agentProfile.id, alpha));
+				} else {
+					const [runtime] = await db
+						.update(s.agentAuth)
+						.set({ status: "revoked" })
+						.where(eq(s.agentAuth.id, runtimeId(alpha)))
+						.returning();
+
+					expect(runtime?.status).toBe("revoked");
+				}
+
+				changed = true;
+			};
+
+			const result = await published(gmail());
+			expect(changed).toBe(true);
+			expect(providerCalls).toHaveLength(1);
+			expect(result.deliveries).toEqual([]);
+			expect(s2.appends).toBe(0);
+		},
+	);
+
+	it.skipIf(!process.env.YELLO_EVENTS_TEST_DATABASE_URL)(
+		"serializes duplicate publishes before model and append effects",
+		async () => {
+			await subscribe(alpha, { type: "gmail", instruction: "Only invoices" });
+			const evaluating = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			providerHook = async () => {
+				evaluating.resolve();
+				await release.promise;
+			};
+
+			const first = published(gmail());
+			await evaluating.promise;
+			const retry = published(gmail());
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(providerCalls).toHaveLength(1);
+			release.resolve();
+			const results = await Promise.all([first, retry]);
+			expect(results.map((result) => result.deliveries[0]?.deliveryId)).toEqual([
+				results[0].deliveries[0]?.deliveryId,
+				results[0].deliveries[0]?.deliveryId,
+			]);
+			expect(providerCalls).toHaveLength(1);
+			expect(s2.appends).toBe(1);
+		},
+	);
+});
+
 describe("event inbox", () => {
+	it("rotates a missing stream and fences the previous owner before delivering again", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		await published(gmail("one"));
+		const original = await state(alpha);
+
+		const claimed = (await (
+			await call(
+				"/inbox/owner",
+				{ agent: alpha },
+				{
+					method: "POST",
+					body: { ownerId: crypto.randomUUID(), context: "ctx", expectedOwnerId: null },
+				},
+			)
+		).json()) as { ownerId: string; fencingToken: string };
+
+		const proof = { ownerId: claimed.ownerId, fencingToken: claimed.fencingToken };
+
+		const ack = await call(
+			"/inbox/ack",
+			{ agent: alpha },
+			{
+				method: "POST",
+				body: { ...proof, generation: original.generation, nextPosition: "1" },
+			},
+		);
+
+		expect(ack.status).toBe(200);
+		s2.streams.delete(`agents/${alpha}/events/${original.generation}`);
+		await published(gmail("two"));
+		const current = await state(alpha);
+		expect(current).toMatchObject({ tail: "1", ackPosition: "0", owner: null });
+		expect(current.generation).not.toBe(original.generation);
+		expect(s2.configs.get(`agents/${alpha}/events/${current.generation}`)).toEqual({
+			retentionPolicy: { ageSecs: 10 * 24 * 60 * 60 },
+		});
+		expect((await call("/inbox/owner/check", { agent: alpha }, { method: "POST", body: proof })).status).toBe(403);
+	});
+
+	it("rotates a stream reset between checking its tail and the conditional append", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		await published(gmail("one"));
+		const original = await state(alpha);
+		s2.resetBeforeAppend = true;
+		await published(gmail("two"));
+		const current = await state(alpha);
+		expect(current.generation).not.toBe(original.generation);
+		expect(current).toMatchObject({ tail: "1", ackPosition: "0" });
+		expect(
+			s2.streams
+				.get(`agents/${alpha}/events/${current.generation}`)
+				?.map((entry) => JSON.parse(entry.body).event.id),
+		).toEqual(["two"]);
+	});
+
+	it("returns the current acknowledgment cursor atomically with the ownership claim", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		await published(gmail("one"));
+		await db.update(s.agentEventInbox).set({ ackPosition: 1 }).where(eq(s.agentEventInbox.agentId, alpha));
+
+		const response = await call(
+			"/inbox/owner",
+			{ agent: alpha },
+			{
+				method: "POST",
+				body: { ownerId: crypto.randomUUID(), context: "ctx", expectedOwnerId: null },
+			},
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ ackPosition: "1" });
+	});
+
 	it("streams deliveries from a position and advances a fenced, monotonic ack cursor", async () => {
 		await subscribe(alpha, { type: "gmail" });
 		await published(gmail("one"));

@@ -6,8 +6,21 @@ export const MAX_EVENT_SUBSCRIPTIONS = 20;
 /** Keeps one event inside a single CLI delivery batch. */
 export const MAX_EVENT_PAYLOAD_BYTES = 32 * 1024;
 
-/** Inbox records are delivery notices, not history. S2 deletes an inbox once everything in it has aged out. */
+/** Inbox records are delivery notices, not history. S2 retention trims them after ten days. */
 export const EVENT_INBOX_RETENTION_SECONDS = 10 * 24 * 60 * 60;
+
+export const EventRoutingDecision = z.strictObject({
+	subscriptionId: z.uuid(),
+	agentId: z.uuid(),
+	runtimeId: z.uuid().nullable(),
+	type: z.string(),
+	key: z.string().nullable(),
+	instruction: z.string().nullable(),
+	outcome: z.enum(["pending", "matches", "does_not_match", "uncertain", "unavailable", "revoked"]),
+	blockedReason: z.literal("unavailable").nullable(),
+});
+
+export type EventRoutingDecision = z.infer<typeof EventRoutingDecision>;
 
 export const EventType = z
 	.string()

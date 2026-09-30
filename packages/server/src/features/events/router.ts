@@ -1,21 +1,21 @@
-import { db } from "@server/db";
-import { agentProfile, eventDelivery, eventSubscription } from "@server/db/schema";
+import { db, type DbTransaction } from "@server/db";
+import { agentProfile, eventDelivery, eventPublication, eventSubscription } from "@server/db/schema";
 import { publishDiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
 import { outboundRuleAccess } from "@server/features/communication-rules/billing";
+import { admitRuleEvaluation } from "@server/features/communication-rules/enforcement";
 import {
 	askChoices,
 	certainChoice,
 	ruleAuthoringAvailable,
 	RuleValidationUnavailable,
 } from "@server/features/communication-rules/provider";
-import { type InboundEvent, matchesKey, MAX_EVENT_SUBSCRIPTIONS } from "@server/protocol/events";
+import { type EventRoutingDecision, type InboundEvent, MAX_EVENT_SUBSCRIPTIONS } from "@server/protocol/events";
 import type { AgentProfile } from "@server/schemas/agents";
 import { choice } from "@typesafe-ai/sdk";
 import { and, count, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { appendToInbox, ensureInbox, EventError } from "./inbox";
-
-type Subscription = typeof eventSubscription.$inferSelect;
+import { capturePublication, currentSubscription, type Publication } from "./publication";
 
 // Strict, like outbound-rule answers: an answer missing any option's probability is never acted on.
 const RouteAnswer = z.strictObject({
@@ -28,8 +28,6 @@ const RouteAnswer = z.strictObject({
 		insufficient_context: z.number().min(0).max(1),
 	}),
 });
-
-type Target = Pick<Subscription, "agentId" | "id" | "instruction">;
 
 /**
  * Instructions are evaluated by the same TypeSafe model and plan entitlement as outbound rules,
@@ -137,88 +135,121 @@ function routeQuestion(instruction: string) {
 	);
 }
 
-type Instructed = Subscription & { instruction: string };
+type Instructed = EventRoutingDecision & { instruction: string };
 
 /** One batched model call. Only a certain `matches` delivers; undecided answers are reported to the publisher. */
-async function evaluateInstructions(event: InboundEvent, instructed: Instructed[], signal: AbortSignal) {
+async function evaluateInstructions(
+	userId: string,
+	event: InboundEvent,
+	instructed: Instructed[],
+	signal: AbortSignal,
+): Promise<EventRoutingDecision[]> {
 	try {
+		// Charge every distinct agent in the batch to the same owner/agent budgets as outbound rules.
+		for (const agentId of new Set(instructed.map((subscription) => subscription.agentId)))
+			await admitRuleEvaluation(userId, agentId);
+
 		const { answers } = await askChoices(
 			{ event: { type: event.type, key: event.key, payload: event.payload, occurredAt: event.occurredAt ?? null } },
 			Object.fromEntries(
-				instructed.map((subscription) => [subscription.id, routeQuestion(subscription.instruction)]),
+				instructed.map((subscription) => [subscription.subscriptionId, routeQuestion(subscription.instruction)]),
 			),
 			signal,
 		);
 
-		const decisions = instructed.map((subscription) => {
-			const answer = RouteAnswer.safeParse(answers[subscription.id]);
+		return instructed.map<EventRoutingDecision>((subscription) => {
+			const answer = RouteAnswer.safeParse(answers[subscription.subscriptionId]);
 
 			if (!answer.success) throw new RuleValidationUnavailable("invalid_response");
+			const decided = certainChoice(answer.data);
 
-			return { subscription, decided: certainChoice(answer.data) };
+			return {
+				...subscription,
+				outcome: decided === "matches" || decided === "does_not_match" ? decided : "uncertain",
+			};
 		});
-
-		return {
-			matched: decisions.flatMap(({ subscription, decided }) => (decided === "matches" ? [subscription] : [])),
-			unevaluated: decisions.flatMap(({ subscription, decided }) =>
-				decided === "matches" || decided === "does_not_match"
-					? []
-					: [{ subscriptionId: subscription.id, reason: "uncertain" as const }],
-			),
-		};
 	} catch (error) {
 		if (!(error instanceof RuleValidationUnavailable)) throw error;
 
-		return {
-			matched: [],
-			unevaluated: instructed.map((subscription) => ({
-				subscriptionId: subscription.id,
-				reason: "unavailable" as const,
-			})),
-		};
+		return instructed.map((subscription) => ({ ...subscription, outcome: "unavailable" }));
 	}
 }
 
-/**
- * Deterministic rules decide first. Instructions are evaluated only for agents no deterministic rule
- * already selected, and each agent receives the event at most once.
- */
-async function route(userId: string, event: InboundEvent, subscriptionId: string | undefined, signal: AbortSignal) {
-	if (subscriptionId) {
-		const target = await db.query.eventSubscription.findFirst({
-			where: { id: { eq: subscriptionId }, agent: { userId: { eq: userId } } },
-		});
+type BillingCache = Map<string | null, ReturnType<typeof outboundRuleAccess>>;
 
-		if (!target) throw new EventError("subscription_not_found", 404);
+async function refreshDecision(
+	tx: DbTransaction,
+	row: Publication,
+	decision: EventRoutingDecision,
+	billing: BillingCache,
+) {
+	decision.blockedReason = null;
 
-		return { targets: [target], unevaluated: [] };
+	if (decision.outcome === "revoked" || decision.outcome === "does_not_match") return;
+	const current = await currentSubscription(tx, row.userId, decision);
+
+	if (!current) {
+		decision.outcome = "revoked";
+
+		return;
 	}
 
-	const candidates = (
-		await db.query.eventSubscription.findMany({
-			where: { type: { eq: event.type }, agent: { userId: { eq: userId } } },
-			orderBy: { createdAt: "asc", id: "asc" },
-		})
-	).filter((subscription) => matchesKey(subscription.key, event.key));
+	if (!decision.instruction || row.input.subscriptionId) return;
 
-	const targets = new Map<string, Subscription>();
+	const access =
+		billing.get(current.organizationId) ??
+		outboundRuleAccess({ userId: row.userId, organizationId: current.organizationId });
 
-	for (const subscription of candidates)
-		if (!subscription.instruction && !targets.has(subscription.agentId))
-			targets.set(subscription.agentId, subscription);
+	billing.set(current.organizationId, access);
 
-	const instructed = candidates.filter(
-		(subscription): subscription is Instructed => !!subscription.instruction && !targets.has(subscription.agentId),
+	if ((await access).status !== "included") {
+		decision.blockedReason = "unavailable";
+
+		if (decision.outcome !== "matches") decision.outcome = "unavailable";
+	}
+}
+
+function pendingInstruction(decision: EventRoutingDecision): decision is Instructed {
+	return (
+		decision.instruction !== null &&
+		!decision.blockedReason &&
+		["pending", "uncertain", "unavailable"].includes(decision.outcome)
 	);
+}
 
-	if (!instructed.length) return { targets: [...targets.values()], unevaluated: [] };
+/** Serialize routing retries. Only undecided entries from the original candidate snapshot are evaluated. */
+async function routePublication(publication: Publication, signal: AbortSignal) {
+	return db.transaction(async (tx) => {
+		const [row] = await tx
+			.select()
+			.from(eventPublication)
+			.where(eq(eventPublication.id, publication.id))
+			.for("update");
 
-	const { matched, unevaluated } = await evaluateInstructions(event, instructed, signal);
+		if (!row || row.expiresAt <= new Date()) throw new EventError("event_identity_expired");
+		const routing = row.routing.map((decision) => ({ ...decision }));
+		const billing: BillingCache = new Map();
 
-	for (const subscription of matched)
-		if (!targets.has(subscription.agentId)) targets.set(subscription.agentId, subscription);
+		for (const decision of routing) await refreshDecision(tx, row, decision, billing);
+		const instructed = row.input.subscriptionId ? [] : routing.filter(pendingInstruction);
 
-	return { targets: [...targets.values()], unevaluated };
+		if (instructed.length) {
+			const evaluated = await evaluateInstructions(row.userId, row.input.event, instructed, signal);
+			const outcomes = new Map(evaluated.map((decision) => [decision.subscriptionId, decision.outcome]));
+
+			for (const decision of routing) decision.outcome = outcomes.get(decision.subscriptionId) ?? decision.outcome;
+		}
+
+		// Model/billing waits can outlive subscription deletion, grant revocation, rebinding, or plan changes.
+		const freshBilling: BillingCache = new Map();
+
+		for (const decision of routing)
+			if (decision.outcome === "matches") await refreshDecision(tx, row, decision, freshBilling);
+		signal.throwIfAborted();
+		await tx.update(eventPublication).set({ routing }).where(eq(eventPublication.id, row.id));
+
+		return { ...row, routing };
+	});
 }
 
 /**
@@ -226,15 +257,32 @@ async function route(userId: string, event: InboundEvent, subscriptionId: string
  * append whose acknowledgment was lost leaves the row in doubt and a retry appends it again under the
  * same delivery ID, which the CLI deduplicates. The row stays locked across the append so retries serialize.
  */
-async function deliver(userId: string, event: InboundEvent, subscription: Target, signal: AbortSignal) {
+async function deliver(publication: Publication, decision: EventRoutingDecision, signal: AbortSignal) {
+	const event = publication.input.event;
+	const deliveryId = crypto.randomUUID();
+
+	const record = {
+		v: 1 as const,
+		type: "event.delivery" as const,
+		deliveryId,
+		agentId: decision.agentId,
+		subscriptionId: decision.subscriptionId,
+		instruction: decision.instruction,
+		event,
+		matchedAt: new Date().toISOString(),
+	};
+
 	await db
 		.insert(eventDelivery)
 		.values({
-			userId,
+			id: deliveryId,
+			publicationId: publication.id,
+			userId: publication.userId,
 			eventType: event.type,
 			eventId: event.id,
-			agentId: subscription.agentId,
-			subscriptionId: subscription.id,
+			agentId: decision.agentId,
+			subscriptionId: decision.subscriptionId,
+			record,
 		})
 		.onConflictDoNothing();
 
@@ -242,92 +290,60 @@ async function deliver(userId: string, event: InboundEvent, subscription: Target
 		const [row] = await tx
 			.select()
 			.from(eventDelivery)
-			.where(
-				and(
-					eq(eventDelivery.userId, userId),
-					eq(eventDelivery.eventType, event.type),
-					eq(eventDelivery.eventId, event.id),
-					eq(eventDelivery.agentId, subscription.agentId),
-				),
-			)
+			.where(and(eq(eventDelivery.publicationId, publication.id), eq(eventDelivery.agentId, decision.agentId)))
 			.for("update");
 
 		if (!row) throw new EventError("delivery_changed");
-
 		const result = { agentId: row.agentId, subscriptionId: row.subscriptionId, deliveryId: row.id };
 
 		if (row.position !== null) return { ...result, status: "duplicate" as const };
+		const original = publication.routing.find((candidate) => candidate.subscriptionId === row.subscriptionId);
 
-		// An in-doubt row keeps the subscription it was first routed through.
-		const instruction =
-			row.subscriptionId === subscription.id
-				? subscription.instruction
-				: ((await tx.query.eventSubscription.findFirst({ where: { id: { eq: row.subscriptionId } } }))
-						?.instruction ?? null);
+		if (!original || publication.expiresAt <= new Date()) throw new EventError("event_identity_expired");
 
-		const { generation, position } = await appendToInbox(
-			{
-				v: 1,
-				type: "event.delivery",
-				deliveryId: row.id,
-				agentId: row.agentId,
-				subscriptionId: row.subscriptionId,
-				instruction,
-				event,
-				matchedAt: new Date().toISOString(),
-			},
-			tx,
-			signal,
-		);
-
+		// Hold the exact live rule/runtime/grant rows across the bounded append. Revocation linearizes before or after it.
+		if (!(await currentSubscription(tx, publication.userId, original, true))) return null;
+		signal.throwIfAborted();
+		const { generation, position } = await appendToInbox(row.record, tx, signal);
 		await tx.update(eventDelivery).set({ generation, position }).where(eq(eventDelivery.id, row.id));
 
 		return { ...result, status: "delivered" as const };
 	});
 
-	if (delivery.status === "delivered") publishDiscoveryInvalidation({ profileId: delivery.agentId, inbox: true });
+	if (delivery?.status === "delivered") publishDiscoveryInvalidation({ profileId: delivery.agentId, inbox: true });
 
 	return delivery;
 }
 
-/**
- * Deliveries a failed publish left in doubt were already routed, so a retry finishes them before routing
- * afresh; a changed instruction answer can't strand them. Deliveries run one at a time, so a publish holds
- * at most one connection across S2 I/O.
- */
+/** Original payload, rule snapshots, terminal decisions, and delivery bodies survive uncertain appends. */
 export async function publishEvent(
 	userId: string,
 	input: { event: InboundEvent; subscriptionId?: string },
 	signal: AbortSignal,
 ) {
-	const { event } = input;
+	const publication = await routePublication(await capturePublication(userId, input), signal);
+	const targets = new Map<string, EventRoutingDecision>();
 
-	const inDoubt = await db
-		.select({
-			agentId: eventDelivery.agentId,
-			id: eventDelivery.subscriptionId,
-			instruction: eventSubscription.instruction,
-		})
-		.from(eventDelivery)
-		.leftJoin(eventSubscription, eq(eventSubscription.id, eventDelivery.subscriptionId))
-		.where(
-			and(
-				eq(eventDelivery.userId, userId),
-				eq(eventDelivery.eventType, event.type),
-				eq(eventDelivery.eventId, event.id),
-				isNull(eventDelivery.position),
-			),
-		);
-
+	for (const decision of publication.routing)
+		if (decision.outcome === "matches" && !decision.blockedReason && !targets.has(decision.agentId))
+			targets.set(decision.agentId, decision);
 	const deliveries = [];
 
-	for (const target of inDoubt) deliveries.push(await deliver(userId, event, target, signal));
+	for (const decision of targets.values()) {
+		const delivery = await deliver(publication, decision, signal);
 
-	const resumed = new Set(inDoubt.map((target) => target.agentId));
-	const { targets, unevaluated } = await route(userId, event, input.subscriptionId, signal);
+		if (delivery) deliveries.push(delivery);
+	}
 
-	for (const target of targets)
-		if (!resumed.has(target.agentId)) deliveries.push(await deliver(userId, event, target, signal));
+	return {
+		eventId: input.event.id,
+		deliveries,
+		unevaluated: publication.routing.flatMap((decision) => {
+			const reason =
+				decision.blockedReason ??
+				(decision.outcome === "uncertain" || decision.outcome === "unavailable" ? decision.outcome : null);
 
-	return { eventId: event.id, deliveries, unevaluated };
+			return reason ? [{ subscriptionId: decision.subscriptionId, reason }] : [];
+		}),
+	};
 }

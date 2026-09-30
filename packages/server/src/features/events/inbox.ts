@@ -1,5 +1,5 @@
 import { AppendInput, AppendRecord, S2Error } from "@s2-dev/streamstore";
-import { db } from "@server/db";
+import { db, type DbTransaction } from "@server/db";
 import { agentEventInbox } from "@server/db/schema";
 import { getS2Basin, isMissingS2Stream } from "@server/infra/s2";
 import { positionNumber } from "@server/protocol/directional";
@@ -63,18 +63,78 @@ async function loadInbox(agentId: string, tx: Pick<typeof db, "query"> = db) {
 	return inbox;
 }
 
-/** The server is the inbox's only writer, so appends carry no fence. */
-export async function appendToInbox(record: InboxRecord, tx: Pick<typeof db, "query">, signal?: AbortSignal) {
-	const deadline = AbortSignal.timeout(INBOX_TIMEOUT_MS);
-	const { generation } = await loadInbox(record.agentId, tx);
+async function rotateWritableInbox(agentId: string, tx: DbTransaction, signal: AbortSignal) {
+	const generation = crypto.randomUUID();
+	await getS2Basin().streams.create(
+		{
+			stream: inboxStream(agentId, generation),
+			config: { retentionPolicy: { ageSecs: EVENT_INBOX_RETENTION_SECONDS } },
+		},
+		{ signal },
+	);
+	await tx
+		.update(agentEventInbox)
+		.set({
+			generation,
+			ackPosition: 0,
+			ownerId: null,
+			context: null,
+			fencingToken: null,
+			leaseExpiresAt: null,
+		})
+		.where(eq(agentEventInbox.agentId, agentId));
 
-	const ack = await getS2Basin()
-		.stream(inboxStream(record.agentId, generation))
-		.append(AppendInput.create([AppendRecord.string({ body: JSON.stringify(record) })]), {
-			signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-		});
+	return { generation, tail: 0 };
+}
 
-	return { generation, position: ack.start.seqNum };
+async function writableInbox(agentId: string, tx: DbTransaction, signal: AbortSignal) {
+	const [inbox] = await tx.select().from(agentEventInbox).where(eq(agentEventInbox.agentId, agentId)).for("update");
+
+	if (!inbox) throw new EventError("inbox_not_found", 404);
+
+	try {
+		const tail = await inboxTail(agentId, inbox.generation, signal);
+
+		if (tail < inbox.ackPosition) return rotateWritableInbox(agentId, tx, signal);
+
+		return { generation: inbox.generation, tail };
+	} catch (error) {
+		if (!(error instanceof EventError && error.code === "inbox_unavailable")) throw error;
+
+		return rotateWritableInbox(agentId, tx, signal);
+	}
+}
+
+/** The database inbox lock serializes server writers. Conditional appends reject a stream reset during I/O. */
+export async function appendToInbox(record: InboxRecord, tx: DbTransaction, parent?: AbortSignal) {
+	const signal = AbortSignal.any([AbortSignal.timeout(INBOX_TIMEOUT_MS), ...(parent ? [parent] : [])]);
+	let writable = await writableInbox(record.agentId, tx, signal);
+
+	const append = (target: typeof writable) =>
+		getS2Basin()
+			.stream(inboxStream(record.agentId, target.generation))
+			.append(
+				AppendInput.create([AppendRecord.string({ body: JSON.stringify(record) })], { matchSeqNum: target.tail }),
+				{ signal },
+			);
+
+	let ack;
+
+	try {
+		ack = await append(writable);
+	} catch (error) {
+		if (!(error instanceof S2Error && error.status === 412)) throw error;
+		const tail = await inboxTail(record.agentId, writable.generation, signal);
+
+		if (tail >= writable.tail) throw new EventError("inbox_changed", 503);
+		writable = await rotateWritableInbox(record.agentId, tx, signal);
+		ack = await append(writable);
+	}
+
+	if (ack.start.seqNum !== writable.tail || ack.end.seqNum !== writable.tail + 1)
+		throw new EventError("append_uncertain", 503);
+
+	return { generation: writable.generation, position: ack.start.seqNum };
 }
 
 export async function inboxTail(agentId: string, generation: string, signal?: AbortSignal) {
@@ -140,7 +200,14 @@ export async function claimInbox(
 		)
 		.returning();
 
-	if (claimed) return { ownerId: input.ownerId, context: input.context, fencingToken, generation: claimed.generation };
+	if (claimed)
+		return {
+			ownerId: input.ownerId,
+			context: input.context,
+			fencingToken,
+			generation: claimed.generation,
+			ackPosition: String(claimed.ackPosition),
+		};
 
 	await loadInbox(agentId);
 	throw new EventError("ownership_changed");

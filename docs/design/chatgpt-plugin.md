@@ -356,11 +356,10 @@ This is an integration audit, not fresh acceptance of their implementations.
   boundary. No PR closure, merge, branch deletion, deployment, or release follows
   from this audit.
 
-Exact #279 head `afaef7e` has three successful CI checks and a cancelled unit job.
-The unit job hit its 15-minute deadline after passing CLI, server, SDK, and web,
-while running site tests. The downloaded log shows no assertion failure; this
-still is not a passing required check. Local test results remain separately
-recorded above.
+Exact #279 head `afaef7e` initially had three successful CI checks and a cancelled
+unit job that reached its deadline during site tests. The same job was rerun;
+GitHub now reports all four checks successful on that unchanged head, verified
+2026-09-30 at 17:18 UTC. Local evidence remains separately recorded above.
 
 ## Runtime installer ownership correction
 
@@ -395,3 +394,43 @@ records, unknown identity, EPERM, live matching ownership, and real minimal Alpi
 Enable the checked-in Alpine fixture with `YELLO_RUN_ALPINE_RUNTIME_TEST=1`;
 normal unit runs gate Docker-dependent acceptance. Typecheck, lint, formatting,
 and shell syntax pass. No network source is changed and no release is cut.
+
+## Event server consolidation
+
+The next draft layer integrates #268's exact head `9991ced6` through a local Git
+merge above #280, preserving its implementation and ancestry. #268 remains open;
+its old migration is regenerated after the current OAuth migrations. The new
+additive migration has only been applied to synthetic local test databases.
+
+Original #268 delivery rows captured successful destinations but did not freeze
+the input, candidate set, or terminal nonmatches. Retries could therefore route
+the same identity differently or replace an in-doubt delivery's content. The new
+publication row commits the original event, target, and rule/runtime snapshot
+before model or S2 calls. Retries reject altered input, preserve terminal
+decisions, and reevaluate only undecided original instructions. One durable
+delivery body and ID per publication/agent survive lost acknowledgments; repeated
+stream records remain possible and require client deduplication.
+
+Instruction routing reuses outbound-rule owner/agent admission and plan checks.
+Subscriptions and their runtime, host, and capability are rechecked after remote
+waits. The bounded append holds the current authority rows with shared locks,
+serializing revocation against publication. Constraint-bearing grants stay denied
+until an argument evaluator exists. Existing active-runtime age-deadline removal
+remains intact; runtime status is authoritative.
+
+Publication identities and stored raw bodies expire after ten days, with indexed,
+bounded pruning and cascading delivery cleanup. Inbox writes serialize on their
+database row and use an S2 conditional append. Missing streams or sequence resets
+rotate the generation and clear old ownership; claims return the current ACK
+cursor atomically. This reuses the inbox rather than adding a message queue.
+
+Sources: [CloudEvents identity](https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md),
+[S2 appends](https://s2.dev/docs/concepts/appends), and
+[S2 retry preconditions](https://s2.dev/docs/sdk/retries-timeouts).
+Verified 2026-09-30 at 17:28 UTC: native PostgreSQL 17.11 passes all 42 event
+tests, including independent-connection duplicate publishes and authority changes
+during model waits. The portable PGlite run passes 37 with five native gates.
+The full server suite passes 944 with 81 environment gates, plus four site-routing
+checks. SDK tests pass 14 with four live-server gates; SDK examples typecheck.
+Server typecheck, lint, formatting, and migration history checks pass. Hosted MCP
+events, real S2 provider acceptance, and CLI event reconciliation are still pending.

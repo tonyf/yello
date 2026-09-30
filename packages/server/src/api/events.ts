@@ -1,6 +1,7 @@
 import { type AuthenticatedAuthType, requireAuth, requireHuman } from "@server/features/auth";
 import { EventError } from "@server/features/events/inbox";
 import { listSubscriptions, publishEvent, unsubscribe } from "@server/features/events/router";
+import { rateLimit } from "@server/infra/rate-limit";
 import { EventSubscription } from "@server/protocol/events";
 import {
 	OwnerSubscriptionQuery,
@@ -24,14 +25,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/",
 		describeRoute({
 			description:
-				"Publish an event to every matching subscription of the owner's agents, at most once per agent. " +
-				"Publishing the same event id and type again delivers nothing new. Subscriptions whose instruction " +
-				"could not be evaluated are listed in `unevaluated`; retry to evaluate them again.",
+				"Publish an event to the owner's matching agents, using one stable delivery identity per agent. " +
+				"For ten days, retries must keep the original event and target; changed content or targets conflict. " +
+				"Uncertain appends may repeat the same delivery. Only undecided original instructions are retried; " +
+				"their subscriptions are listed in `unevaluated`.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: { description: "Routed", content: { "application/json": { schema: resolver(PublishResponse) } } },
 			},
 		}),
+		rateLimit({ name: "event-publish", limit: 120, windowSeconds: 60 }),
 		validator("json", PublishBody),
 		async (c) => c.json(await publishEvent(c.get("user").id, c.req.valid("json"), c.req.raw.signal)),
 	)

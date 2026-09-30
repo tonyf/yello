@@ -18,3 +18,26 @@ ALTER TABLE "mcp_agent_grant" ADD CONSTRAINT "mcp_agent_grant_client_id_oauth_cl
 ALTER TABLE "mcp_agent_grant" ADD CONSTRAINT "mcp_agent_grant_session_id_session_id_fkey" FOREIGN KEY ("session_id") REFERENCES "session"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "mcp_agent_grant" ADD CONSTRAINT "mcp_agent_grant_profile_id_agent_profile_id_fkey" FOREIGN KEY ("profile_id") REFERENCES "agent_profile"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "mcp_agent_grant" ADD CONSTRAINT "mcp_agent_grant_runtime_id_agent_auth_id_fkey" FOREIGN KEY ("runtime_id") REFERENCES "agent_auth"("id") ON DELETE CASCADE;
+--> statement-breakpoint
+-- A signed grant ID must retain the exact owner-approved authority throughout
+-- its lifetime. Changes require a new grant; the old grant can only be revoked.
+CREATE FUNCTION mcp_agent_grant_guard_authority()
+RETURNS trigger AS $$
+BEGIN
+	IF ROW(NEW."id", NEW."user_id", NEW."client_id", NEW."session_id", NEW."resource",
+		NEW."profile_id", NEW."runtime_id", NEW."approved_scopes", NEW."created_at", NEW."expires_at")
+		IS DISTINCT FROM
+		ROW(OLD."id", OLD."user_id", OLD."client_id", OLD."session_id", OLD."resource",
+		OLD."profile_id", OLD."runtime_id", OLD."approved_scopes", OLD."created_at", OLD."expires_at") THEN
+		RAISE EXCEPTION 'mcp_agent_grant_binding_immutable';
+	END IF;
+	IF OLD."revoked_at" IS NOT NULL AND NEW."revoked_at" IS DISTINCT FROM OLD."revoked_at" THEN
+		RAISE EXCEPTION 'mcp_agent_grant_revocation_irreversible';
+	END IF;
+	RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+--> statement-breakpoint
+CREATE TRIGGER mcp_agent_grant_guard_authority_trigger
+BEFORE UPDATE ON "mcp_agent_grant"
+FOR EACH ROW EXECUTE FUNCTION mcp_agent_grant_guard_authority();

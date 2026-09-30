@@ -153,6 +153,10 @@ session expiry, owner ban, client/resource enablement, runtime/host status, and
 the exact profile binding for each call. Caller tool arguments and metadata do
 not select the actor. Effective capabilities intersect token scopes, approved
 scopes, consent scopes, and active unexpired Agent Auth capability grants.
+The database guards binding, scope, and lifetime fields against mutation and
+prevents clearing or changing an existing revocation. A change requires a new
+grant ID. Ambiguous duplicate consent fails closed rather than selecting an
+arbitrary scope ceiling.
 Constrained grants remain denied until hosted calls invoke an argument evaluator;
 outbound content remains blocked pending the owner's privacy choice.
 

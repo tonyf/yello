@@ -190,7 +190,12 @@ test.each(["sub", "client_id", "sid", "mcp_grant"] as const)(
 test.each(["grant", "session"] as const)("rejects expired %s authority", async (authority) => {
 	const past = new Date(Date.now() - 1_000);
 
-	if (authority === "grant") await db.update(s.mcpAgentGrant).set({ expiresAt: past });
+	if (authority === "grant") {
+		const [grant] = await db.select().from(s.mcpAgentGrant).where(eq(s.mcpAgentGrant.id, fixture.grantId));
+
+		await db.delete(s.mcpAgentGrant).where(eq(s.mcpAgentGrant.id, fixture.grantId));
+		await db.insert(s.mcpAgentGrant).values({ ...grant!, expiresAt: past });
+	}
 
 	if (authority === "session") await db.update(s.session).set({ expiresAt: past });
 
@@ -342,3 +347,66 @@ test.each(["sub", "client_id", "sid", "mcp_grant", "scope"] as const)(
 		expect(handle).not.toHaveBeenCalled();
 	},
 );
+
+test.each([
+	["id", () => ({ id: crypto.randomUUID() })],
+	["owner", () => ({ userId: crypto.randomUUID() })],
+	["client", () => ({ clientId: "https://other.test/client.json" })],
+	["session", () => ({ sessionId: crypto.randomUUID() })],
+	["resource", () => ({ resource: "https://other.test/mcp" })],
+	["profile", () => ({ profileId: crypto.randomUUID() })],
+	["runtime", () => ({ runtimeId: crypto.randomUUID() })],
+	["approved scopes", () => ({ approvedScopes: ["profile:publish"] })],
+	["creation time", () => ({ createdAt: new Date(0) })],
+	["expiry", () => ({ expiresAt: new Date(Date.now() + 600_000) })],
+] as const)("an issued grant cannot change its %s authority", async (_field, patch) => {
+	expect(await resolveHostedAgentPrincipal(fixture.claims, resource)).not.toBeNull();
+
+	await expect(
+		db.update(s.mcpAgentGrant).set(patch()).where(eq(s.mcpAgentGrant.id, fixture.grantId)),
+	).rejects.toMatchObject({
+		cause: { message: "mcp_agent_grant_binding_immutable" },
+	});
+	expect(await resolveHostedAgentPrincipal(fixture.claims, resource)).not.toBeNull();
+});
+
+test("grant revocation cannot be cleared or replaced to revive a signed token", async () => {
+	const revokedAt = new Date();
+
+	await db.update(s.mcpAgentGrant).set({ revokedAt }).where(eq(s.mcpAgentGrant.id, fixture.grantId));
+
+	for (const nextRevocation of [null, new Date(revokedAt.getTime() + 1)]) {
+		await expect(
+			db.update(s.mcpAgentGrant).set({ revokedAt: nextRevocation }).where(eq(s.mcpAgentGrant.id, fixture.grantId)),
+		).rejects.toMatchObject({
+			cause: { message: "mcp_agent_grant_revocation_irreversible" },
+		});
+	}
+
+	expect(await resolveHostedAgentPrincipal(fixture.claims, resource)).toBeNull();
+});
+
+test.each([{ resources: [resource] }, { resources: [] }])(
+	"ambiguous consent fails closed even when duplicate resources are %j",
+	async ({ resources }) => {
+		expect(await resolveHostedAgentPrincipal(fixture.claims, resource)).not.toBeNull();
+
+		await db.insert(s.oauthConsent).values({
+			clientId: fixture.clientId,
+			userId: fixture.userId,
+			referenceId: fixture.grantId,
+			resources,
+			scopes: ["yello:events"],
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		});
+		expect(await resolveHostedAgentPrincipal(fixture.claims, resource)).toBeNull();
+	},
+);
+
+test("removing the resource from the unique consent revokes stored authority", async () => {
+	expect(await resolveHostedAgentPrincipal(fixture.claims, resource)).not.toBeNull();
+
+	await db.update(s.oauthConsent).set({ resources: [] }).where(eq(s.oauthConsent.referenceId, fixture.grantId));
+	expect(await resolveHostedAgentPrincipal(fixture.claims, resource)).toBeNull();
+});

@@ -27,7 +27,7 @@ export async function resolveHostedAgentPrincipal(
 ): Promise<HostedAgentPrincipal | null> {
 	const now = new Date();
 
-	const [binding] = await db
+	const bindings = await db
 		.select({
 			grant: mcpAgentGrant,
 			owner: user,
@@ -35,6 +35,7 @@ export async function resolveHostedAgentPrincipal(
 			runtime: agentAuth,
 			host: agentHost,
 			consentScopes: oauthConsent.scopes,
+			consentResources: oauthConsent.resources,
 		})
 		.from(mcpAgentGrant)
 		.innerJoin(user, eq(user.id, mcpAgentGrant.userId))
@@ -69,7 +70,6 @@ export async function resolveHostedAgentPrincipal(
 				eq(oauthConsent.clientId, oauthClient.clientId),
 				eq(oauthConsent.userId, user.id),
 				eq(oauthConsent.referenceId, sql`${mcpAgentGrant.id}::text`),
-				sql`${resource} = ANY(${oauthConsent.resources})`,
 			),
 		)
 		.innerJoin(
@@ -110,9 +110,15 @@ export async function resolveHostedAgentPrincipal(
 				gt(mcpAgentGrant.expiresAt, now),
 			),
 		)
-		.limit(1);
+		.limit(2);
 
-	if (!binding || binding.owner.banned) return null;
+	// The provider stores consent independently. An ambiguous binding cannot be
+	// resolved by choosing whichever consent happens to be returned first.
+	if (bindings.length !== 1) return null;
+
+	const [binding] = bindings;
+
+	if (!binding || binding.owner.banned || !binding.consentResources?.includes(resource)) return null;
 
 	const { grant, owner, profile, runtime, host, consentScopes } = binding;
 	const tokenScopes = new Set(claims.scope.split(" "));

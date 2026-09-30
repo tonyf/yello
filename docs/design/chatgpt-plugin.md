@@ -144,6 +144,32 @@ and owner binding, all applicable tools under existing policies, durable event
 subscriptions and delivery, privacy-controlled content writes, and end-to-end
 ChatGPT acceptance remain separate implementation and verification work.
 
+## Hosted grant checkpoint
+
+The sixth layer adds an owner-approved OAuth grant binding a user, client, human
+session, MCP resource, profile, and delegated runtime. It verifies signed access
+tokens using the pinned provider's resource handler, then rechecks stored consent,
+session expiry, owner ban, client/resource enablement, runtime/host status, and
+the exact profile binding for each call. Caller tool arguments and metadata do
+not select the actor. Effective capabilities intersect token scopes, approved
+scopes, consent scopes, and active unexpired Agent Auth capability grants.
+Constrained grants remain denied until hosted calls invoke an argument evaluator;
+outbound content remains blocked pending the owner's privacy choice.
+
+The resolver joins the provider's text consent reference to the grant UUID using
+an explicit text conversion. Main's lifecycle triggers clear age deadlines on
+both active runtimes and active hosts; their active status remains authoritative.
+OAuth grants and human sessions retain explicit expiry. This layer does not yet
+create grants through a human approval route, wire authorization/refresh claims,
+activate provider plugins or production routes, or implement tools/events/UI.
+
+The project continuation uses an isolated ignored checkout at
+`/Users/tonyf/workspace/yello/.cache/chatgpt-plugin`. Its source checkpoint was
+copied from the original clone at exact HEAD `8f3705b6`, with tracked diff, status,
+and file hashes verified before editing; the original clone remains preserved.
+All existing PRs remain drafts. No merge, deployment, publication, real credentials,
+or production migration is authorized. The hosted privacy choice remains pending.
+
 ## Sources and validation
 
 - [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins)

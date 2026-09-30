@@ -40,3 +40,5 @@ export * from "./billing-closure";
 export * from "./analytics";
 
 export * from "./oauth";
+
+export * from "./mcp";

@@ -18,6 +18,7 @@ export type HostedGrantClaims = z.infer<typeof claimsSchema>;
 export type HostedAgentPrincipal = {
 	grantId: string;
 	resource: string;
+	consentedScopes: string[];
 	allowEvents: boolean;
 	auth: AgentAuthType;
 };

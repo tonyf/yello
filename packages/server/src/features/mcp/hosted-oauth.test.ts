@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
-import type { PGlite } from "@electric-sql/pglite";
 import { betterAuth } from "better-auth";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -10,6 +9,26 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
 vi.mock("@server/db", async () => {
+	const databaseUrl = process.env.HOSTED_OAUTH_TEST_DATABASE_URL;
+
+	if (process.env.HOSTED_OAUTH_REQUIRE_DATABASE === "1" && !databaseUrl)
+		throw new Error("HOSTED_OAUTH_TEST_DATABASE_URL is required for PostgreSQL acceptance");
+
+	if (databaseUrl) {
+		if (new URL(databaseUrl).pathname !== "/yello_hosted_oauth_test")
+			throw new Error("Hosted OAuth tests require a dedicated database named yello_hosted_oauth_test");
+
+		const { Pool } = await import("pg");
+		const { drizzle } = await import("drizzle-orm/node-postgres");
+		const { relations } = await import("@server/db/relations");
+		const pool = new Pool({ connectionString: databaseUrl, max: 5 });
+
+		return {
+			db: drizzle({ client: pool, relations }),
+			dbPool: { exec: (query: string) => pool.query(query), close: () => pool.end() },
+		};
+	}
+
 	const { PGlite } = await import("@electric-sql/pglite");
 	const { drizzle } = await import("drizzle-orm/pglite");
 	const { relations } = await import("@server/db/relations");
@@ -28,7 +47,7 @@ import { createHostedOAuthPlugins, HOSTED_OAUTH_DISABLED_PATHS } from "./hosted-
 import { hostedAuthorizationKey } from "./hosted-owner-flow";
 import { createHostedOwnerRoutes } from "./hosted-owner-routes";
 
-const client = dbPool as unknown as PGlite;
+const client = dbPool as unknown as { exec: (query: string) => Promise<unknown>; close: () => Promise<void> };
 
 const resource = "https://yello.test/mcp";
 
@@ -183,7 +202,7 @@ function ownerApp(agent: AuthType["agent"] = null, agentSession: AuthType["agent
 		.route("/owner", createHostedOwnerRoutes(auth));
 }
 
-async function beginFlow() {
+async function beginFlow(includeScope = true) {
 	const verifier = randomBytes(32).toString("base64url");
 
 	const query = new URLSearchParams({
@@ -196,6 +215,8 @@ async function beginFlow() {
 		scope: scopes.join(" "),
 		state: crypto.randomUUID(),
 	});
+
+	if (!includeScope) query.delete("scope");
 
 	const response = await auth.handler(
 		new Request(`${issuer}/oauth2/authorize?${query}`, {
@@ -426,6 +447,79 @@ test("a repeated identical approval is idempotent and its authorization key is i
 	expect((await db.select().from(s.mcpAgentGrant))[0]?.authorizationKey).toBe(grants[0]?.authorizationKey);
 });
 
+test("authorization without optional scope uses the provider's validated client defaults", async () => {
+	const flow = await beginFlow(false);
+	const prepared = await ownerRequest("prepare", { oauth_query: flow.oauth_query });
+
+	expect(prepared.status).toBe(200);
+	expect(await prepared.json()).toMatchObject({ scopes });
+	const profile = fixture.profiles[0];
+
+	if (!profile) throw new Error("Missing actor fixture");
+
+	const code = await approve(flow, profile.id);
+
+	const response = await token({
+		grant_type: "authorization_code",
+		code,
+		code_verifier: flow.verifier,
+		redirect_uri: "https://client.test/callback",
+	});
+
+	expect(response.status).toBe(200);
+	expect((await verifyToken((await response.json()).access_token)).scope).toBe(scopes.join(" "));
+});
+
+test("overlapping identical approvals cannot duplicate the provider consent after stale reads", async () => {
+	const flow = await beginFlow();
+	const profile = fixture.profiles[0];
+
+	if (!profile) throw new Error("Missing actor fixture");
+
+	const context = await auth.$context;
+	const findOne = context.adapter.findOne.bind(context.adapter);
+	let staleReads = 0;
+	let releaseReads = () => {};
+
+	const bothRead = new Promise<void>((resolve) => {
+		releaseReads = resolve;
+	});
+
+	const spy = vi.spyOn(context.adapter, "findOne").mockImplementation(async (params) => {
+		const result = await findOne(params);
+
+		if (params.model === "oauthConsent" && result === null) {
+			staleReads++;
+
+			if (staleReads === 2) releaseReads();
+			await bothRead;
+		}
+
+		return result;
+	});
+
+	try {
+		const codes = await Promise.all([approve(flow, profile.id), approve(flow, profile.id)]);
+
+		expect(staleReads).toBe(2);
+		expect(await db.select().from(s.oauthConsent)).toHaveLength(1);
+		expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(1);
+
+		for (const code of codes) {
+			const response = await token({
+				grant_type: "authorization_code",
+				code,
+				code_verifier: flow.verifier,
+				redirect_uri: "https://client.test/callback",
+			});
+
+			expect(response.status).toBe(200);
+		}
+	} finally {
+		spy.mockRestore();
+	}
+});
+
 test("tampered signed flow parameters fail before owner approval is stored", async () => {
 	const flow = await beginFlow();
 	const tampered = new URLSearchParams(flow.oauth_query);
@@ -535,6 +629,35 @@ test("revoked approval blocks refresh and invalidates an already signed principa
 		.parse(signed);
 
 	expect(await resolveHostedAgentPrincipal(selectors, resource)).toBeNull();
+});
+
+test("a fresh refresh cannot exceed the current consent scope ceiling", async () => {
+	const { tokens } = await approvedTokens();
+	await db.update(s.oauthConsent).set({ scopes: ["yello:events"] });
+	const response = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "hosted_token_consent_required" });
+});
+
+test("code exchange cannot exceed consent narrowed after the code was issued", async () => {
+	const flow = await beginFlow();
+	const profile = fixture.profiles[0];
+
+	if (!profile) throw new Error("Missing actor fixture");
+
+	const code = await approve(flow, profile.id);
+	await db.update(s.oauthConsent).set({ scopes: ["yello:events"] });
+
+	const response = await token({
+		grant_type: "authorization_code",
+		code,
+		code_verifier: flow.verifier,
+		redirect_uri: "https://client.test/callback",
+	});
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "hosted_token_consent_required" });
 });
 
 test.each(["pkce", "resource"])("real code exchange rejects the wrong %s binding", async (changed) => {

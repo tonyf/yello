@@ -36,7 +36,10 @@ const flowSchema = z.object({
 export type HostedOwnerFlow = z.infer<typeof flowSchema>;
 
 /** Use only inside provider callbacks/endpoints, after its authorization or signed-query validation. */
-export async function currentHostedOwnerFlow(resource: string): Promise<HostedOwnerFlow> {
+export async function currentHostedOwnerFlow(
+	resource: string,
+	resolvedScopes?: readonly string[],
+): Promise<HostedOwnerFlow> {
 	const state = await getOAuthProviderState();
 
 	if (!state?.query) throw new APIError("BAD_REQUEST", { code: "hosted_oauth_flow_required" });
@@ -55,7 +58,7 @@ export async function currentHostedOwnerFlow(resource: string): Promise<HostedOw
 		resource,
 		state: query.get("state"),
 		nonce: query.get("nonce"),
-		scopes: query.get("scope")?.split(" ").filter(Boolean),
+		scopes: query.get("scope")?.split(" ").filter(Boolean) ?? resolvedScopes,
 	});
 
 	if (!parsed.success) throw new APIError("BAD_REQUEST", { code: "hosted_oauth_flow_invalid" });

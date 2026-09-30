@@ -8,6 +8,7 @@ import { APIError, createAuthEndpoint, originCheckMiddleware, sessionMiddleware 
 import { jwt } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { guardHostedConsentCreation } from "./hosted-consent-adapter";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
 import { currentHostedOwnerFlow, findHostedOwnerSelection } from "./hosted-owner-flow";
 import { HOSTED_MCP_SCOPES } from "./hosted-principal";
@@ -46,6 +47,9 @@ async function hostedAccessTokenClaims(input: OAuthClaimExtensionInput, resource
 
 	if (!principal) throw new APIError("FORBIDDEN", { code: "hosted_token_authority_required" });
 
+	if (!input.scopes.every((scope) => principal.consentedScopes.includes(scope)))
+		throw new APIError("FORBIDDEN", { code: "hosted_token_consent_required" });
+
 	return { mcp_grant: grantId };
 }
 
@@ -75,13 +79,13 @@ export function createHostedOAuthPlugins(config: {
 			resourcePrivileges: () => false,
 			postLogin: {
 				page: config.ownerApprovalPage,
-				shouldRedirect: async ({ user, session }) => {
-					const flow = await currentHostedOwnerFlow(config.resource);
+				shouldRedirect: async ({ user, session, scopes }) => {
+					const flow = await currentHostedOwnerFlow(config.resource, scopes);
 
 					return !(await findHostedOwnerSelection({ userId: user.id, sessionId: session.id }, flow));
 				},
 				consentReferenceId: async ({ user, session, scopes }) => {
-					const flow = await currentHostedOwnerFlow(config.resource);
+					const flow = await currentHostedOwnerFlow(config.resource, scopes);
 
 					const selected = await findHostedOwnerSelection(
 						{ userId: user.id, sessionId: session.id },
@@ -102,6 +106,8 @@ export function createHostedOAuthPlugins(config: {
 			init: (context) => {
 				if (!HOSTED_OAUTH_DISABLED_PATHS.every((path) => context.options.disabledPaths?.includes(path)))
 					throw new Error("Hosted OAuth requires a disabled raw-token endpoint");
+
+				return { context: { adapter: guardHostedConsentCreation(context.adapter, context.options) } };
 			},
 			endpoints: {
 				verifyHostedOwnerFlow: createAuthEndpoint.serverOnly(

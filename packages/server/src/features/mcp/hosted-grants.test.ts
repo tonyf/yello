@@ -154,6 +154,7 @@ test("scopes intersect token, owner approval, OAuth consent, and live runtime gr
 	expect(principal).toMatchObject({
 		grantId: fixture.grantId,
 		allowEvents: true,
+		consentedScopes: ["profile:read", "profile:update", "chats:send", "yello:events"],
 		auth: {
 			activeOrganizationId: null,
 			agent: { id: fixture.profileId },

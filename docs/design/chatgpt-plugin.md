@@ -238,8 +238,19 @@ The composition reuses one MCP OAuth provider, Ed25519 signing, CIMD's pinned
 metadata transport, and provider code/refresh/consent records. DCR and machine
 grants stay disabled. Signed token claims require the selected durable grant,
 matching owner/client/session/resource, current consent, and current authority.
+Fresh issuance requires every requested token scope to remain in the current
+consent ceiling. An omitted authorization scope uses the provider's validated
+client defaults; explicit signed scopes remain authoritative.
 The provider's exported `getOAuthProviderState()` is request-local; no session-wide
 current-agent cookie or custom signature verifier is needed.
+
+The pinned provider's consent read/create is not atomic. Its context adapter is
+guarded at consent creation: a transaction locks the immutable grant row, rechecks
+matching consent, and creates through the real transaction adapter. Overlapping
+identical completions reuse one row; conflicting or ambiguous completions reject.
+This follows the existing seat-adapter transaction pattern. Provider 1.7.1 calls
+that context adapter directly for consent; a future provider change to a separate
+transaction handle needs the same guard before upgrading.
 
 Owner routes use the existing `requireOwnerHuman` and real human-session checks.
 Their flow-verification operation uses the provider framework's `serverOnly`
@@ -250,15 +261,22 @@ Routes/provider plugins are not mounted in production yet. The owner flow suppor
 prepare, approve, and deny. Denial uses the provider's registered redirect and
 creates neither a grant nor consent.
 
-Local validation: 31 real-provider/PGlite integration tests cover signed-flow
+Local validation: 35 real-provider integration tests run both on PGlite and a
+temporary native PostgreSQL database with five independent pooled connections.
+The approval regression forces two real provider reads to finish before either
+consent creation, then verifies one consent and successful exchange of both codes.
+Additional regressions cover omitted authorization scope and consent narrowed
+before first refresh or code exchange. Tests also cover signed-flow
 verification, actual human cookies, owner guards, origin checks, concurrent
 same-client flows, conflicting/idempotent choices, scope narrowing, immutable
 authorization keys, consent/code/refresh claims, current authority revocation,
 wrong PKCE/resource, discovery, and unavailable raw endpoints. Server typecheck,
-lint, formatting, and diff checks pass. The full server run passed 900 tests with
+lint, formatting, and diff checks pass. The full server run passed 904 tests with
 76 PostgreSQL-gated skips using `--maxWorkers=4`. The prior default-worker run
 timed out in the existing filesystem source-boundary scan; its other 899 tests
-passed. The retry preserved the test and its assertion/deadline.
+passed. The retry preserved the test and its assertion/deadline. The separate
+site-routing script passed four tests. The temporary PostgreSQL cluster contained
+only synthetic fixtures and was stopped after validation; production was untouched.
 
 The source-only OAuth composition and owner routes do not complete the hosted
 product. Production wiring, owner UI, tool/event adapters, privacy-controlled

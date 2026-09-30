@@ -184,6 +184,7 @@ export async function resolveHostedAgentPrincipal(
 	return {
 		grantId: grant.id,
 		resource,
+		consentedScopes: [...scopes],
 		allowEvents: scopes.has("yello:events"),
 		auth: { user: owner, agent: profile, agentSession, activeOrganizationId: null },
 	};

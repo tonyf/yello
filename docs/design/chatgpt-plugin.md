@@ -710,3 +710,21 @@ review is clear and independently verifies all four former failures and the curr
 30 cases using SQL, signed JWTs, and the installed SDK. Draft PR #286 remains open;
 CI on the revised code is being followed. The targeted Windows retry on CLI event
 head `2da2945e` now passes all eight privacy platforms. No production state changed.
+
+## MCP Events SDK compatibility
+
+The pinned MCP server SDK can dispatch extension methods through its existing
+request handlers, but its modern discovery codec strips `capabilities.events`.
+A wire-level probe reproduced the mismatch. A Bun patch adds the optional Events
+capability to that codec in both installed module formats and to their server
+capability declarations. Request parsing, dispatch, tool schemas, OAuth, and
+legacy codecs continue to use the SDK. No production server advertises Events
+until the callback lifecycle is implemented and configured.
+
+The installed-package tests cover ESM and CommonJS discovery, extension dispatch,
+the optional list-change flag, tool-only discovery, missing handlers, and legacy
+tool-only initialization. Frozen offline installation and server type checking
+pass. Full regression and adversarial review are being followed.
+Sources: [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events),
+[MCP server SDK](https://github.com/modelcontextprotocol/typescript-sdk/tree/main/packages/server),
+and [Bun dependency patches](https://bun.com/docs/pm/cli/patch).

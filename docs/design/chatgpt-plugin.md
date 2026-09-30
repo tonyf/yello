@@ -480,3 +480,17 @@ receipt/effect tests pass all 25. CLI types, lint, formatting, and standalone bu
 pass. Documentation lint reports no errors, and the build verifies 42 canonical
 pages, 34 aliases, and 1,907 links. Shared hosted/native tool contracts, hosted MCP
 tools/events, owner UI, and hosted privacy-path acceptance remain pending.
+The CLI's live-server E2E exposed a JSONB adapter mismatch that the node-postgres
+and PGlite suites did not exercise. Event publication and delivery writes now use
+the existing `toJsonb` helper, whose intermediate text cast prevents Bun SQL from
+double-encoding prepared JSON parameters or binding unprepared objects as
+`[object Object]`. Three new integration tests use the deployed Bun SQL adapter
+against a dedicated PostgreSQL database and run in CI. They verify object input,
+candidate arrays, exact retries, identity conflicts, and terminal routing updates.
+Verified 2026-09-30 at 19:01 UTC: all three adapter checks and 53 native event
+tests pass; full server passes 954 with 83 environment gates plus four routing
+checks. The first parallel full-suite run exceeded a filesystem audit's five-second
+deadline; the configured suite passed when rerun without competing native tests.
+Types, lint, formatting, and diff checks pass. The CLI E2E will validate the delivery
+write through the real local server after this correction reaches its draft layer.
+Source: [Bun SQL documentation](https://bun.sh/docs/runtime/sql).

@@ -202,6 +202,7 @@ jobs:
           bun test packages/server/integration/agent-approval.test.ts
           bun test packages/server/integration/agent-reactivation.test.ts
           bun test packages/server/integration/api-keys.test.ts
+          bun test packages/server/integration/event-publication.test.ts
           bun test packages/sdk/test/integration.test.ts
 
       - name: Check discovery pagination query plans

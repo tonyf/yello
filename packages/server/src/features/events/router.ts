@@ -1,4 +1,5 @@
 import { db, type DbTransaction } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import { agentProfile, eventDelivery, eventPublication, eventSubscription } from "@server/db/schema";
 import { publishDiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
 import { outboundRuleAccess } from "@server/features/communication-rules/billing";
@@ -256,7 +257,10 @@ async function routePublication(publication: Publication, signal: AbortSignal) {
 		}
 
 		signal.throwIfAborted();
-		await tx.update(eventPublication).set({ routing }).where(eq(eventPublication.id, row.id));
+		await tx
+			.update(eventPublication)
+			.set({ routing: toJsonb(routing) })
+			.where(eq(eventPublication.id, row.id));
 
 		return { ...row, routing, billingScopes };
 	});
@@ -297,7 +301,7 @@ async function deliver(
 			eventId: event.id,
 			agentId: decision.agentId,
 			subscriptionId: decision.subscriptionId,
-			record,
+			record: toJsonb(record),
 		})
 		.onConflictDoNothing();
 

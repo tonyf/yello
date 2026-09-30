@@ -174,6 +174,45 @@ and file hashes verified before editing; the original clone remains preserved.
 All existing PRs remain drafts. No merge, deployment, publication, real credentials,
 or production migration is authorized. The hosted privacy choice remains pending.
 
+Grant PR #277 is reviewed and all four exact-head checks pass at `2531128c`.
+Local validation: 47 grant tests; full server 799 passed, 76 PostgreSQL-gated
+skips, zero failures; server typecheck, lint, and formatting passed.
+
+## Hosted HTTPS transport checkpoint
+
+The next layer supplies the application-owned network boundary required for
+CIMD metadata, metadata-owned JWKS, and later event callbacks. It resolves once,
+rejects the complete answer set if any address is not an ordinary public IP,
+and connects using the selected literal address. Each isolated connection retains
+the original Host, TLS SNI, certificate chain verification, and hostname check.
+It refuses redirects and upgrades, preserves exact body bytes, bounds request and
+response sizes, and applies a total deadline to request body, DNS, connection, and
+response body. CIMD uses only HTTPS GET/HEAD with its own pinned-provider metadata
+validation and cache rules. HTTP 304 is retained for conditional revalidation.
+
+The pinned core address classifier is reused and supplemented with IANA's
+remaining special-purpose ranges, including the dummy IPv6 prefix and protocol
+assignments. IPv4 and IPv6 block lists are separate: Node/Bun normalize mapped
+IPv6 ranges against IPv4, so a shared list would also reject ordinary public IPv4.
+Core 1.7.1 is promoted from development to runtime dependency without version drift.
+
+Real Node and Bun TLS tests use synthetic certificates and an adapter that routes
+an already-pinned public destination to the local test listener. The test adapter
+verifies the production connection options before redirecting them; production
+has no configurable CA, DNS policy, or connection override through tool arguments.
+The layer does not activate provider plugins, routes, callbacks, or credentials.
+
+Local validation: 65 transport tests, 119 combined hosted foundation tests,
+and the full server suite with 864 passed, 76 PostgreSQL-gated skips, zero
+failures. Server typecheck, lint, and formatting passed.
+
+Network sources checked on 2026-09-30:
+[Better Auth CIMD transport contract](https://better-auth.com/docs/plugins/cimd),
+[Node HTTPS](https://nodejs.org/api/https.html),
+[Bun HTTPS](https://bun.sh/reference/node/https/request),
+[IANA IPv4 registry](https://www.iana.org/assignments/iana-ipv4-special-registry),
+and [IANA IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry).
+
 ## Sources and validation
 
 - [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins)

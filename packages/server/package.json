@@ -79,6 +79,7 @@
 		"@better-auth/agent-auth": "0.6.2",
 		"@better-auth/api-key": "1.7.1",
 		"@better-auth/cimd": "1.7.1",
+		"@better-auth/core": "1.7.1",
 		"@better-auth/drizzle-adapter": "1.7.1",
 		"@better-auth/infra": "^0.4.1",
 		"@better-auth/mcp": "1.7.1",
@@ -111,7 +112,6 @@
 	},
 	"devDependencies": {
 		"@auth/agent": "0.6.2",
-		"@better-auth/core": "1.7.1",
 		"@electric-sql/pglite": "^0.4.6",
 		"@emulators/aws": "^0.11.2",
 		"@types/bun": "^1.4.0",

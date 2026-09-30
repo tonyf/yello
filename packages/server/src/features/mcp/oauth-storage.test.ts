@@ -207,3 +207,17 @@ test("non-UUID assertion IDs retain durable replay uniqueness and expiry", async
 	});
 	await expect(create()).rejects.toThrow();
 });
+
+test("concurrent client/resource links retain the provider's composite uniqueness", async () => {
+	const { adapter, clientId, now } = await fixture();
+
+	const link = () =>
+		adapter.create({ model: "oauthClientResource", data: { clientId, resourceId: resource, createdAt: now } });
+
+	const results = await Promise.allSettled([link(), link()]);
+	expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+	expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+	expect(
+		await db.select().from(schema.oauthClientResource).where(eq(schema.oauthClientResource.clientId, clientId)),
+	).toHaveLength(1);
+});

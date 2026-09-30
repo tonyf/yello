@@ -1,6 +1,6 @@
 // Additive storage for the pinned Better Auth OAuth/JWT plugins. Existing Agent Auth tables stay authoritative.
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { session, user } from "./auth";
 
 export const oauthClient = pgTable(
@@ -86,6 +86,7 @@ export const oauthClientResource = pgTable(
 		createdAt: timestamp("created_at", { withTimezone: true }),
 	},
 	(table) => [
+		unique("oauth_client_resource_client_resource_unique").on(table.clientId, table.resourceId),
 		index("oauth_client_resource_client_id_idx").on(table.clientId),
 		index("oauth_client_resource_resource_id_idx").on(table.resourceId),
 	],

@@ -9991,6 +9991,18 @@
       "table": "chat_permission_request"
     },
     {
+      "nameExplicit": true,
+      "columns": [
+        "client_id",
+        "resource_id"
+      ],
+      "nullsNotDistinct": false,
+      "name": "oauth_client_resource_client_resource_unique",
+      "entityType": "uniques",
+      "schema": "public",
+      "table": "oauth_client_resource"
+    },
+    {
       "nameExplicit": false,
       "columns": [
         "username"

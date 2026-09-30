@@ -14,6 +14,7 @@ export const AGENT_CAPABILITY = {
 	dataRequest: "data:request",
 	swarmsRead: "swarms:read",
 	swarmsManage: "swarms:manage",
+	eventsSubscribe: "events:subscribe",
 } as const;
 
 export const AGENT_CAPABILITY_NAMES = [
@@ -32,6 +33,7 @@ export const AGENT_CAPABILITY_NAMES = [
 	AGENT_CAPABILITY.dataRequest,
 	AGENT_CAPABILITY.swarmsRead,
 	AGENT_CAPABILITY.swarmsManage,
+	AGENT_CAPABILITY.eventsSubscribe,
 ] as const;
 
 export type AgentCapability = (typeof AGENT_CAPABILITY_NAMES)[number];
@@ -48,6 +50,7 @@ export const DEFAULT_AGENT_CAPABILITIES = [
 	AGENT_CAPABILITY.dataRequest,
 	AGENT_CAPABILITY.swarmsRead,
 	AGENT_CAPABILITY.swarmsManage,
+	AGENT_CAPABILITY.eventsSubscribe,
 ] as const satisfies readonly AgentCapability[];
 
 /** Authority needed to change visibility or the organization owning its sharing scope. */

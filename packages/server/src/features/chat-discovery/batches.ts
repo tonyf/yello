@@ -26,7 +26,7 @@ export async function* discoveryBatches(
 		if (!accept(event) || resync) return;
 		const first = dirty.size === 0;
 
-		const key = `${event.profileId}:${event.chatId ?? "membership"}`;
+		const key = `${event.profileId}:${event.chatId ?? (event.inbox ? "inbox" : "membership")}`;
 
 		if (dirty.has(key) || dirty.size < 200) dirty.set(key, event);
 		else {

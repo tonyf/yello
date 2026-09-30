@@ -23,6 +23,8 @@ export * from "./chat-retention";
 
 export * from "./deletion";
 
+export * from "./events";
+
 export * from "./outbound-rules";
 
 export * from "./connection";

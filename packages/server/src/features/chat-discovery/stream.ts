@@ -12,7 +12,10 @@ async function authorizeBatch(
 	if (batch.resync) return [{ type: "resync" }];
 	const events: DiscoveryEvent[] = [];
 
-	if (batch.changes.some((event) => !event.chatId)) events.push({ type: "chats_changed" });
+	if (batch.changes.some((event) => !event.chatId && !event.inbox)) events.push({ type: "chats_changed" });
+
+	// The stream is already scoped to the agent's own profile, which owns its inbox.
+	if (batch.changes.some((event) => event.inbox)) events.push({ type: "inbox_activity" });
 	const ids = batch.changes.flatMap((event) => (event.chatId ? [event.chatId] : []));
 
 	if (ids.length)

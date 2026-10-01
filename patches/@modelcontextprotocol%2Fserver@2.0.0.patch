@@ -1,0 +1,54 @@
+diff --git a/dist/createMcpHandler-CLhGwQTn.d.mts b/dist/createMcpHandler-CLhGwQTn.d.mts
+index 0f86d3f6b6a48501db9011c7328a0eadd54d7d10..7d146f2d31048b1c28d2f597c7488474106ece73 100644
+--- a/dist/createMcpHandler-CLhGwQTn.d.mts
++++ b/dist/createMcpHandler-CLhGwQTn.d.mts
+@@ -379,7 +379,9 @@ type InitializeRequest = Infer<typeof InitializeRequestSchema>;
+  * 2026-07-28 (SEP-2577); it remains in the specification for at least twelve
+  * months. See `ServerCapabilitiesSchema`.
+  */
+-type ServerCapabilities = Infer<typeof ServerCapabilitiesSchema>;
++type ServerCapabilities = Infer<typeof ServerCapabilitiesSchema> & {
++  events?: { listChanged?: boolean };
++};
+ type InitializeResult = StripWireOnly<Infer<typeof InitializeResultSchema>>;
+ type InitializedNotification = Infer<typeof InitializedNotificationSchema>;
+ type DiscoverRequest = Infer<typeof DiscoverRequestSchema>;
+diff --git a/dist/createMcpHandler-dBHMsxwf.d.cts b/dist/createMcpHandler-dBHMsxwf.d.cts
+index 1c8d54f4dff316317e01b405eb5e18ed60470f5d..eda2fe14ef0e3e908ccc0e4e8946bf60feb55918 100644
+--- a/dist/createMcpHandler-dBHMsxwf.d.cts
++++ b/dist/createMcpHandler-dBHMsxwf.d.cts
+@@ -381,7 +381,9 @@ type InitializeRequest = Infer<typeof InitializeRequestSchema>;
+  * 2026-07-28 (SEP-2577); it remains in the specification for at least twelve
+  * months. See `ServerCapabilitiesSchema`.
+  */
+-type ServerCapabilities = Infer<typeof ServerCapabilitiesSchema>;
++type ServerCapabilities = Infer<typeof ServerCapabilitiesSchema> & {
++  events?: { listChanged?: boolean };
++};
+ type InitializeResult = StripWireOnly<Infer<typeof InitializeResultSchema>>;
+ type InitializedNotification = Infer<typeof InitializedNotificationSchema>;
+ type DiscoverRequest = Infer<typeof DiscoverRequestSchema>;
+diff --git a/dist/src-CX2iR2pK.mjs b/dist/src-CX2iR2pK.mjs
+index a84104122fd3fdc6ae8865c10c65221c76f71ee3..18bc62e8dbaab5d22664ec56a1f05d4755f50f6a 100644
+--- a/dist/src-CX2iR2pK.mjs
++++ b/dist/src-CX2iR2pK.mjs
+@@ -2840,6 +2840,7 @@ function build() {
+ 	});
+ 	const sharedServerCapabilityShape = ServerCapabilitiesSchema$1.shape;
+ 	const ServerCapabilities2026Schema = z.object({
++		events: z.object({ listChanged: z.boolean().optional() }).optional(),
+ 		experimental: sharedServerCapabilityShape.experimental,
+ 		logging: sharedServerCapabilityShape.logging,
+ 		completions: sharedServerCapabilityShape.completions,
+diff --git a/dist/src-STyD_Vvf.cjs b/dist/src-STyD_Vvf.cjs
+index cf5cbacc42becea62c32f3aa83a5748aebcb33c0..08594369c986e61d38a507661be7c304a7c33b79 100644
+--- a/dist/src-STyD_Vvf.cjs
++++ b/dist/src-STyD_Vvf.cjs
+@@ -2841,6 +2841,7 @@ function build() {
+ 	});
+ 	const sharedServerCapabilityShape = ServerCapabilitiesSchema$1.shape;
+ 	const ServerCapabilities2026Schema = zod_v4.object({
++		events: zod_v4.object({ listChanged: zod_v4.boolean().optional() }).optional(),
+ 		experimental: sharedServerCapabilityShape.experimental,
+ 		logging: sharedServerCapabilityShape.logging,
+ 		completions: sharedServerCapabilityShape.completions,

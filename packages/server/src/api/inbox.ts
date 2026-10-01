@@ -9,8 +9,9 @@ import {
 	releaseInbox,
 	renewInboxLease,
 } from "@server/features/events/inbox";
+import { readDeliveredEvent } from "@server/features/events/read";
 import { listSubscriptions, subscribe, unsubscribe } from "@server/features/events/router";
-import { EventSubscription, InboxState } from "@server/protocol/events";
+import { InboxRecord, EventSubscription, InboxState } from "@server/protocol/events";
 import {
 	InboxAckBody,
 	InboxClaim,
@@ -24,6 +25,7 @@ import {
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import { streamSSE } from "hono/streaming";
+import { z } from "zod";
 
 // The calling agent's own event inbox and the subscriptions that fill it. API keys never reach these routes.
 const app = new Hono<{ Variables: AgentAuthType }>()
@@ -72,6 +74,29 @@ const app = new Hono<{ Variables: AgentAuthType }>()
 			},
 		}),
 		async (c) => c.json({ data: await listSubscriptions({ agentId: c.get("agent").id }) }),
+	)
+
+	.get(
+		"/events/:deliveryId",
+		describeRoute({
+			description: "Read one authorized event record without claiming or acknowledging its native inbox.",
+			responses: {
+				200: { description: "Event", content: { "application/json": { schema: resolver(InboxRecord) } } },
+			},
+		}),
+		validator("param", z.strictObject({ deliveryId: z.uuid() })),
+		async (c) =>
+			c.json(
+				await readDeliveredEvent(
+					{
+						user: c.get("user"),
+						agent: c.get("agent"),
+						agentSession: c.get("agentSession"),
+						activeOrganizationId: null,
+					},
+					c.req.valid("param").deliveryId,
+				),
+			),
 	)
 
 	.delete(

@@ -407,9 +407,23 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		await until(() => notifications.some((text) => text.includes("event message-1")), "Claude event delivery");
 		const eventContent = notifications.find((text) => text.includes("event message-1"))!;
 
+		const envelope = z
+			.object({ batchId: z.string(), events: z.array(z.object({ deliveryId: z.string() })) })
+			.parse(JSON.parse(eventContent.split("\n")[1] ?? ""));
+
+		const deliveryId = envelope.events[0]!.deliveryId;
+		const beforeRead = await run(["delivery", "status"], claudeEnv);
+		expect(await callEventTool("read_event", { delivery_id: deliveryId })).toMatchObject({
+			deliveryId,
+			agentId: persistent.agent.id,
+			subscriptionId: gmail.id,
+			event: { id: "message-1", payload: { subject: "event message-1" } },
+		});
+		expect(await run(["delivery", "status"], claudeEnv)).toEqual(beforeRead);
+
 		const eventInput = {
 			inbox: true,
-			batch: z.object({ batchId: z.string() }).parse(JSON.parse(eventContent.split("\n")[1] ?? "")).batchId,
+			batch: envelope.batchId,
 			receipt: /--receipt (\S+)/.exec(eventContent)?.[1],
 		};
 

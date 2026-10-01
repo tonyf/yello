@@ -120,6 +120,15 @@ function fixture(
 							const path = new URL(request.url).pathname;
 
 							if (request.method === "GET") {
+								if (path.startsWith("/api/inbox/events/")) {
+									requests.push({ method: request.method, path, body: null });
+
+									return Response.json({
+										deliveryId: path.split("/").at(-1),
+										event: { payload: "untrusted event" },
+									});
+								}
+
 								if (options.authorityDenied && path === "/api/inbox/subscriptions")
 									return Response.json({ error: "event_authority_unavailable" }, { status: 403 });
 
@@ -168,6 +177,7 @@ function fixture(
 		name:
 			| "subscribe_events"
 			| "list_event_subscriptions"
+			| "read_event"
 			| "unsubscribe_events"
 			| "claim_event_inbox"
 			| "get_context",
@@ -355,4 +365,14 @@ test("closing the native connector aborts a pending subscription before write", 
 	await Bun.sleep(0);
 	expect(f.requests).toEqual([]);
 	expect(f.tools.operations.list("codex:original")).toEqual([]);
+});
+
+test("read_event retrieves the reviewed record without native takeover or acknowledgment", async () => {
+	const f = fixture();
+	const deliveryId = crypto.randomUUID();
+
+	expect(await f.call("read_event", { delivery_id: deliveryId })).toMatchObject({ ok: true, data: { deliveryId } });
+	expect(f.requests).toEqual([{ method: "GET", path: `/api/inbox/events/${deliveryId}`, body: null }]);
+	expect(f.local).toEqual([]);
+	expect(f.counts().approvals).toBe(0);
 });

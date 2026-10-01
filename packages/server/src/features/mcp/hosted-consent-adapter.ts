@@ -6,6 +6,7 @@ import type { BetterAuthOptions } from "better-auth";
 import { APIError } from "better-auth/api";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { z } from "zod";
+import { lockHostedGrantParents } from "./hosted-grants";
 
 const consentBinding = z.object({
 	userId: z.uuid(),
@@ -55,6 +56,9 @@ export function guardHostedOAuthCreation(adapter: DBAdapter, options: BetterAuth
 			const consent = input.data;
 
 			return db.transaction(async (tx) => {
+				if (!(await lockHostedGrantParents(tx, consent.referenceId)))
+					throw new APIError("FORBIDDEN", { code: "hosted_consent_approval_required" });
+
 				const [grant] = await tx
 					.select()
 					.from(schema.mcpAgentGrant)

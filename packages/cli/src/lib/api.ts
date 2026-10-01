@@ -513,6 +513,12 @@ export class YelloApi {
 		return parseResponse(await this.rpc.inbox.subscriptions.$get({}, this.options("events:subscribe")));
 	}
 
+	async readEvent(deliveryId: string) {
+		return parseResponse(
+			await this.rpc.inbox.events[":deliveryId"].$get({ param: { deliveryId } }, this.options("events:subscribe")),
+		);
+	}
+
 	async unsubscribeEvents(subscriptionId: string, onDispatch?: () => void) {
 		return parseResponse(
 			await this.rpc.inbox.subscriptions[":subscriptionId"].$delete(

@@ -639,3 +639,157 @@ suite passes 1,082 tests with 21 environment gates and no failures in 391.51 sec
 The complete server passes 964 with 83 environment gates, plus four routing tests.
 The edited event reference has no prose warnings or errors. Draft PR #285 is open
 against the shared contract; fresh CI and its adversarial review remain pending.
+
+Verified 2026-09-30 at 21:21 UTC: adversarial review is clear on `f0739057`;
+the subsequent `c86881f7` commit only records validation. The reviewer independently
+checked approval, identity, effects, inbox ownership, and the installed MCP wire
+behavior. All four GitHub checks pass on `c86881f7`; no GitHub feedback is present.
+The older Windows x64 retry failed downloading the existing SnoreToast archive
+with `ConnectionRefused`, before inference. Its original `privacy_canceled`
+failure remains unresolved and a targeted retry is being followed.
+
+## Hosted tool adapter
+
+The next draft layer composes the verified hosted OAuth boundary with modern MCP
+tool registration. It advertises 30 applicable tools and excludes native batch
+receipts, inbox claims, session delivery controls, and local privacy setup. Each
+exchange captures only its freshly resolved owner-selected agent and consent
+ceiling; tool inputs, caller metadata, and HTTP headers cannot select another actor.
+No principal or authority is cached across requests.
+
+An in-process Hono client shares the existing authenticated domain route tree.
+Native HTTP credentials remain at the outer boundary. The hosted adapter retains
+the same legal, capability, ownership, sharing, and event guards, using the
+intersection of token scopes, consent, immutable OAuth grant, and current runtime
+grants. Constrained runtime grants remain omitted rather than widened. Persistent
+names remain owner-managed. Hosted subscription tools return stored rules and
+never request broader authority or claim a native inbox.
+
+Message and swarm content writes fail closed with
+`hosted_content_requires_local_detection`; caller-supplied detector reports are
+rejected by the shared strict schemas. Mutation failures preserve the original
+grant, agent, runtime, and selectors when the outcome is uncertain. Cancellation
+after a successful write reports the committed effect; no mutation is retried.
+
+Verified 2026-09-30 at 21:22 UTC: all 21 hosted tests pass against dedicated native
+PostgreSQL, real JWT/JWKS verification, the installed modern MCP SDK, and domain
+routes. Coverage includes independent concurrent actors, narrowed token/consent/
+runtime authority, revocation, subscription reuse and scoped deletion, broad grant
+coverage despite a later constrained row, swarm management, uncertain mutation
+responses, committed cancellation, and blocked content writes. The fixture uses
+the production merged auth/domain relations and stubs only the separate S2
+boundary. Full server, live CLI integration, and adversarial review are pending.
+This source composition mounts no production endpoint or auth plugin.
+Sources: [Hono in-process fetch](https://hono.dev/docs/api/hono#fetch),
+[MCP server SDK](https://github.com/modelcontextprotocol/typescript-sdk/tree/main/packages/server),
+and [OpenAI plugin authentication](https://developers.openai.com/plugins/build/auth).
+
+Verified 2026-09-30 at 21:26 UTC: full server regression passes 985 tests with 83
+environment gates and four routing tests. The live CLI/auth/SQL/Redis/S2/MCP
+fixture passes all 804 assertions in 98.83 seconds. CLI/server types, server lint,
+formatting, and diff checks pass. The first full server run exceeded the existing
+filesystem privacy audit's five-second budget; the isolated audit and complete
+rerun pass without code changes. Hosted descriptions explicitly identify the
+blocked content tools and native receipt boundary. Draft submission, adversarial
+review, and CI follow-up are the next checks.
+
+The hosted review found four concrete gaps: profile re-selection after OAuth,
+stale authority while the SDK read a delayed request body, loss of a known created
+resource ID after committed cancellation, and a name update racing owner promotion
+to persistent. The shared auth guard now preserves an established profile ID.
+The actual tool callback revalidates signed expiry, current grants and consent,
+the copied original scope ceiling, and exact profile/runtime binding. Self-update
+SQL retains owner/runtime binding and accepts name-bearing writes only while the
+profile is ephemeral. Committed effects also retain the successful result.
+
+Verified 2026-09-30 at 21:45 UTC on `a68368f0`: all 30 hosted acceptance tests pass
+against native PostgreSQL; full server passes 994 with 83 environment gates plus
+four routing checks. The live native fixture passes 804 assertions in 98.55 seconds;
+CLI/server types, server lint, formatting, and diff checks pass. Fresh adversarial
+review is clear and independently verifies all four former failures and the current
+30 cases using SQL, signed JWTs, and the installed SDK. Draft PR #286 remains open;
+CI on the revised code is being followed. The targeted Windows retry on CLI event
+head `2da2945e` now passes all eight privacy platforms. No production state changed.
+
+## MCP Events SDK compatibility
+
+The pinned MCP server SDK can dispatch extension methods through its existing
+request handlers, but its modern discovery codec strips `capabilities.events`.
+A wire-level probe reproduced the mismatch. A Bun patch adds the optional Events
+capability to that codec in both installed module formats and to their server
+capability declarations. Request parsing, dispatch, tool schemas, OAuth, and
+legacy codecs continue to use the SDK. No production server advertises Events
+until the callback lifecycle is implemented and configured.
+
+The installed-package tests cover ESM and CommonJS discovery, extension dispatch,
+the optional list-change flag, tool-only discovery, missing handlers, and legacy
+tool-only initialization. Frozen offline installation and server type checking
+pass. Full server regression passed 999 tests with 83 explicit gates and four
+routing tests. Adversarial review is clear on `8062bc43`. PR #287 remains a draft;
+quality/build and live E2E passed. Its unit retry remains in progress after a
+Better Auth browser cleanup timer raised `window is not defined` after all 691
+web assertions passed. The failure is retained, without weakening assertions.
+Sources: [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events),
+[MCP server SDK](https://github.com/modelcontextprotocol/typescript-sdk/tree/main/packages/server),
+and [Bun dependency patches](https://bun.com/docs/pm/cli/patch).
+
+## Hosted webhook lifecycle
+
+The next draft layer adds opt-in Events on the same authenticated modern MCP
+endpoint. `yello.event.available` subscribes to an existing native event rule and
+contains only bounded agent, subscription, and delivery identifiers. The shared
+`read_event` tool fetches the original delivered record through current owner,
+runtime, rule, retention, and event-authority checks. Neither webhook receipt nor
+that read claims or acknowledges the native inbox.
+
+Callback verification and every delivery use the existing public HTTPS transport:
+all resolved addresses must be public, the connection pins an approved address,
+TLS retains the callback hostname, redirects are forbidden, and response/time
+bounds apply. Standard Webhooks signs exact serialized bytes with a fresh
+timestamp on each attempt. Deterministic subscription and delivery IDs survive
+restart and response loss. Callback keys are encrypted under a trusted explicit
+configuration key and bound to the subscription identity; rotation signs with
+both keys for five minutes and cleanup removes retired keys.
+
+Additive SQL tables retain finite subscriptions and pending delivery jobs. A
+bounded explicit-start worker reconciles the native durable journal and reserves
+an attempt before network dispatch. Concurrent workers claim one job, crashes
+consume the reserved attempt, and uncertainty retries the original ID and bytes
+at most six times. 410, 413, and other terminal client responses stop retries.
+No replay or native cursor advancement is promised. Each dispatch locks and
+revalidates immutable OAuth binding, consent, human session, runtime/host,
+capabilities, original native rule, legal acceptance, and expiry. Refresh only
+narrows the existing scope ceiling. Revocation stops dispatch after revalidation.
+
+Verified 2026-09-30 at 23:09 UTC: 38 native PostgreSQL/TLS protocol and lifecycle
+tests pass, including callback challenges, DNS rebinding, exact uncertain
+receipts, rotation, revocation, concurrent limits, worker races, and crash
+recovery. Parent-first locks also pass native deletion races for rules, owners,
+clients, sessions, hosts, runtimes, and profiles; 35 native PostgreSQL OAuth tests
+pass with the consent adapter using the same order. Full server passed 1,030
+tests with 90 explicit gates plus four routing tests. Native MCP tests previously
+passed all 86; server type checks and lint pass on the revised source.
+Native live E2E passed 810 assertions, including MCP event fetch with unchanged
+inbox receipt state. Draft PR publication, adversarial review, and CI are being
+followed. Production routes and workers remain unmounted; content writes stay
+closed pending the selected MCP-local detector path. Tests use disposable local
+credentials and TLS material, and no production migration has been applied.
+
+Earlier event-server #282 and shared-contract #284 unit retries now pass. The
+CLI-events #283 retry reached web tests and hit the job's fifteen-minute deadline;
+its CLI, server, quality/build, live E2E, and all eight privacy platform checks
+passed. The CI timing limit remains under investigation.
+
+Adversarial review identified a duplicate billing gate in webhook dispatch,
+expiry during asynchronous key preparation, overlapping rotation dropping a
+still-valid key, and cascading parent deletion lock cycles. Dispatch now relies
+on the native routing decision already committed in the journal, calculates the
+absolute network deadline after key preparation, rejects another rotation until
+the previous key's grace period ends, and acquires parent locks before child
+locks. Revoked authority expires the subscription when dispatch revalidates it;
+enqueue can still stage journal records before that dispatch discovers revocation.
+The original published webhook head passed all four GitHub checks; the revised
+head awaits fresh adversarial review and CI.
+
+Sources: [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)
+and [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/tree/main/libraries/javascript).

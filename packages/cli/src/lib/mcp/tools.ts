@@ -115,6 +115,9 @@ export class AgentTools {
 		list_event_subscriptions: action(toolInputs.list_event_subscriptions, (_input, binding) =>
 			this.withRuntime(binding, (runtime) => runtime.api.eventSubscriptions()),
 		),
+		read_event: action(toolInputs.read_event, (input, binding) =>
+			this.withRuntime(binding, (runtime) => runtime.api.readEvent(input.delivery_id)),
+		),
 		subscribe_events: action(toolInputs.subscribe_events, (input, binding, _signal, state) =>
 			this.eventSubscription(input, binding, state),
 		),

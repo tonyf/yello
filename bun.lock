@@ -170,6 +170,7 @@
         "react-dom": "^19.2.8",
         "react-email": "^6.0.0",
         "resend": "^6.21.0",
+        "standardwebhooks": "1.1.1",
         "zod": "^4.5.2",
       },
       "devDependencies": {
@@ -315,6 +316,7 @@
     "lefthook",
   ],
   "patchedDependencies": {
+    "@modelcontextprotocol/server@2.0.0": "patches/@modelcontextprotocol%2Fserver@2.0.0.patch",
     "@auth/agent@0.6.2": "patches/@auth%2Fagent@0.6.2.patch",
     "@electric-sql/pglite-socket@0.2.7": "patches/@electric-sql%2Fpglite-socket@0.2.7.patch",
     "@vvago/vale@3.22.0": "patches/@vvago%2Fvale@3.22.0.patch",

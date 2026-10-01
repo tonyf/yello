@@ -25,10 +25,8 @@ import swarmInvitations from "./swarm-invitations";
 import swarms from "./swarms";
 import usernameReservations from "./username-reservations";
 
-const routes = new Hono<{ Variables: AuthType }>({ strict: false })
-	.route("/username-reservations", usernameReservations)
-	.all("/auth/*", (c) => handleAuthRequest(c.req.raw))
-	.use("*", setupAuth)
+/** Domain routes consume server-established auth context; HTTP credentials are resolved at the outer boundary. */
+export const authenticatedApi = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/legal", legal)
 	.route("/billing", billing)
 	.route("/analytics", analytics)
@@ -50,6 +48,12 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/presence", presence)
 	.route("/chats", permissions)
 	.route("/chats", outboundRules);
+
+const routes = new Hono<{ Variables: AuthType }>({ strict: false })
+	.route("/username-reservations", usernameReservations)
+	.all("/auth/*", (c) => handleAuthRequest(c.req.raw))
+	.use("*", setupAuth)
+	.route("/", authenticatedApi);
 
 const app = routes.get("/openapi", openApiHandler(routes));
 

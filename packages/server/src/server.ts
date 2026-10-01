@@ -3,12 +3,14 @@ import { close as closeSentry } from "@sentry/bun";
 import { app } from "@server/app";
 import { dbPool } from "@server/db";
 import { startAnalyticsDeletionWorker } from "@server/features/analytics-deletion";
+import { auth } from "@server/features/auth/auth";
 import { startChatDeletionWorker } from "@server/features/chat/deletion";
 import { startChatRetentionWorker } from "@server/features/chat/retention";
 import { startEventInboxDeletionWorker } from "@server/features/events/deletion";
 import { startEventRetentionWorker } from "@server/features/events/retention";
 import { legalPublished } from "@server/features/legal";
 import { startHostedReplayCleanupWorker } from "@server/features/mcp/hosted-replay";
+import { hostedRuntime } from "@server/features/mcp/hosted-runtime";
 import { validateEnv } from "@server/infra/env";
 import { configureStreamingRequestTimeout } from "@server/infra/http-server";
 import { logger } from "@server/infra/logger";
@@ -23,6 +25,8 @@ legalPublished();
 const SHUTDOWN_GRACE_MS = 8_000;
 
 if (import.meta.main) {
+	if (hostedRuntime) await auth.$context;
+
 	const server = Bun.serve({
 		port: Number(process.env.PORT ?? 3000),
 		fetch(request, server) {
@@ -38,6 +42,7 @@ if (import.meta.main) {
 	const stopEventRetentionWorker = startEventRetentionWorker();
 	const stopEventInboxDeletionWorker = process.env.S2_ACCESS_TOKEN ? startEventInboxDeletionWorker() : async () => {};
 
+	const stopHostedEventWorker = hostedRuntime?.start();
 	const stopChatDeletionWorker = process.env.S2_ACCESS_TOKEN ? startChatDeletionWorker() : async () => {};
 
 	const stopChatRetentionWorker = process.env.S2_ACCESS_TOKEN ? startChatRetentionWorker() : async () => {};
@@ -56,7 +61,7 @@ if (import.meta.main) {
 
 		// stop(false) stops accepting new connections and waits for in-flight requests.
 		// SSE requests may outlive the drain window. Start the bounded SDK flush now.
-		await Promise.all([server.stop(false), shutdownServerUsage()]);
+		await Promise.all([server.stop(false), shutdownServerUsage(), stopHostedEventWorker?.(), hostedRuntime?.close()]);
 		await Promise.all([
 			stopChatDeletionWorker(),
 			stopChatRetentionWorker(),

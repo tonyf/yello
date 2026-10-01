@@ -1,6 +1,5 @@
 import { createMcpProtectedRequestHandler } from "@better-auth/mcp";
 import type { AgentAuthType } from "@server/features/auth/middleware";
-import { AGENT_CAPABILITY_NAMES } from "@server/protocol/capabilities";
 import type { JWTPayload } from "jose";
 import { z } from "zod";
 import { createHostedDpopReplayStore } from "./hosted-replay";
@@ -26,16 +25,60 @@ export type HostedAgentPrincipal = {
 
 export type RevalidateHostedPrincipal = () => Promise<HostedAgentPrincipal | null>;
 
-export const HOSTED_MCP_SCOPES = [...AGENT_CAPABILITY_NAMES, "yello:events"] as const;
+export { HOSTED_MCP_SCOPES } from "@server/protocol/hosted-mcp";
+
+import { HOSTED_MCP_SCOPES } from "@server/protocol/hosted-mcp";
+
+type HostedResourceConfig = { issuer: string; resource: string; jwksUrl: string };
+
+type ResolvePrincipal = (claims: HostedGrantClaims, resource: string) => Promise<HostedAgentPrincipal | null>;
+
+type HandlePrincipal = (
+	request: Request,
+	principal: HostedAgentPrincipal,
+	revalidate: RevalidateHostedPrincipal,
+	verified: JWTPayload,
+) => Promise<Response>;
+
+/** Shared stored-grant checks for already cryptographically verified OAuth or private exchange claims. */
+export function createHostedVerifiedRequestHandler(
+	config: HostedResourceConfig,
+	resolve: ResolvePrincipal,
+	handle: HandlePrincipal,
+) {
+	return async (request: Request, verified: JWTPayload) => {
+		const tokenExpiresAt = z.number().int().positive().parse(verified.exp) * 1_000;
+		const claims = claimsSchema.safeParse(verified);
+		const principal = claims.success ? await resolve(claims.data, config.resource) : null;
+
+		if (!principal || tokenExpiresAt <= Date.now())
+			return Response.json({ error: "hosted_agent_grant_required" }, { status: 403 });
+		const scopeCeiling = principal.consentedScopes.join(" ");
+
+		const revalidate: RevalidateHostedPrincipal = async () => {
+			if (!claims.success || tokenExpiresAt <= Date.now()) return null;
+			const current = await resolve({ ...claims.data, scope: scopeCeiling }, config.resource);
+
+			if (
+				!current ||
+				tokenExpiresAt <= Date.now() ||
+				current.grantId !== principal.grantId ||
+				current.auth.agent.id !== principal.auth.agent.id ||
+				current.auth.agentSession.agent.id !== principal.auth.agentSession.agent.id
+			)
+				return null;
+
+			return current;
+		};
+
+		return handle(request, principal, revalidate, verified);
+	};
+}
 
 export function createHostedResourceHandler(
 	config: { issuer: string; resource: string; jwksUrl: string },
-	resolve: (claims: HostedGrantClaims, resource: string) => Promise<HostedAgentPrincipal | null>,
-	handle: (
-		request: Request,
-		principal: HostedAgentPrincipal,
-		revalidate: RevalidateHostedPrincipal,
-	) => Promise<Response>,
+	resolve: ResolvePrincipal,
+	handle: HandlePrincipal,
 ) {
 	return createMcpProtectedRequestHandler(
 		{
@@ -50,32 +93,7 @@ export function createHostedResourceHandler(
 				requiredClaims: ["iss", "aud", "sub", "iat", "exp"],
 			},
 		},
-		async (request, verified: JWTPayload) => {
-			const claims = claimsSchema.safeParse(verified);
-			const principal = claims.success ? await resolve(claims.data, config.resource) : null;
-
-			if (!principal) return Response.json({ error: "hosted_agent_grant_required" }, { status: 403 });
-			const scopeCeiling = principal.consentedScopes.join(" ");
-			const tokenExpiresAt = z.number().int().positive().parse(verified.exp) * 1_000;
-
-			const revalidate: RevalidateHostedPrincipal = async () => {
-				if (!claims.success || tokenExpiresAt <= Date.now()) return null;
-
-				const current = await resolve({ ...claims.data, scope: scopeCeiling }, config.resource);
-
-				if (
-					!current ||
-					current.grantId !== principal.grantId ||
-					current.auth.agent.id !== principal.auth.agent.id ||
-					current.auth.agentSession.agent.id !== principal.auth.agentSession.agent.id
-				)
-					return null;
-
-				return current;
-			};
-
-			return handle(request, principal, revalidate);
-		},
+		createHostedVerifiedRequestHandler(config, resolve, handle),
 	);
 }
 

@@ -1,6 +1,6 @@
 # Yello ChatGPT plugin
 
-Status: draft implementation, 2026-09-30. No release, installation into Tony's
+Status: draft implementation with source acceptance verified, 2026-10-01 UTC. No release, installation into Tony's
 account, hosted deployment, or plugin publication is part of this change.
 
 The work starts from `main` at `860e86a2` and incorporates the native MCP work in
@@ -788,8 +788,258 @@ absolute network deadline after key preparation, rejects another rotation until
 the previous key's grace period ends, and acquires parent locks before child
 locks. Revoked authority expires the subscription when dispatch revalidates it;
 enqueue can still stage journal records before that dispatch discovers revocation.
-The original published webhook head passed all four GitHub checks; the revised
-head awaits fresh adversarial review and CI.
+The original published webhook head passed all four GitHub checks. Fresh
+adversarial review cleared revised head `8a336020`. Its quality/build and live
+E2E checks passed; unit CI reached passing web tests after CLI and server suites
+passed, then was canceled at the job's fifteen-minute deadline. The next
+integration layer will increase that deadline based on the measured runtime.
 
 Sources: [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)
 and [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/tree/main/libraries/javascript).
+
+## Local HTTP MCP and native API gateway
+
+The selected privacy boundary is implemented in `yello mcp-http`: the MCP host
+runs the existing local detector, and the native API validates the exact report,
+hashes content, applies rules, and enforces sharing. The central API-hosted MCP's
+four content tools remain unconditionally closed. The local endpoint exposes
+the shared 31 tools plus exact reviewed delivery recovery and forwards Events
+through the authenticated backend. Native inbox claim and acknowledgement stay
+excluded.
+
+Operators supply canonical HTTPS API, resource, and issuer URLs and provision a
+separate random gateway key to the trusted local detector process and source
+API. Set `YELLO_MCP_LOCAL_GATEWAY_KEY` on the source API and pass a private
+mode-0600 key file with `yello mcp-http --gateway-key-file <path>`. Generate at
+least 32 random bytes (for example, `openssl rand -hex 32`), protect the file,
+and keep the key separate from OAuth client configuration. Missing source
+configuration closes the local gateway while the central MCP remains available
+with its four content tools closed. The process binds only to loopback and requires a trusted HTTPS proxy
+for the resource URL.
+
+The private gateway requires that process key independently of the client's
+OAuth token and owner-selected grant/profile/runtime. Its first context call
+verifies the original Bearer or DPoP credentials. DPoP proofs retain the external
+resource URL and HTTP method and reserve their replay identity in PostgreSQL
+once. Internal calls then use a private, source-signed exchange token that lasts
+at most 60 seconds. Its MAC key is derived with HKDF from source-only encryption
+material under a separate purpose and resource; the local process cannot mint
+exchanges using its gateway key. Public OAuth endpoints reject that private
+JWT type and signing algorithm.
+
+Every internal call re-resolves stored authority and intersects OAuth consent
+with current native capability grants. The exchange scope ceiling can only
+narrow. Cached sends require current `chats:send` authority before inference and
+again before accessing a coordinator receipt. The CLI retains credentials only
+in the current request's memory and exposes neither the process key nor private
+exchange token through tool results or metadata. It rejects changed bindings,
+redirects, hostile Hosts or Origins, and oversized encoded bodies.
+
+Requests allow 4 MiB for valid 100,000-character drafts, JSON escaping, and the
+maximum local PII span report. Backend responses have a separate 384 MiB bound
+for 100 S2 records of up to 1 MiB each, duplicated in structured content and
+further escaped MCP text. Native drafts start at up to 262,144 code units, and
+this bound also covers content that grows during redaction. Input, authentication, and dispatch have a finite
+handshake deadline. An established `subscriptions/listen` stream then follows
+client cancellation or shutdown, with Bun's idle timeout disabled only for that
+request. Ongoing authority checks retain the original OAuth expiry.
+
+The protocol choices follow [RFC 9449's URL, method, and replay checks](https://www.rfc-editor.org/rfc/rfc9449.html#section-4.3),
+[Node's HKDF API](https://nodejs.org/api/crypto.html#cryptohkdfsyncdigest-ikm-salt-info-keylen),
+and [Bun's per-request timeout guidance](https://bun.sh/docs/runtime/http/server#idletimeout).
+
+Content is detected and digest/span validated before any content API dispatch.
+Message sends reuse the native writer CAS, fences, operation positions, dedup,
+and uncertainty handling. Cached coordinators resolve the current exchange's
+API/token on every dispatch. Lost responses retain the original chat/request
+receipt and freeze sends until recovery reviews the exact owner and tail. Writer
+claim effects begin at network dispatch, distinguish definitive rejection, and
+retain a safe receipt without fencing credentials. Cancellation and detector
+failure cannot append content or advance an inbox receipt.
+
+Verified 2026-10-01 at 00:02 UTC: 142 affected CLI/MCP/native-delivery tests pass
+with 794 assertions; full server passes 1,037 tests with 91 explicit gates plus
+four routing tests. All 36 native PostgreSQL hosted-tool/gateway tests pass,
+including an actual local CLI process, the existing cached model, ephemeral TLS,
+exact email-span report acceptance, native swarm writes, and revocation. Native
+live E2E passes 809 assertions. CLI/server type checks and lint are checked before
+publication. These fixtures use disposable local credentials; the existing
+model is read-only and owner privacy configuration is unchanged.
+
+Production auth/routes/worker wiring, owner UI, full OAuth message-send and Events
+acceptance, fresh adversarial review, and GitHub CI remain to be completed. No
+production migration, credential provisioning, merge, release, or deployment is
+authorized or performed.
+
+Adversarial review found that excluding native inbox tools did not exclude their
+underlying API routes. The gateway now admits only the exact verbs and routes
+used for local content and fenced sending; other shared tools use scoped RPC.
+It rejects native inbox ownership, acknowledgement, streaming, and release, plus
+receipt-only or combined message/receipt appends. All 38 native PostgreSQL
+gateway/tool cases pass after this correction, including unchanged live inbox
+owner/fence/ACK state and the real CLI/model/TLS content check. Full server now
+passes 1,039 tests plus four routing cases; type checks and lint pass. Fresh
+review and CI follow the corrected draft head.
+
+Adversarial review cleared corrected head `806e828b`. All four main GitHub
+checks pass, including the full unit run. Seven native privacy platform checks
+pass; Windows x64 timed out during the disposable model setup at its existing
+180-second hook limit. The original failure log is retained and only that job
+has been retried; no assertion or model-load deadline was weakened.
+
+## Production composition and owner consent
+
+The next draft layer connects the reviewed factories to the source server under
+explicit `YELLO_MCP_RESOURCE_URL` opt-in. Enabling it requires canonical HTTPS
+resource/auth/web URLs and an explicit webhook encryption key. It registers the
+provider plugins, RFC issuer discovery before SPA routing, protected-resource
+metadata, authenticated MCP, the scoped native gateway, and human-only owner
+routes. Authentication initializes before the listener and Events worker start;
+shutdown drains the listener and stops the worker and MCP transport. Importing
+the runtime does not start a worker. Disabled installations retain native auth.
+
+The owner page verifies the signed request before loading the existing agent
+inventory. It requires an explicit active runtime choice and permits narrowing
+every requested scope. It displays the verified client/resource and signed-in
+owner, keeps owner/query state separate, blocks simultaneous decisions, and
+cancels pending requests when the flow is removed. A lost decision response
+requires checking the client before restarting; it cannot retry or retarget the
+uncertain approval. No account, agent runtime, tunnel, or credential is created.
+The page uses shared shadcn primitives and theme tokens.
+
+The provider's login page routes through `/mcp/login`, which preserves the raw
+signed query in the existing sign-in continuation and requires fresh sign-in.
+This avoids losing the request on the normal sign-in page and preserves provider
+`prompt=login` and authentication-age checks. Login then resumes the protected
+owner page through the existing legal and profile-onboarding guards.
+
+Verified 2026-10-01: the actual Bun source entrypoint starts with the real provider,
+native Agent Auth, and seat-aware adapter against disposable PostgreSQL. Both
+discovery endpoints advertise the exact configured resource, issuer, JWKS, PKCE,
+and scopes; SIGTERM completes a clean shutdown. Four runtime routing/lifecycle
+cases and nine configuration cases pass. Twelve consent DOM cases pass, covering
+the raw signed query, narrowing, disabled runtime, loading/error/empty states,
+uncertainty, duplicate submission, and cancellation. Browser inspection at desktop
+and 375-pixel widths verifies layout, keyboard controls, approval, denial, and
+retry states using synthetic fixtures. Full server passes 1,052 cases with 91
+explicit gates plus four routing cases; full web passes 704 cases. The added
+login continuation and existing reauthentication cases pass together with the
+consent suite (16 cases). Type checks, lint, formatting, and web build are checked
+before draft publication. Real source OAuth-to-local-MCP message sending and integrated Events
+acceptance remain the next validation layer. Deployed configuration has not been
+changed; no production migration, provisioning, merge, release,
+deployment, or plugin publication is authorized or performed.
+
+The unit job limit increases from 15 to 25 minutes. Earlier measured runs spent
+about 8.5 minutes in CLI tests and three minutes in server tests, then reached
+passing web cases before cancellation at 15 minutes. The change permits the
+existing complete suites to finish without removing checks.
+
+Sources: [Better Auth OAuth provider](https://better-auth.com/docs/plugins/oauth-provider),
+[shadcn Radio Group](https://ui.shadcn.com/docs/components/radix/radio-group),
+and [shadcn Field](https://ui.shadcn.com/docs/components/radix/field).
+
+Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization),
+[MCP security](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices),
+and [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events).
+
+Review correction, verified 2026-10-01: TanStack's JSON search serialization
+collapsed repeated provider `ba_param` values and invalidated the signed request.
+The router now encapsulates the complete query in one opaque parameter before
+parsing the two MCP entry routes. The existing login, legal, and onboarding
+continuations carry that envelope, and the owner API receives the original
+bytes. The installed router's entry and navigation serialization pass against
+real Better Auth signatures, rather than only passing a raw string to a mocked
+page. Normal application search behavior is preserved.
+
+The mounted `/mcp` endpoint now reuses the native encoded-body limit before
+authentication/SDK parsing. Its 30-second input and dispatch deadline cancels
+stalled readers and propagates cancellation to RPC work. A successfully
+established subscription listener retains its stream lifetime and still stops
+on disconnect or server shutdown. Eight runtime cases, all 36 provider cases,
+and 38 native PostgreSQL tool/gateway cases pass, including an oversized valid
+OAuth request rejected by the mounted endpoint. The native model case was
+explicitly gated out of this focused run; the full source acceptance follows.
+The prior Windows x64 privacy retry succeeded, so all eight platform checks on
+the local-MCP parent now pass. The integration unit and live E2E checks also
+passed; CI found a test-header TypeScript inference error, corrected with typed
+Headers. Both server and web type checks pass after the corrections.
+
+Source: [TanStack URL rewrites](https://tanstack.com/router/latest/docs/guide/url-rewrites).
+
+## Full source acceptance
+
+Verified 2026-10-01 UTC: the complete disposable source fixture passes 85
+assertions. It runs the actual Bun server entrypoint, Better Auth/Agent Auth and
+seat-aware adapter, PostgreSQL 17, Redis, S2 storage, and a separate local MCP
+process using the existing pinned F16 model read-only. It exercises signed OAuth
+login/continuation, a fresh secure human session, explicit existing-runtime
+selection, S256 code exchange, resource-bound JWT use, and refresh narrowing.
+Local MCP advertises its 32 tools and Events catalog. The central endpoint's
+four content tools remain closed even with valid consent and full capabilities.
+
+A real email detection report is bound to the exact draft before native fenced
+message dispatch. The native API accepts it, applies default redaction, hashes
+the stored text, and signs the S2 message. History verifies the actual signature
+and stored content; an identical request ID appends only once. A native event
+rule, verified callback challenge, and actual background worker deliver an
+independently HMAC-verified advisory. Full event content is read through MCP.
+Neither callback acceptance nor the read changes native inbox owner, fence, or
+ACK. Refresh retains the selected sender's profile access with exactly the
+`profile:read` scope and rejects chat reads with 403. Refresh cannot regain
+omitted chat permissions; revocation rejects RPC and
+refresh and stops a newly queued event before its callback. The source process
+exits successfully on SIGTERM. All 39 native PostgreSQL gateway/tool cases also
+pass, including the existing real-model/TLS fixture after its helper changes.
+
+The test-only preload changes only the public-HTTPS transport's DNS/socket seam:
+it validates a public fixture address, connects to the disposable callback, and
+retains hostname and certificate verification. Auth, routing, grants, rules,
+storage, worker processing, and MCP dispatch use source code. This fixture does
+not verify public DNS, an operator's proxy/tunnel, or ChatGPT account installation.
+No TLS verification bypass or production test configuration was added.
+
+Run `bun run --cwd packages/cli test:e2e:hosted` with absolute
+`LOCAL_MCP_TEST_RUNTIME` and `LOCAL_MCP_TEST_MODEL` paths for the pinned F16 assets.
+An explicit run requires those assets; ordinary unit discovery skips this live
+fixture. An optional external `YELLO_E2E_DATABASE_URL` must name a fresh disposable
+database containing `yello_cli_e2e`; reusing encrypted signing records with a new
+fixture auth secret is unsupported. The dedicated hosted CI workflow builds the
+real Linux helper, verifies the pinned model download, and runs this same fixture
+with isolated PostgreSQL/Redis services and S2.
+
+Integration draft #290 at `06ea5f85` is cleared by fresh adversarial review and
+all four GitHub checks pass. The acceptance workflow verified the original 79
+assertions on Linux at `f5a40d41`. Adversarial review found an inherited startup
+cleanup gap: a source process that never became ready was not yet registered
+with the harness and could survive fixture failure. The shared startup helper
+now awaits child shutdown before rejecting and retains both diagnostics if
+shutdown also fails. Two isolated regression cases failed before the correction
+and pass afterward; module mocks cannot affect the actual E2E process. The
+revised live fixture passes 85 assertions, including retained profile access,
+explicit chat denial after refresh narrowing, and local privacy readiness.
+Final review and current-head CI evidence are tracked in draft PR #291.
+All work remains draft-only: no merge, release, production
+migration, real credential provisioning, hosted deployment, or plugin publication.
+
+Windows x64 CI at `9c0cf6fa` found an existing notification test assumed the
+helper would print its PID before a 100-millisecond deadline. The timeout result
+was correct, but the helper could be terminated before its first instruction.
+The test now observes the actual spawned child's PID in the parent and retains
+the assertion that the process is gone after the deadline. The timeout and
+production implementation are unchanged. All 44 notification and startup
+regressions, CLI type checks, lint, and formatting pass locally.
+
+Sources: [Bun module mocks](https://bun.sh/docs/test/mocks),
+[Bun typed SQL arrays](https://bun.sh/reference/bun/TransactionSQL/array),
+and [MCP Events](https://developers.openai.com/plugins/build/mcp-events).
+
+Verified review revision on 2026-10-06: 184 affected CLI, MCP, and native writer
+cases pass with 1,250 assertions; 76 OAuth/replay, body, configuration, and
+runtime cases pass. All 47 native PostgreSQL gateway cases pass, including actual
+local CLI processes with the cached privacy model under both Bearer and DPoP.
+Full source OAuth, PII redaction, fenced S2 message delivery, cached receipt denial
+after native capability revocation, and Events acceptance passes with 90
+assertions. The adversarial review is clear after independent expiry and
+13 MiB history-page probes. Operator provisioning and public proxy acceptance
+remain deployment tasks.

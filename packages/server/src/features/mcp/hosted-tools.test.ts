@@ -5,8 +5,9 @@ import {
 	CLIENT_INFO_META_KEY,
 	PROTOCOL_VERSION_META_KEY,
 } from "@modelcontextprotocol/server";
+import { deriveDpopAth, deriveDpopJkt } from "better-auth/oauth2";
 import { and, eq } from "drizzle-orm";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { decodeJwt, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
@@ -55,8 +56,21 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import { AGENT_CAPABILITY_NAMES } from "@server/protocol/capabilities";
+import {
+	HOSTED_MCP_BINDING_HEADER,
+	HOSTED_MCP_CAPABILITIES_HEADER,
+	HOSTED_MCP_GATEWAY_KEY_HEADER,
+	HOSTED_MCP_METHOD_HEADER,
+	HOSTED_MCP_EXCHANGE_SCHEME,
+} from "@server/protocol/hosted-mcp";
+import { API_BODY_LIMIT_BYTES } from "@server/protocol/limits";
+import { createHostedAgentGateway } from "./hosted-agent-gateway";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
-import { createHostedResourceHandler } from "./hosted-principal";
+import * as hostedGrants from "./hosted-grants";
+import { createHostedExchangeToken, createHostedLocalGatewayHandler } from "./hosted-local-auth";
+import { createHostedResourceHandler, createHostedVerifiedRequestHandler } from "./hosted-principal";
+import type { RevalidateHostedPrincipal } from "./hosted-principal";
+import { createHostedRuntime } from "./hosted-runtime";
 import { createHostedMcpTools, createHostedToolTransport } from "./hosted-tool-server";
 import { callHostedTool } from "./hosted-tools";
 
@@ -68,6 +82,60 @@ const issuer = "https://auth.test/api/auth";
 const resource = "https://yello.test/mcp";
 
 const scopes = [...AGENT_CAPABILITY_NAMES, "yello:events"];
+
+const gatewayConfig = {
+	issuer,
+	resource,
+	get jwksUrl() {
+		return jwksUrl;
+	},
+	localGatewayKey: "synthetic-local-gateway-key-at-least-32-chars",
+	events: { encryptionKey: "synthetic-source-only-exchange-key-at-least-32-chars" },
+};
+
+test("mounted central MCP rejects oversized valid OAuth exchanges before SDK parsing", async () => {
+	const runtime = createHostedRuntime({
+		issuer,
+		resource,
+		jwksUrl,
+		loginPage: "https://web.test/mcp/login",
+		ownerApprovalPage: "https://web.test/mcp/authorize",
+		consentPage: "https://web.test/mcp/authorize",
+		events: { encryptionKey: "synthetic-runtime-test-encryption-key" },
+	});
+
+	const body = JSON.stringify({
+		jsonrpc: "2.0",
+		id: "oversized",
+		method: "tools/list",
+		params: {
+			_meta: {
+				[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+				[CLIENT_INFO_META_KEY]: { name: "synthetic-runtime-test", version: "1" },
+				[CLIENT_CAPABILITIES_META_KEY]: {},
+				padding: "x".repeat(API_BODY_LIMIT_BYTES + 1),
+			},
+		},
+	});
+
+	try {
+		const response = await runtime.routes.request(resource, {
+			method: "POST",
+			headers: {
+				host: new URL(resource).host,
+				authorization: `Bearer ${await token()}`,
+				"content-type": "application/json",
+				"Mcp-Method": "tools/list",
+				accept: "application/json, text/event-stream",
+			},
+			body,
+		});
+
+		expect(response.status).toBe(413);
+	} finally {
+		await runtime.close();
+	}
+});
 
 const jwks = createServer();
 
@@ -113,7 +181,7 @@ afterAll(async () => {
 	await client.close();
 });
 
-async function seed() {
+async function seed(approvedScopes: string[] = scopes) {
 	const userId = crypto.randomUUID(),
 		sessionId = crypto.randomUUID(),
 		hostId = crypto.randomUUID();
@@ -183,7 +251,7 @@ async function seed() {
 			resource,
 			profileId,
 			runtimeId,
-			approvedScopes: scopes,
+			approvedScopes,
 			expiresAt,
 		});
 		await db.insert(s.oauthConsent).values({
@@ -191,7 +259,7 @@ async function seed() {
 			userId,
 			referenceId: grantId,
 			resources: [resource],
-			scopes,
+			scopes: approvedScopes,
 			createdAt: now,
 			updatedAt: now,
 		});
@@ -465,22 +533,24 @@ test.each(["revoked", "token_expired", "consent_narrowed", "runtime_rebound", "c
 
 		const handle = createHostedResourceHandler(
 			{ issuer, resource, jwksUrl },
-			async (claims, audience) => {
-				const resolved = await resolveHostedAgentPrincipal(claims, audience);
-				ready.resolve();
-
-				return resolved;
-			},
+			resolveHostedAgentPrincipal,
 			transport.fetch,
 		);
 
 		let bodyController: ReadableStreamDefaultController<Uint8Array> | undefined;
 
-		const body = new ReadableStream<Uint8Array>({
-			start(controller) {
-				bodyController = controller;
+		// A zero-buffer stream signals only when the authenticated SDK starts reading.
+		const body = new ReadableStream<Uint8Array>(
+			{
+				start(controller) {
+					bodyController = controller;
+				},
+				pull() {
+					ready.resolve();
+				},
 			},
-		});
+			{ highWaterMark: 0 },
+		);
 
 		const init = {
 			method: "POST",
@@ -781,3 +851,672 @@ test.each([
 	expect(await db.select().from(s.chat)).toEqual([]);
 	expect(await db.select().from(s.swarmPost)).toEqual([]);
 });
+
+async function gatewayRequest(
+	path: string,
+	options: {
+		bearer?: string;
+		exchangeToken?: string;
+		method?: string;
+		body?: BodyInit;
+		binding?: Record<string, string>;
+		capabilities?: string[];
+	} = {},
+): Promise<Response> {
+	const gateway = createHostedAgentGateway(gatewayConfig, endpoint.dispatch);
+
+	let authorization = options.exchangeToken
+		? `${HOSTED_MCP_EXCHANGE_SCHEME} ${options.exchangeToken}`
+		: `Bearer ${options.bearer ?? (await token())}`;
+
+	if (path !== "/context" && !options.exchangeToken) {
+		const handshake = await gatewayRequest("/context", { bearer: options.bearer });
+
+		if (!handshake.ok) return handshake;
+		const { exchangeToken } = await handshake.json();
+		authorization = `${HOSTED_MCP_EXCHANGE_SCHEME} ${exchangeToken}`;
+	}
+
+	const binding = options.binding ?? {
+		grantId: fixture.first.grantId,
+		agentId: fixture.first.profileId,
+		runtimeId: fixture.first.runtimeId,
+	};
+
+	return gateway(
+		new Request(`https://api.test/api/mcp/agent${path}`, {
+			duplex: "half",
+			method: options.method ?? "GET",
+			body: options.body,
+			headers: {
+				authorization,
+				[HOSTED_MCP_GATEWAY_KEY_HEADER]: gatewayConfig.localGatewayKey,
+				[HOSTED_MCP_METHOD_HEADER]: "POST",
+				"content-type": "application/json",
+				[HOSTED_MCP_BINDING_HEADER]: JSON.stringify(binding),
+				[HOSTED_MCP_CAPABILITIES_HEADER]: JSON.stringify(options.capabilities ?? ["profile:read"]),
+				"x-agent-id": fixture.second.profileId,
+				cookie: "forged-owner-session",
+				"x-yello-cli-capability": "profile:update",
+			},
+		} as RequestInit),
+	);
+}
+
+test("local MCP gateway projects only the verified actor and agent scopes", async () => {
+	await db.delete(s.user);
+	fixture = await seed([...scopes, "offline_access"]);
+
+	const response = await gatewayRequest("/context", {
+		bearer: await token(fixture.first, [...scopes, "offline_access"]),
+	});
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	expect((await response.json()).context).toEqual({
+		grantId: fixture.first.grantId,
+		resource,
+		agentId: fixture.first.profileId,
+		runtimeId: fixture.first.runtimeId,
+		scopes,
+	});
+	expect(
+		await (
+			await gatewayRequest(
+				`/api/profiles/owner-${fixture.userId.slice(0, 8)}/agent-${fixture.first.profileId.slice(0, 8)}`,
+			)
+		).json(),
+	).toMatchObject({ agent: { agentId: fixture.first.profileId } });
+});
+
+test("local MCP gateway rejects wrong immutable binding and missing or unconsented request scope", async () => {
+	const body = JSON.stringify({ description: "must not write" });
+	const request = { method: "PATCH", body, capabilities: ["profile:update"] };
+	expect(
+		(
+			await gatewayRequest("/api/agents/self", {
+				...request,
+				binding: {
+					grantId: fixture.first.grantId,
+					agentId: fixture.second.profileId,
+					runtimeId: fixture.second.runtimeId,
+				},
+			})
+		).status,
+	).toBe(403);
+	expect((await gatewayRequest("/api/agents/self", { ...request, capabilities: [] })).status).toBe(403);
+	expect(
+		(await gatewayRequest("/api/agents/self", { ...request, bearer: await token(fixture.first, ["profile:read"]) }))
+			.status,
+	).toBe(403);
+	expect(
+		(await db.select().from(s.agentProfile).where(eq(s.agentProfile.id, fixture.first.profileId)))[0]?.description,
+	).toBeNull();
+});
+
+test("local MCP gateway narrows native profile reads and rejects owner administration", async () => {
+	const path = `/api/profiles/owner-${fixture.userId.slice(0, 8)}/agent-${fixture.first.profileId.slice(0, 8)}`;
+	expect((await gatewayRequest(path)).status).toBe(200);
+	expect((await gatewayRequest(path, { capabilities: ["chats:read"] })).status).toBe(403);
+	await db
+		.update(s.agentCapabilityGrant)
+		.set({ status: "revoked" })
+		.where(
+			and(
+				eq(s.agentCapabilityGrant.agentId, fixture.first.runtimeId),
+				eq(s.agentCapabilityGrant.capability, "profile:read"),
+			),
+		);
+	expect((await gatewayRequest(path)).status).toBe(403);
+	expect((await gatewayRequest(`/api/agents/${fixture.first.profileId}`)).status).toBe(403);
+});
+
+test("local MCP gateway rejects native inbox ownership and acknowledgement without changing its receipt", async () => {
+	const ownerId = crypto.randomUUID(),
+		fencingToken = crypto.randomUUID(),
+		generation = crypto.randomUUID();
+
+	await db.insert(s.agentEventInbox).values({
+		agentId: fixture.first.profileId,
+		generation,
+		ackPosition: 1,
+		ownerId,
+		context: "native-session",
+		fencingToken,
+		leaseExpiresAt: new Date(Date.now() + 60_000),
+	});
+
+	for (const [method, path] of [
+		["POST", "/api/inbox/owner"],
+		["POST", "/api/inbox/ack"],
+		["POST", "/api/inbox/owner/check"],
+		["POST", "/api/inbox/owner/release"],
+		["GET", "/api/inbox/stream"],
+	]) {
+		expect(
+			(
+				await gatewayRequest(path, {
+					method,
+					capabilities: ["events:subscribe"],
+					body:
+						method === "POST"
+							? JSON.stringify({
+									ownerId: crypto.randomUUID(),
+									context: "oauth-caller",
+									expectedOwnerId: ownerId,
+								})
+							: undefined,
+				})
+			).status,
+		).toBe(403);
+	}
+
+	expect(
+		(await db.select().from(s.agentEventInbox).where(eq(s.agentEventInbox.agentId, fixture.first.profileId)))[0],
+	).toMatchObject({ ownerId, fencingToken, ackPosition: 1 });
+});
+
+test("local MCP gateway rejects receipt-only and combined appends", async () => {
+	const { createPiiReport } = await import("@yellobook/privacy/detect");
+
+	const input = {
+		ownerId: crypto.randomUUID(),
+		fencingToken: crypto.randomUUID(),
+		generation: crypto.randomUUID(),
+		expectedPosition: "0",
+		operationId: crypto.randomUUID(),
+		receipt: {
+			peerStreamId: "native/peer",
+			peerGeneration: crypto.randomUUID(),
+			nextPosition: "1",
+			batchId: "native-batch",
+		},
+	};
+
+	for (const body of [
+		input,
+		{
+			...input,
+			message: { content: "hello", pii: await createPiiReport("hello", []), clientMessageId: crypto.randomUUID() },
+		},
+	])
+		expect(
+			(
+				await gatewayRequest(`/api/chats/${crypto.randomUUID()}/messages`, {
+					method: "POST",
+					capabilities: ["chats:send"],
+					body: JSON.stringify(body),
+				})
+			).status,
+		).toBe(403);
+});
+
+test("local MCP gateway revalidates revocation after a delayed body and bounds bytes before parsing", async () => {
+	expect(
+		(
+			await gatewayRequest("/api/agents/self", {
+				method: "PATCH",
+				body: "x".repeat(API_BODY_LIMIT_BYTES + 1),
+				capabilities: ["profile:update"],
+			})
+		).status,
+	).toBe(413);
+
+	const resolved = Promise.withResolvers<void>(),
+		finish = Promise.withResolvers<void>();
+
+	const { exchangeToken } = await (await gatewayRequest("/context")).json();
+
+	const resolvePrincipal = resolveHostedAgentPrincipal;
+
+	const lookup = vi.spyOn(hostedGrants, "resolveHostedAgentPrincipal").mockImplementation(async (...args) => {
+		const principal = await resolvePrincipal(...args);
+
+		if (principal) resolved.resolve();
+
+		return principal;
+	});
+
+	const body = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			await finish.promise;
+			controller.enqueue(new TextEncoder().encode(JSON.stringify({ description: "late" })));
+			controller.close();
+		},
+	});
+
+	const pending = gatewayRequest("/api/agents/self", {
+		method: "PATCH",
+		body,
+		capabilities: ["profile:update"],
+		exchangeToken,
+	});
+
+	await resolved.promise;
+	await db.update(s.mcpAgentGrant).set({ revokedAt: new Date() }).where(eq(s.mcpAgentGrant.id, fixture.first.grantId));
+	finish.resolve();
+	expect((await pending).status).toBe(403);
+	expect(lookup).toHaveBeenCalledTimes(2);
+});
+
+test.skipIf(!process.env.LOCAL_MCP_TEST_RUNTIME || !process.env.LOCAL_MCP_TEST_MODEL).each(["Bearer", "DPoP"] as const)(
+	"real local MCP process infers PII before native API content checks over TLS (%s)",
+	async (scheme) => {
+		const { createLocalMcpProcess } = await import("./local-mcp.fixture");
+		const gateway = createHostedAgentGateway(gatewayConfig, endpoint.dispatch);
+
+		const local = await createLocalMcpProcess(
+			resource,
+			() => issuer,
+			gateway,
+			{
+				runtime: process.env.LOCAL_MCP_TEST_RUNTIME ?? "",
+				model: process.env.LOCAL_MCP_TEST_MODEL ?? "",
+				sha256: "eb71312b6b9370d0fe582e576b840567bb06603c4de241c6d899205d1b04dc81",
+				bytes: 2817220096,
+			},
+			gatewayConfig.localGatewayKey,
+		);
+
+		try {
+			const dpopKeys = await generateKeyPair("ES256");
+			const jwk = await exportJWK(dpopKeys.publicKey);
+			const claims = decodeJwt<JWTPayload>(await token());
+
+			const bearer =
+				scheme === "Bearer"
+					? await token()
+					: await new SignJWT({ ...claims, cnf: { jkt: await deriveDpopJkt(jwk) } })
+							.setProtectedHeader({ alg: "EdDSA", typ: "at+jwt", kid: "synthetic-key" })
+							.sign(keys.privateKey);
+
+			const authHeaders = async () => ({
+				authorization: `${scheme} ${bearer}`,
+				...(scheme === "DPoP"
+					? {
+							dpop: await new SignJWT({ htu: resource, htm: "POST", ath: await deriveDpopAth(bearer) })
+								.setProtectedHeader({ alg: "ES256", typ: "dpop+jwt", jwk })
+								.setIssuedAt()
+								.setJti(crypto.randomUUID())
+								.sign(dpopKeys.privateKey),
+						}
+					: {}),
+			});
+
+			const call = async (name: string, args: Record<string, z.infer<ReturnType<typeof z.json>>>) => {
+				const response = await local.request({
+					method: "POST",
+					headers: {
+						...(await authHeaders()),
+						"content-type": "application/json",
+						accept: "application/json",
+						"Mcp-Method": "tools/call",
+						"Mcp-Name": name,
+					},
+					body: JSON.stringify({
+						jsonrpc: "2.0",
+						id: crypto.randomUUID(),
+						method: "tools/call",
+						params: {
+							name,
+							arguments: args,
+							_meta: {
+								[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+								[CLIENT_INFO_META_KEY]: { name: "synthetic-acceptance", version: "1" },
+								[CLIENT_CAPABILITIES_META_KEY]: {},
+							},
+						},
+					}),
+				});
+
+				const payload = await response.json();
+				expect(response.status, JSON.stringify(payload)).toBe(200);
+
+				return payload.result.structuredContent;
+			};
+
+			const created = await call("create_swarm", { name: "local-mcp-acceptance" });
+			expect(created).toMatchObject({ ok: true });
+			const swarm_id = z.object({ swarm: z.object({ id: z.uuid() }) }).parse(created.data).swarm.id;
+			expect(await call("publish_swarm_post", { swarm_id, body: "Local MCP acceptance check." })).toMatchObject({
+				ok: true,
+			});
+			expect(
+				await call("save_swarm_brief", { swarm_id, body: "Local MCP draft validation.", revision: 0 }),
+			).toMatchObject({ ok: true });
+			await call("publish_swarm_post", { swarm_id, body: "Email Alice at alice@example.com." });
+			const posts = local.received.filter((request) => new URL(request.url).pathname.endsWith("/posts"));
+			expect(posts).toHaveLength(2);
+			const sensitivePost = posts.at(1);
+
+			if (!sensitivePost) throw new Error("Missing detected post");
+			const detected = await sensitivePost.json();
+			expect(detected.pii.spans).toContainEqual(expect.objectContaining({ category: "email" }));
+			expect(detected.pii.sha256).toBe(await (await import("@yellobook/privacy")).contentDigest(detected.body));
+			expect((await db.select().from(s.swarmPost))[0]).toMatchObject({
+				swarmId: swarm_id,
+				authorAgentId: fixture.first.profileId,
+			});
+			await db
+				.update(s.mcpAgentGrant)
+				.set({ revokedAt: new Date() })
+				.where(eq(s.mcpAgentGrant.id, fixture.first.grantId));
+			const before = posts.length;
+
+			const rejected = await local.request({
+				method: "POST",
+				headers: await authHeaders(),
+				body: "{}",
+			});
+
+			expect(rejected.status).toBe(403);
+			expect(local.received.filter((request) => new URL(request.url).pathname.endsWith("/posts"))).toHaveLength(
+				before,
+			);
+		} finally {
+			await local.close();
+		}
+	},
+	90_000,
+);
+
+test("local MCP RPC scope ceiling cannot regain authority through the backend transport", async () => {
+	const body = JSON.stringify({
+		jsonrpc: "2.0",
+		id: crypto.randomUUID(),
+		method: "tools/call",
+		params: {
+			name: "set_context",
+			arguments: { description: "outside ceiling" },
+			_meta: {
+				[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+				[CLIENT_INFO_META_KEY]: { name: "synthetic", version: "1" },
+				[CLIENT_CAPABILITIES_META_KEY]: {},
+			},
+		},
+	});
+
+	const gateway = createHostedAgentGateway(gatewayConfig, endpoint.dispatch);
+
+	const exchangeToken = (await (await gatewayRequest("/context")).json()).exchangeToken;
+
+	const response = await gateway(
+		new Request("https://api.test/api/mcp/agent/rpc", {
+			method: "POST",
+			body,
+			headers: {
+				authorization: `${HOSTED_MCP_EXCHANGE_SCHEME} ${exchangeToken}`,
+				[HOSTED_MCP_GATEWAY_KEY_HEADER]: gatewayConfig.localGatewayKey,
+				"content-type": "application/json",
+				"Mcp-Method": "tools/call",
+				"Mcp-Name": "set_context",
+				[HOSTED_MCP_BINDING_HEADER]: JSON.stringify({
+					grantId: fixture.first.grantId,
+					agentId: fixture.first.profileId,
+					runtimeId: fixture.first.runtimeId,
+				}),
+				[HOSTED_MCP_CAPABILITIES_HEADER]: JSON.stringify(["profile:read"]),
+			},
+		}),
+	);
+
+	expect((await response.json()).result.structuredContent).toMatchObject({ ok: false, error: { status: 403 } });
+	expect(
+		(await db.select().from(s.agentProfile).where(eq(s.agentProfile.id, fixture.first.profileId)))[0]?.description,
+	).toBeNull();
+});
+
+test("OAuth tokens and known bindings cannot bypass the independently authenticated local process", async () => {
+	const bearer = await token();
+
+	const binding = JSON.stringify({
+		grantId: fixture.first.grantId,
+		agentId: fixture.first.profileId,
+		runtimeId: fixture.first.runtimeId,
+	});
+
+	for (const factor of [undefined, "wrong-factor"]) {
+		for (const [method, path] of [
+			["GET", "/context"],
+			["POST", "/rpc"],
+			["POST", `/api/chats/${crypto.randomUUID()}/delivery/owner`],
+			["POST", `/api/chats/${crypto.randomUUID()}/messages`],
+			["POST", `/api/chats/${crypto.randomUUID()}/outbound-rules/${crypto.randomUUID()}/evaluate`],
+			["POST", `/api/swarms/${crypto.randomUUID()}/posts`],
+			["PUT", `/api/swarms/${crypto.randomUUID()}/brief`],
+		]) {
+			const response = await createHostedAgentGateway(
+				gatewayConfig,
+				endpoint.dispatch,
+			)(
+				new Request(`https://api.test/api/mcp/agent${path}`, {
+					method,
+					headers: {
+						authorization: `Bearer ${bearer}`,
+						[HOSTED_MCP_BINDING_HEADER]: binding,
+						[HOSTED_MCP_CAPABILITIES_HEADER]: JSON.stringify(scopes),
+						[HOSTED_MCP_METHOD_HEADER]: "POST",
+						...(factor ? { [HOSTED_MCP_GATEWAY_KEY_HEADER]: factor } : {}),
+					},
+					...(method === "GET"
+						? {}
+						: {
+								body: JSON.stringify({
+									message: {
+										content: "Email Alice at alice@example.com.",
+										pii: { v: 1, sha256: "0".repeat(64), spans: [] },
+									},
+								}),
+							}),
+				}),
+			);
+
+			expect(response.status).toBe(403);
+			expect(await response.json()).toEqual({ error: "hosted_local_process_required" });
+		}
+	}
+
+	const closed = createHostedAgentGateway({ ...gatewayConfig, localGatewayKey: undefined }, endpoint.dispatch);
+	expect(
+		(
+			await closed(
+				new Request("https://api.test/api/mcp/agent/context", {
+					headers: {
+						authorization: `Bearer ${bearer}`,
+						[HOSTED_MCP_GATEWAY_KEY_HEADER]: gatewayConfig.localGatewayKey,
+					},
+				}),
+			)
+		).status,
+	).toBe(403);
+	expect(await db.select().from(s.chat)).toEqual([]);
+	expect(await db.select().from(s.swarmPost)).toEqual([]);
+});
+
+test("private handoffs cannot be forged with the device factor or presented to the public resource", async () => {
+	const bearer = await token();
+	const gateway = createHostedAgentGateway(gatewayConfig, endpoint.dispatch);
+	expect(
+		(
+			await gateway(
+				new Request("https://api.test/api/mcp/agent/api/chats", {
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${bearer}`,
+						[HOSTED_MCP_GATEWAY_KEY_HEADER]: gatewayConfig.localGatewayKey,
+					},
+					body: "{}",
+				}),
+			)
+		).status,
+	).toBe(401);
+	const { exchangeToken } = await (await gatewayRequest("/context", { bearer })).json();
+	const payload = decodeJwt(exchangeToken);
+	expect(payload.exp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 60);
+	expect(payload.oauth_exp).toBe(decodeJwt(bearer).exp);
+
+	const forged = await new SignJWT(payload)
+		.setProtectedHeader({ typ: "yello-local-exchange+jwt", alg: "HS256" })
+		.sign(new TextEncoder().encode(gatewayConfig.localGatewayKey));
+
+	expect((await gatewayRequest("/context", { exchangeToken: forged })).status).toBe(401);
+	expect((await rpc("tools/list", {}, exchangeToken)).status).toBe(401);
+
+	const expired = await createHostedExchangeToken(
+		gatewayConfig,
+		{ ...decodeJwt(bearer), exp: Math.floor(Date.now() / 1000) - 1 },
+		scopes,
+	);
+
+	expect((await gatewayRequest("/context", { exchangeToken: expired })).status).toBe(401);
+});
+
+test("source context removes revoked native send capability and retains the narrowed exchange ceiling", async () => {
+	const { exchangeToken } = await (await gatewayRequest("/context")).json();
+
+	const condition = and(
+		eq(s.agentCapabilityGrant.agentId, fixture.first.runtimeId),
+		eq(s.agentCapabilityGrant.capability, "chats:send"),
+	);
+
+	await db.update(s.agentCapabilityGrant).set({ status: "revoked" }).where(condition);
+	const narrowed = await (await gatewayRequest("/context", { exchangeToken })).json();
+	expect(narrowed.context.scopes).not.toContain("chats:send");
+	expect(narrowed.context.scopes).toContain("yello:events");
+	await db.update(s.agentCapabilityGrant).set({ status: "active" }).where(condition);
+	expect(
+		(await (await gatewayRequest("/context", { exchangeToken: narrowed.exchangeToken })).json()).context.scopes,
+	).not.toContain("chats:send");
+	await db.update(s.mcpAgentGrant).set({ revokedAt: new Date() }).where(eq(s.mcpAgentGrant.id, fixture.first.grantId));
+	expect((await gatewayRequest("/context", { exchangeToken })).status).toBe(403);
+});
+
+test("DPoP handoff validates the external URL and method once and rejects durable proof replay", async () => {
+	const dpopKeys = await generateKeyPair("ES256");
+	const jwk = await exportJWK(dpopKeys.publicKey);
+
+	const access = await new SignJWT({ ...decodeJwt<JWTPayload>(await token()), cnf: { jkt: await deriveDpopJkt(jwk) } })
+		.setProtectedHeader({ alg: "EdDSA", typ: "at+jwt", kid: "synthetic-key" })
+		.sign(keys.privateKey);
+
+	const createProof = async (htu: string, htm: string) =>
+		new SignJWT({ htu, htm, ath: await deriveDpopAth(access) })
+			.setProtectedHeader({ alg: "ES256", typ: "dpop+jwt", jwk })
+			.setIssuedAt()
+			.setJti(crypto.randomUUID())
+			.sign(dpopKeys.privateKey);
+
+	const request = (proof: string, method = "POST") =>
+		new Request("https://api.test/api/mcp/agent/context", {
+			headers: {
+				authorization: `DPoP ${access}`,
+				dpop: proof,
+				[HOSTED_MCP_GATEWAY_KEY_HEADER]: gatewayConfig.localGatewayKey,
+				[HOSTED_MCP_METHOD_HEADER]: method,
+			},
+		});
+
+	for (const invalid of [
+		await createProof("https://api.test/api/mcp/agent/context", "GET"),
+		await createProof(resource, "GET"),
+	]) {
+		const response = await createHostedAgentGateway(gatewayConfig, endpoint.dispatch)(request(invalid));
+		expect(response.status).toBe(401);
+		expect(response.headers.get("www-authenticate")).toContain("DPoP");
+	}
+
+	const valid = await createProof(resource, "POST");
+	const response = await createHostedAgentGateway(gatewayConfig, endpoint.dispatch)(request(valid));
+	expect(response.status).toBe(200);
+	const { exchangeToken, context } = await response.json();
+	expect(context.agentId).toBe(fixture.first.profileId);
+	expect((await createHostedAgentGateway(gatewayConfig, endpoint.dispatch)(request(valid))).status).toBe(401);
+	expect((await gatewayRequest("/context", { exchangeToken })).status).toBe(200);
+	expect(
+		(
+			await gatewayRequest(
+				`/api/profiles/owner-${fixture.userId.slice(0, 8)}/agent-${fixture.first.profileId.slice(0, 8)}`,
+				{ exchangeToken },
+			)
+		).status,
+	).toBe(200);
+});
+
+test("an accepted listener retains the OAuth deadline while expired exchanges cannot start another request", async () => {
+	const bearer = await token();
+	const { exchangeToken } = await (await gatewayRequest("/context", { bearer })).json();
+	let revalidate: RevalidateHostedPrincipal | undefined;
+
+	const auth = createHostedLocalGatewayHandler(
+		gatewayConfig,
+		resolveHostedAgentPrincipal,
+		async (_request, _principal, current) => {
+			revalidate = current;
+
+			return new Response();
+		},
+	);
+
+	const request = () =>
+		new Request("https://api.test/api/mcp/agent/rpc", {
+			method: "POST",
+			headers: {
+				authorization: `${HOSTED_MCP_EXCHANGE_SCHEME} ${exchangeToken}`,
+				[HOSTED_MCP_GATEWAY_KEY_HEADER]: gatewayConfig.localGatewayKey,
+			},
+		});
+
+	expect((await auth(request())).status).toBe(200);
+	const started = Date.now();
+	vi.useFakeTimers({ toFake: ["Date"] });
+
+	try {
+		vi.setSystemTime(started + 61_000);
+		expect((await auth(request())).status).toBe(401);
+		expect(await revalidate?.()).not.toBeNull();
+		vi.setSystemTime(started + 301_000);
+		expect(await revalidate?.()).toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test.each(["initial", "revalidation"])(
+	"OAuth expiry crossing the awaited %s stored-grant lookup denies authority",
+	async (phase) => {
+		const verified = decodeJwt<JWTPayload>(await token());
+		const current = await principal();
+		let lookups = 0;
+		const clock = vi.spyOn(Date, "now");
+
+		try {
+			const handle = vi.fn(
+				async (_request: Request, _principal: typeof current, revalidate: RevalidateHostedPrincipal) =>
+					Response.json({ authorized: Boolean(await revalidate()) }),
+			);
+
+			const handler = createHostedVerifiedRequestHandler(
+				gatewayConfig,
+				async () => {
+					lookups++;
+
+					if (lookups === (phase === "initial" ? 1 : 2)) clock.mockReturnValue((verified.exp! + 1) * 1000);
+
+					return current;
+				},
+				handle,
+			);
+
+			const response = await handler(new Request(resource), verified);
+
+			if (phase === "initial") {
+				expect(response.status).toBe(403);
+				expect(handle).not.toHaveBeenCalled();
+			} else {
+				expect(await response.json()).toEqual({ authorized: false });
+			}
+		} finally {
+			clock.mockRestore();
+		}
+	},
+);

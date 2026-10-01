@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { createLocalJWKSet, generateKeyPair, jwtVerify, SignJWT } from "jose";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+import { roundTripMcpOAuthQuery } from "../../../../web/src/lib/mcp-oauth-query.fixture";
 
 vi.mock("@server/db", async () => {
 	const databaseUrl = process.env.HOSTED_OAUTH_TEST_DATABASE_URL;
@@ -441,6 +442,18 @@ test("owner selection survives real consent, code exchange, refresh and stored a
 		mcp_grant: grant?.id,
 		sid: fixture.session.id,
 	});
+});
+
+test("real provider signatures survive router entry, login, legal, and onboarding continuations", async () => {
+	const flow = await beginFlow();
+	expect(new URLSearchParams(flow.oauth_query).getAll("ba_param").length).toBeGreaterThan(1);
+
+	for (const oauth_query of await roundTripMcpOAuthQuery(flow.oauth_query)) {
+		expect(oauth_query).toBe(flow.oauth_query);
+		const prepared = await ownerRequest("prepare", { oauth_query });
+		expect(prepared.status).toBe(200);
+		expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes });
+	}
 });
 
 test("the server-only flow verifier and raw JWT endpoint are unavailable over HTTP", async () => {

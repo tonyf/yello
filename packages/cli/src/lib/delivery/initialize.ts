@@ -14,7 +14,7 @@ export type CoordinatorOptions = {
 	chatId: string;
 	contextKey: string;
 	api: DeliveryApi;
-	adapter: NativeAdapter;
+	adapter?: NativeAdapter;
 	commandPrefix: string;
 	assertCurrent(): void;
 	/** Check admission before claiming; a successful claim must survive later preference changes. */

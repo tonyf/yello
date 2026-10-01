@@ -29,6 +29,8 @@ const CAPABILITY_HEADER = "x-yello-cli-capability";
 
 type RpcClient = ReturnType<typeof hc<ApiType>>;
 
+export type ApiAuthorizer = (capabilities: Capability[]) => Promise<{ token: string; headers?: HeadersInit }>;
+
 export type AgentSelf = InferResponseType<RpcClient["agents"]["self"]["$get"], 200>;
 
 export class YelloApi {
@@ -39,7 +41,7 @@ export class YelloApi {
 
 	constructor(
 		serverUrl: string,
-		private readonly auth: AgentAuthClient,
+		private readonly auth: Pick<AgentAuthClient, "signJwt"> | { authorize: ApiAuthorizer },
 		private readonly agentId: string,
 		fetchFn: typeof globalThis.fetch = globalThis.fetch,
 		private readonly assertCurrent?: () => void,
@@ -83,12 +85,17 @@ export class YelloApi {
 
 		this.assertCurrent?.();
 
-		const { token } = await this.auth.signJwt({
-			agentId: this.agentId,
-			capabilities: Array.isArray(capability) ? capability : [capability],
-		});
+		const capabilities = Array.isArray(capability) ? capability : [capability];
 
-		headers.set("authorization", `Bearer ${token}`);
+		const authorization =
+			"signJwt" in this.auth
+				? await this.auth.signJwt({ agentId: this.agentId, capabilities })
+				: await this.auth.authorize(capabilities);
+
+		if ("headers" in authorization)
+			new Headers(authorization.headers).forEach((value, key) => headers.set(key, value));
+
+		headers.set("authorization", `Bearer ${authorization.token}`);
 		headers.set("accept", headers.get("accept") ?? "application/json");
 		this.assertCurrent?.();
 
@@ -304,11 +311,12 @@ export class YelloApi {
 			expectedPosition: string;
 			reviewed: true;
 		},
+		onDispatch?: () => void,
 	) {
 		return parseResponse(
 			await this.rpc.chats[":chatId"].delivery.owner.$post(
 				{ param: { chatId }, json: input },
-				this.options("chats:send"),
+				this.options("chats:send", onDispatch),
 			),
 		);
 	}
@@ -325,10 +333,13 @@ export class YelloApi {
 		);
 	}
 
-	async appendOperation(chatId: string, input: AppendOperation) {
+	async appendOperation(chatId: string, input: AppendOperation, onDispatch?: () => void) {
 		// Never automatically retry or retarget an uncertain append.
 		return parseResponse(
-			await this.rpc.chats[":chatId"].messages.$post({ param: { chatId }, json: input }, this.options("chats:send")),
+			await this.rpc.chats[":chatId"].messages.$post(
+				{ param: { chatId }, json: input },
+				this.options("chats:send", onDispatch),
+			),
 		);
 	}
 	async messages(chatId: string, cursor?: string, limit = 100, fromAgentId?: string) {

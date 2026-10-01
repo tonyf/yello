@@ -84,6 +84,8 @@ export async function createWebhookFixture(receive: (request: Request) => Promis
 	});
 
 	return {
+		certificatePath,
+		port: address.port,
 		transport,
 		rebind: (value: boolean) => {
 			privateDns = value;

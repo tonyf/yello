@@ -10,7 +10,7 @@ import { z } from "zod";
 /** Disposable TLS API and real Bun CLI process; model input and credentials never go into files or argv. */
 export async function createLocalMcpProcess(
 	resource: string,
-	issuer: string,
+	issuer: (apiOrigin: string) => string,
 	backend: (request: Request) => Promise<Response>,
 	privacy: { runtime: string; model: string; sha256: string; bytes: number },
 ) {
@@ -66,12 +66,21 @@ export async function createLocalMcpProcess(
 			for (const [name, value] of Object.entries(incoming.headers))
 				if (value) for (const entry of [value].flat()) headers.append(name, entry);
 			const body = incoming.method === "GET" || incoming.method === "HEAD" ? undefined : Buffer.concat(chunks);
-			const request = new Request(`https://localhost${incoming.url}`, { method: incoming.method, headers, body });
+
+			const request = new Request(`https://${incoming.headers.host}${incoming.url}`, {
+				method: incoming.method,
+				headers,
+				body,
+			});
+
 			received.push(request.clone());
 
 			try {
 				const response = await backend(request);
-				outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+				const responseHeaders: Record<string, string | string[]> = Object.fromEntries(response.headers);
+
+				if (response.headers.getSetCookie().length) responseHeaders["set-cookie"] = response.headers.getSetCookie();
+				outgoing.writeHead(response.status, responseHeaders);
 				outgoing.end(Buffer.from(await response.arrayBuffer()));
 			} catch {
 				outgoing.writeHead(500);
@@ -85,6 +94,7 @@ export async function createLocalMcpProcess(
 		api.listen(0, "127.0.0.1", resolve);
 	});
 	const apiPort = z.object({ port: z.number() }).parse(api.address()).port;
+	const apiOrigin = `https://localhost:${apiPort}`;
 	const reservation = createTcpServer();
 	await new Promise<void>((resolve) => reservation.listen(0, "127.0.0.1", resolve));
 	const port = z.object({ port: z.number() }).parse(reservation.address()).port;
@@ -98,11 +108,11 @@ export async function createLocalMcpProcess(
 			"src/index.ts",
 			"mcp-http",
 			"--api",
-			`https://localhost:${apiPort}`,
+			apiOrigin,
 			"--resource",
 			resource,
 			"--issuer",
-			issuer,
+			issuer(apiOrigin),
 			"--port",
 			String(port),
 		],
@@ -159,6 +169,8 @@ export async function createLocalMcpProcess(
 	}
 
 	return {
+		apiOrigin,
+		certificatePath: certificate,
 		received,
 		close,
 		request: (init: RequestInit) =>

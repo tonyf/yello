@@ -11,6 +11,15 @@ export type ServerInstance = {
 	process: ManagedProcess;
 };
 
+export type HostedServerFixture = {
+	authOrigin: string;
+	webOrigin: string;
+	resource: string;
+	certificatePath: string;
+	callbackPort: number;
+	callbackCertificatePath: string;
+};
+
 async function waitForServer(origin: string, child: ManagedProcess, timeoutMs: number): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	let lastError: unknown;
@@ -42,6 +51,7 @@ export async function startServer(input: {
 	s2Basin: string;
 	dotenvPath: string;
 	betterAuthSecret?: string;
+	hosted?: HostedServerFixture;
 }): Promise<ServerInstance> {
 	const port = allocateLoopbackPort();
 	const origin = `http://127.0.0.1:${port}`;
@@ -53,7 +63,15 @@ export async function startServer(input: {
 
 	const child = new ManagedProcess({
 		name: "Yello server",
-		command: [process.execPath, "--no-env-file", "run", "src/server.ts"],
+		command: [
+			process.execPath,
+			"--no-env-file",
+			"run",
+			...(input.hosted
+				? ["--preload", join(input.repositoryRoot, "packages/cli/e2e/support/hosted-webhook.preload.ts")]
+				: []),
+			"src/server.ts",
+		],
 		cwd: join(input.repositoryRoot, "packages", "server"),
 		env: {
 			...basicProcessEnvironment(),
@@ -64,8 +82,17 @@ export async function startServer(input: {
 			PORT: String(port),
 			DATABASE_URL: input.databaseUrl,
 			REDIS_URL: input.redisUrl,
-			BETTER_AUTH_URL: origin,
-			WEB_URL: origin,
+			BETTER_AUTH_URL: input.hosted?.authOrigin ?? origin,
+			WEB_URL: input.hosted?.webOrigin ?? origin,
+			...(input.hosted
+				? {
+						YELLO_MCP_RESOURCE_URL: input.hosted.resource,
+						YELLO_MCP_WEBHOOK_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
+						NODE_EXTRA_CA_CERTS: input.hosted.certificatePath,
+						YELLO_E2E_HOSTED_CALLBACK_PORT: String(input.hosted.callbackPort),
+						YELLO_E2E_HOSTED_CALLBACK_CA: input.hosted.callbackCertificatePath,
+					}
+				: {}),
 			BETTER_AUTH_SECRET: betterAuthSecret,
 			S2_BASIN: input.s2Basin,
 			S2_BASIN_ENDPOINT: input.s2Origin,

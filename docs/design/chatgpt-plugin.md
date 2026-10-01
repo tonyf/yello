@@ -1,6 +1,6 @@
 # Yello ChatGPT plugin
 
-Status: draft implementation, 2026-09-30. No release, installation into Tony's
+Status: draft implementation with source acceptance verified, 2026-10-01 UTC. No release, installation into Tony's
 account, hosted deployment, or plugin publication is part of this change.
 
 The work starts from `main` at `860e86a2` and incorporates the native MCP work in
@@ -935,3 +935,51 @@ passed; CI found a test-header TypeScript inference error, corrected with typed
 Headers. Both server and web type checks pass after the corrections.
 
 Source: [TanStack URL rewrites](https://tanstack.com/router/latest/docs/guide/url-rewrites).
+
+## Full source acceptance
+
+Verified 2026-10-01 UTC: the complete disposable source fixture passes 79
+assertions. It runs the actual Bun server entrypoint, Better Auth/Agent Auth and
+seat-aware adapter, PostgreSQL 17, Redis, S2 storage, and a separate local MCP
+process using the existing pinned F16 model read-only. It exercises signed OAuth
+login/continuation, a fresh secure human session, explicit existing-runtime
+selection, S256 code exchange, resource-bound JWT use, and refresh narrowing.
+Local MCP advertises its 32 tools and Events catalog. The central endpoint's
+four content tools remain closed even with valid consent and full capabilities.
+
+A real email detection report is bound to the exact draft before native fenced
+message dispatch. The native API accepts it, applies default redaction, hashes
+the stored text, and signs the S2 message. History verifies the actual signature
+and stored content; an identical request ID appends only once. A native event
+rule, verified callback challenge, and actual background worker deliver an
+independently HMAC-verified advisory. Full event content is read through MCP.
+Neither callback acceptance nor the read changes native inbox owner, fence, or
+ACK. Refresh cannot regain omitted chat permissions; revocation rejects RPC and
+refresh and stops a newly queued event before its callback. The source process
+exits successfully on SIGTERM. All 39 native PostgreSQL gateway/tool cases also
+pass, including the existing real-model/TLS fixture after its helper changes.
+
+The test-only preload changes only the public-HTTPS transport's DNS/socket seam:
+it validates a public fixture address, connects to the disposable callback, and
+retains hostname and certificate verification. Auth, routing, grants, rules,
+storage, worker processing, and MCP dispatch use source code. This fixture does
+not verify public DNS, an operator's proxy/tunnel, or ChatGPT account installation.
+No TLS verification bypass or production test configuration was added.
+
+Run `bun run --cwd packages/cli test:e2e:hosted` with absolute
+`LOCAL_MCP_TEST_RUNTIME` and `LOCAL_MCP_TEST_MODEL` paths for the pinned F16 assets.
+An explicit run requires those assets; ordinary unit discovery skips this live
+fixture. An optional external `YELLO_E2E_DATABASE_URL` must name a fresh disposable
+database containing `yello_cli_e2e`; reusing encrypted signing records with a new
+fixture auth secret is unsupported. The dedicated hosted CI workflow builds the
+real Linux helper, verifies the pinned model download, and runs this same fixture
+with isolated PostgreSQL/Redis services and S2.
+
+Integration draft #290 at `06ea5f85` is cleared by fresh adversarial review and
+all four GitHub checks pass. The acceptance layer's draft review and hosted CI
+remain pending. All work remains draft-only: no merge, release, production
+migration, real credential provisioning, hosted deployment, or plugin publication.
+
+Sources: [Bun module mocks](https://bun.sh/docs/test/mocks),
+[Bun typed SQL arrays](https://bun.sh/reference/bun/TransactionSQL/array),
+and [MCP Events](https://developers.openai.com/plugins/build/mcp-events).

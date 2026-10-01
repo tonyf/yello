@@ -1,0 +1,87 @@
+name: Hosted MCP acceptance
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/setup-bun/**"
+      - ".github/actions/build-privacy/**"
+      - ".github/scripts/install-s2.sh"
+      - ".github/workflows/hosted-mcp.yml"
+      - ".bun-version"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "package.json"
+      - "patches/**"
+      - "packages/cli/**"
+      - "packages/privacy/**"
+      - "packages/server/**"
+      - "packages/postgres/**"
+      - "packages/redis/**"
+      - "packages/web/src/router.tsx"
+      - "packages/web/src/lib/mcp-oauth-query*"
+      - "packages/web/src/routes/mcp/**"
+      - "packages/web/src/lib/auth/**"
+      - "packages/web/src/components/auth/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosted-mcp-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: Hosted source OAuth and Events
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: yello_cli_e2e_hosted_acceptance
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d yello_cli_e2e_hosted_acceptance"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-bun
+        with:
+          ignore-scripts: "true"
+      - uses: ./.github/actions/build-privacy
+        with:
+          target: linux-x64-glibc
+      - name: Install S2 CLI 0.42.7
+        run: bash .github/scripts/install-s2.sh
+      - name: Download the pinned F16 model
+        run: |
+          bun -e '
+            import { PRIVACY_MODELS } from "./packages/cli/src/lib/privacy/manifest";
+            import { downloadVerified } from "./packages/cli/src/lib/privacy/download";
+            const model = PRIVACY_MODELS.f16;
+            await downloadVerified(model.url, "packages/cli/dist/privacy-model.gguf", model.sha256, model.bytes);
+          '
+      - name: Validate real source OAuth, local inference, stored messages, and Events
+        env:
+          YELLO_E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cli_e2e_hosted_acceptance
+          YELLO_E2E_REDIS_URL: redis://127.0.0.1:6379
+        run: |
+          export LOCAL_MCP_TEST_RUNTIME="$PWD/packages/cli/dist/privacy/linux-x64-glibc/yello-privacy"
+          export LOCAL_MCP_TEST_MODEL="$PWD/packages/cli/dist/privacy-model.gguf"
+          bun run --cwd packages/cli test:e2e:hosted

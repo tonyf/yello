@@ -1061,7 +1061,7 @@ test.skipIf(!process.env.LOCAL_MCP_TEST_RUNTIME || !process.env.LOCAL_MCP_TEST_M
 		const { createLocalMcpProcess } = await import("./local-mcp.fixture");
 		const gateway = createHostedAgentGateway({ issuer, resource, jwksUrl }, endpoint.dispatch);
 
-		const local = await createLocalMcpProcess(resource, issuer, gateway, {
+		const local = await createLocalMcpProcess(resource, () => issuer, gateway, {
 			runtime: process.env.LOCAL_MCP_TEST_RUNTIME ?? "",
 			model: process.env.LOCAL_MCP_TEST_MODEL ?? "",
 			sha256: "eb71312b6b9370d0fe582e576b840567bb06603c4de241c6d899205d1b04dc81",

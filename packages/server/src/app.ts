@@ -1,5 +1,8 @@
 import { sentry } from "@sentry/hono/bun";
 import api from "@server/api/index";
+import { auth } from "@server/features/auth/auth";
+import { hostedMcpConfig } from "@server/features/mcp/hosted-config";
+import { hostedRuntimeRoutes } from "@server/features/mcp/hosted-runtime";
 import { brandRoutes } from "@server/http/brand";
 import { docsRoutes } from "@server/http/docs";
 import { installerRoutes } from "@server/http/installers";
@@ -29,6 +32,10 @@ app.use("*", securityHeaders)
 	.use("/api/*", requestId({ headerName: "X-Request-Id" }))
 	.use("/api/*", apiTimeout)
 	.use("/api/*", apiBodyLimit)
+	.get("/.well-known/oauth-authorization-server/api/auth", (c) =>
+		hostedMcpConfig ? auth.handler(c.req.raw) : c.json({ error: "hosted_mcp_disabled" }, 404),
+	)
+	.route("/", hostedRuntimeRoutes)
 	.route("/", brandRoutes)
 	.route("/", systemRoutes)
 	.route("/", docsRoutes)

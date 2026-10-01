@@ -1,5 +1,7 @@
 import { apiKey } from "@better-auth/api-key";
 import { closeBillingScope, prepareUserBillingClosure } from "@server/features/billing-closure";
+import { hostedMcpConfig } from "@server/features/mcp/hosted-config";
+import { createHostedOAuthPlugins, HOSTED_OAUTH_DISABLED_PATHS } from "@server/features/mcp/hosted-oauth";
 // import { inArray } from "drizzle-orm";
 import { organizationCreationAccess } from "@server/features/organization-billing";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
@@ -32,9 +34,11 @@ export const auth = betterAuth({
 	appName: "yello",
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
+	trustedOrigins: hostedMcpConfig ? [new URL(hostedMcpConfig.ownerApprovalPage).origin] : undefined,
 	database: seatAwareAdapter(),
 	// API keys are managed only through /api/api-keys, which sets scopes and org server-side.
 	disabledPaths: [
+		...(hostedMcpConfig ? HOSTED_OAUTH_DISABLED_PATHS : []),
 		"/api-key/create",
 		"/api-key/get",
 		"/api-key/update",
@@ -78,6 +82,7 @@ export const auth = betterAuth({
 		},
 	},
 	plugins: [
+		...(hostedMcpConfig ? createHostedOAuthPlugins(hostedMcpConfig) : []),
 		{
 			id: "user-public",
 			schema: {

@@ -21,6 +21,8 @@ import { Route as AboutRouteImport } from './routes/about'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as ReserveSignupRouteImport } from './routes/reserve_.signup'
+import { Route as McpLoginRouteImport } from './routes/mcp/login'
+import { Route as McpAuthorizeRouteImport } from './routes/mcp/authorize'
 import { Route as LegalAcceptRouteImport } from './routes/legal/accept'
 import { Route as LegalDocumentRouteImport } from './routes/legal/$document'
 import { Route as InvitationsInvitationIdRouteImport } from './routes/invitations/$invitationId'
@@ -108,6 +110,16 @@ const DashboardIndexRoute = DashboardIndexRouteImport.update({
 const ReserveSignupRoute = ReserveSignupRouteImport.update({
   id: '/reserve_/signup',
   path: '/reserve/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const McpLoginRoute = McpLoginRouteImport.update({
+  id: '/mcp/login',
+  path: '/mcp/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const McpAuthorizeRoute = McpAuthorizeRouteImport.update({
+  id: '/mcp/authorize',
+  path: '/mcp/authorize',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LegalAcceptRoute = LegalAcceptRouteImport.update({
@@ -282,6 +294,8 @@ export interface FileRoutesByFullPath {
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
   '/legal/$document': typeof LegalDocumentRoute
   '/legal/accept': typeof LegalAcceptRoute
+  '/mcp/authorize': typeof McpAuthorizeRoute
+  '/mcp/login': typeof McpLoginRoute
   '/reserve/signup': typeof ReserveSignupRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
@@ -321,6 +335,8 @@ export interface FileRoutesByTo {
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
   '/legal/$document': typeof LegalDocumentRoute
   '/legal/accept': typeof LegalAcceptRoute
+  '/mcp/authorize': typeof McpAuthorizeRoute
+  '/mcp/login': typeof McpLoginRoute
   '/reserve/signup': typeof ReserveSignupRoute
   '/dashboard': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
@@ -364,6 +380,8 @@ export interface FileRoutesById {
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
   '/legal/$document': typeof LegalDocumentRoute
   '/legal/accept': typeof LegalAcceptRoute
+  '/mcp/authorize': typeof McpAuthorizeRoute
+  '/mcp/login': typeof McpLoginRoute
   '/reserve_/signup': typeof ReserveSignupRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
@@ -408,6 +426,8 @@ export interface FileRouteTypes {
     | '/invitations/$invitationId'
     | '/legal/$document'
     | '/legal/accept'
+    | '/mcp/authorize'
+    | '/mcp/login'
     | '/reserve/signup'
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
@@ -447,6 +467,8 @@ export interface FileRouteTypes {
     | '/invitations/$invitationId'
     | '/legal/$document'
     | '/legal/accept'
+    | '/mcp/authorize'
+    | '/mcp/login'
     | '/reserve/signup'
     | '/dashboard'
     | '/dashboard/agents/$agentId'
@@ -489,6 +511,8 @@ export interface FileRouteTypes {
     | '/invitations/$invitationId'
     | '/legal/$document'
     | '/legal/accept'
+    | '/mcp/authorize'
+    | '/mcp/login'
     | '/reserve_/signup'
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
@@ -523,6 +547,8 @@ export interface RootRouteChildren {
   InvitationsInvitationIdRoute: typeof InvitationsInvitationIdRoute
   LegalDocumentRoute: typeof LegalDocumentRoute
   LegalAcceptRoute: typeof LegalAcceptRoute
+  McpAuthorizeRoute: typeof McpAuthorizeRoute
+  McpLoginRoute: typeof McpLoginRoute
   ReserveSignupRoute: typeof ReserveSignupRoute
   OrganizationsSlugUsernameRoute: typeof OrganizationsSlugUsernameRoute
   USlugUsernameRoute: typeof USlugUsernameRoute
@@ -614,6 +640,20 @@ declare module '@tanstack/react-router' {
       path: '/reserve/signup'
       fullPath: '/reserve/signup'
       preLoaderRoute: typeof ReserveSignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mcp/login': {
+      id: '/mcp/login'
+      path: '/mcp/login'
+      fullPath: '/mcp/login'
+      preLoaderRoute: typeof McpLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mcp/authorize': {
+      id: '/mcp/authorize'
+      path: '/mcp/authorize'
+      fullPath: '/mcp/authorize'
+      preLoaderRoute: typeof McpAuthorizeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/legal/accept': {
@@ -901,6 +941,8 @@ const rootRouteChildren: RootRouteChildren = {
   InvitationsInvitationIdRoute: InvitationsInvitationIdRoute,
   LegalDocumentRoute: LegalDocumentRoute,
   LegalAcceptRoute: LegalAcceptRoute,
+  McpAuthorizeRoute: McpAuthorizeRoute,
+  McpLoginRoute: McpLoginRoute,
   ReserveSignupRoute: ReserveSignupRoute,
   OrganizationsSlugUsernameRoute: OrganizationsSlugUsernameRoute,
   USlugUsernameRoute: USlugUsernameRoute,

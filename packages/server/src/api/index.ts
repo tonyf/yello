@@ -1,6 +1,7 @@
 import { type AuthType, setupAuth } from "@server/features/auth";
 import { handleAuthRequest } from "@server/features/auth/auth-handler";
 import { requireLegalAcceptance } from "@server/features/auth/legal-middleware";
+import { hostedOwnerApi } from "@server/features/mcp/hosted-owner-api";
 import { openApiHandler } from "@server/openapi";
 import { Hono } from "hono";
 import { activity } from "./activity";
@@ -31,6 +32,7 @@ export const authenticatedApi = new Hono<{ Variables: AuthType }>({ strict: fals
 	.route("/billing", billing)
 	.route("/analytics", analytics)
 	.use("*", requireLegalAcceptance)
+	.route("/mcp/owner", hostedOwnerApi)
 	.route("/media", media)
 	.route("/activity", activity)
 	.route("/setup", setup)

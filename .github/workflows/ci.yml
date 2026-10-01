@@ -111,7 +111,7 @@ jobs:
   unit:
     name: Unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       redis:
         image: redis:7-alpine

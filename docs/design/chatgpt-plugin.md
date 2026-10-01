@@ -850,6 +850,64 @@ owner/fence/ACK state and the real CLI/model/TLS content check. Full server now
 passes 1,039 tests plus four routing cases; type checks and lint pass. Fresh
 review and CI follow the corrected draft head.
 
+Adversarial review cleared corrected head `806e828b`. All four main GitHub
+checks pass, including the full unit run. Seven native privacy platform checks
+pass; Windows x64 timed out during the disposable model setup at its existing
+180-second hook limit. The original failure log is retained and only that job
+has been retried; no assertion or model-load deadline was weakened.
+
+## Production composition and owner consent
+
+The next draft layer connects the reviewed factories to the source server under
+explicit `YELLO_MCP_RESOURCE_URL` opt-in. Enabling it requires canonical HTTPS
+resource/auth/web URLs and an explicit webhook encryption key. It registers the
+provider plugins, RFC issuer discovery before SPA routing, protected-resource
+metadata, authenticated MCP, the scoped native gateway, and human-only owner
+routes. Authentication initializes before the listener and Events worker start;
+shutdown drains the listener and stops the worker and MCP transport. Importing
+the runtime does not start a worker. Disabled installations retain native auth.
+
+The owner page verifies the signed request before loading the existing agent
+inventory. It requires an explicit active runtime choice and permits narrowing
+every requested scope. It displays the verified client/resource and signed-in
+owner, keeps owner/query state separate, blocks simultaneous decisions, and
+cancels pending requests when the flow is removed. A lost decision response
+requires checking the client before restarting; it cannot retry or retarget the
+uncertain approval. No account, agent runtime, tunnel, or credential is created.
+The page uses shared shadcn primitives and theme tokens.
+
+The provider's login page routes through `/mcp/login`, which preserves the raw
+signed query in the existing sign-in continuation and requires fresh sign-in.
+This avoids losing the request on the normal sign-in page and preserves provider
+`prompt=login` and authentication-age checks. Login then resumes the protected
+owner page through the existing legal and profile-onboarding guards.
+
+Verified 2026-10-01: the actual Bun source entrypoint starts with the real provider,
+native Agent Auth, and seat-aware adapter against disposable PostgreSQL. Both
+discovery endpoints advertise the exact configured resource, issuer, JWKS, PKCE,
+and scopes; SIGTERM completes a clean shutdown. Four runtime routing/lifecycle
+cases and nine configuration cases pass. Twelve consent DOM cases pass, covering
+the raw signed query, narrowing, disabled runtime, loading/error/empty states,
+uncertainty, duplicate submission, and cancellation. Browser inspection at desktop
+and 375-pixel widths verifies layout, keyboard controls, approval, denial, and
+retry states using synthetic fixtures. Full server passes 1,052 cases with 91
+explicit gates plus four routing cases; full web passes 704 cases. The added
+login continuation and existing reauthentication cases pass together with the
+consent suite (16 cases). Type checks, lint, formatting, and web build are checked
+before draft publication. Real source OAuth-to-local-MCP message sending and integrated Events
+acceptance remain the next validation layer. Deployed configuration has not been
+changed; no production migration, provisioning, merge, release,
+deployment, or plugin publication is authorized or performed.
+
+The unit job limit increases from 15 to 25 minutes. Earlier measured runs spent
+about 8.5 minutes in CLI tests and three minutes in server tests, then reached
+passing web cases before cancellation at 15 minutes. The change permits the
+existing complete suites to finish without removing checks.
+
+Sources: [Better Auth OAuth provider](https://better-auth.com/docs/plugins/oauth-provider),
+[shadcn Radio Group](https://ui.shadcn.com/docs/components/radix/radio-group),
+and [shadcn Field](https://ui.shadcn.com/docs/components/radix/field).
+
 Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization),
 [MCP security](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices),
 and [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events).

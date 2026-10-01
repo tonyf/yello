@@ -788,8 +788,58 @@ absolute network deadline after key preparation, rejects another rotation until
 the previous key's grace period ends, and acquires parent locks before child
 locks. Revoked authority expires the subscription when dispatch revalidates it;
 enqueue can still stage journal records before that dispatch discovers revocation.
-The original published webhook head passed all four GitHub checks; the revised
-head awaits fresh adversarial review and CI.
+The original published webhook head passed all four GitHub checks. Fresh
+adversarial review cleared revised head `8a336020`. Its quality/build and live
+E2E checks passed; unit CI reached passing web tests after CLI and server suites
+passed, then was canceled at the job's fifteen-minute deadline. The next
+integration layer will increase that deadline based on the measured runtime.
 
 Sources: [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)
 and [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/tree/main/libraries/javascript).
+
+## Local HTTP MCP and native API gateway
+
+The selected privacy boundary is implemented in `yello mcp-http`: the MCP host
+runs the existing local detector, and the native API validates the exact report,
+hashes content, applies rules, and enforces sharing. The central API-hosted MCP's
+four content tools remain unconditionally closed. The local endpoint exposes
+the shared 31 tools plus exact reviewed delivery recovery and forwards Events
+through the authenticated backend. Native inbox claim and acknowledgement stay
+excluded.
+
+Operators supply canonical HTTPS API, resource, and issuer URLs. The process
+binds only to loopback and requires a future trusted HTTPS proxy for the resource
+URL; it creates no tunnel or credential. The API gateway validates tokens for
+that same resource audience, retains the owner-selected grant/profile/runtime,
+and revalidates current consent and native capabilities. Native requests and
+forwarded RPC carry an explicit scope ceiling. The CLI holds each OAuth token
+only for its exchange, cannot accept model-selected identity or PII reports, and
+rejects changed bindings, redirects, excessive bodies, and hostile Hosts or
+Origins.
+
+Content is detected and digest/span validated before any content API dispatch.
+Message sends reuse the native writer CAS, fences, operation positions, dedup,
+and uncertainty handling. Cached coordinators resolve the current exchange's
+API/token on every dispatch. Lost responses retain the original chat/request
+receipt and freeze sends until recovery reviews the exact owner and tail. Writer
+claim effects begin at network dispatch, distinguish definitive rejection, and
+retain a safe receipt without fencing credentials. Cancellation and detector
+failure cannot append content or advance an inbox receipt.
+
+Verified 2026-10-01 at 00:02 UTC: 142 affected CLI/MCP/native-delivery tests pass
+with 794 assertions; full server passes 1,037 tests with 91 explicit gates plus
+four routing tests. All 36 native PostgreSQL hosted-tool/gateway tests pass,
+including an actual local CLI process, the existing cached model, ephemeral TLS,
+exact email-span report acceptance, native swarm writes, and revocation. Native
+live E2E passes 809 assertions. CLI/server type checks and lint are checked before
+publication. These fixtures use disposable local credentials; the existing
+model is read-only and owner privacy configuration is unchanged.
+
+Production auth/routes/worker wiring, owner UI, full OAuth message-send and Events
+acceptance, fresh adversarial review, and GitHub CI remain to be completed. No
+production migration, credential provisioning, merge, release, or deployment is
+authorized or performed.
+
+Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization),
+[MCP security](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices),
+and [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events).

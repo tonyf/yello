@@ -4,8 +4,8 @@ import { Hono } from "hono";
 import { hc } from "hono/client";
 
 /** In-process domain dispatch only. Caller headers never establish or widen this agent context. */
-export function createHostedAgentApi(auth: AgentAuthType, signal: AbortSignal, onDispatch: () => void) {
-	const app = new Hono<{ Variables: AgentAuthType }>({ strict: false })
+export function createHostedAgentApp(auth: AgentAuthType) {
+	return new Hono<{ Variables: AgentAuthType }>({ strict: false })
 		.use("*", async (c, next) => {
 			c.set("user", auth.user);
 			c.set("agent", auth.agent);
@@ -14,6 +14,10 @@ export function createHostedAgentApi(auth: AgentAuthType, signal: AbortSignal, o
 			await next();
 		})
 		.route("/", authenticatedApi);
+}
+
+export function createHostedAgentApi(auth: AgentAuthType, signal: AbortSignal, onDispatch: () => void) {
+	const app = createHostedAgentApp(auth);
 
 	return hc<typeof app>("https://hosted-api.internal", {
 		fetch: (input: RequestInfo | URL, init?: RequestInit) => {

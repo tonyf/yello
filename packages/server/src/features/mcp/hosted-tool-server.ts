@@ -144,5 +144,5 @@ export function createHostedMcpTools(config: {
 	const transport = createHostedToolTransport(events);
 	const handle = createHostedResourceHandler(config, resolveHostedAgentPrincipal, transport.fetch);
 
-	return { fetch: handle, close: transport.close, events };
+	return { fetch: handle, dispatch: transport.fetch, close: transport.close, events };
 }

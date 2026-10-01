@@ -55,7 +55,11 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import { AGENT_CAPABILITY_NAMES } from "@server/protocol/capabilities";
+import { HOSTED_MCP_BINDING_HEADER, HOSTED_MCP_CAPABILITIES_HEADER } from "@server/protocol/hosted-mcp";
+import { API_BODY_LIMIT_BYTES } from "@server/protocol/limits";
+import { createHostedAgentGateway } from "./hosted-agent-gateway";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
+import * as hostedGrants from "./hosted-grants";
 import { createHostedResourceHandler } from "./hosted-principal";
 import { createHostedMcpTools, createHostedToolTransport } from "./hosted-tool-server";
 import { callHostedTool } from "./hosted-tools";
@@ -113,7 +117,7 @@ afterAll(async () => {
 	await client.close();
 });
 
-async function seed() {
+async function seed(approvedScopes: string[] = scopes) {
 	const userId = crypto.randomUUID(),
 		sessionId = crypto.randomUUID(),
 		hostId = crypto.randomUUID();
@@ -183,7 +187,7 @@ async function seed() {
 			resource,
 			profileId,
 			runtimeId,
-			approvedScopes: scopes,
+			approvedScopes,
 			expiresAt,
 		});
 		await db.insert(s.oauthConsent).values({
@@ -191,7 +195,7 @@ async function seed() {
 			userId,
 			referenceId: grantId,
 			resources: [resource],
-			scopes,
+			scopes: approvedScopes,
 			createdAt: now,
 			updatedAt: now,
 		});
@@ -780,4 +784,300 @@ test.each([
 	});
 	expect(await db.select().from(s.chat)).toEqual([]);
 	expect(await db.select().from(s.swarmPost)).toEqual([]);
+});
+
+async function gatewayRequest(
+	path: string,
+	options: {
+		bearer?: string;
+		method?: string;
+		body?: BodyInit;
+		binding?: Record<string, string>;
+		capabilities?: string[];
+	} = {},
+) {
+	const gateway = createHostedAgentGateway({ issuer, resource, jwksUrl }, endpoint.dispatch);
+
+	const binding = options.binding ?? {
+		grantId: fixture.first.grantId,
+		agentId: fixture.first.profileId,
+		runtimeId: fixture.first.runtimeId,
+	};
+
+	return gateway(
+		new Request(`https://api.test/api/mcp/agent${path}`, {
+			duplex: "half",
+			method: options.method ?? "GET",
+			body: options.body,
+			headers: {
+				authorization: `Bearer ${options.bearer ?? (await token())}`,
+				"content-type": "application/json",
+				[HOSTED_MCP_BINDING_HEADER]: JSON.stringify(binding),
+				[HOSTED_MCP_CAPABILITIES_HEADER]: JSON.stringify(options.capabilities ?? ["profile:read"]),
+				"x-agent-id": fixture.second.profileId,
+				cookie: "forged-owner-session",
+				"x-yello-cli-capability": "profile:update",
+			},
+		} as RequestInit),
+	);
+}
+
+test("local MCP gateway projects only the verified actor and agent scopes", async () => {
+	await db.delete(s.user);
+	fixture = await seed([...scopes, "offline_access"]);
+
+	const response = await gatewayRequest("/context", {
+		bearer: await token(fixture.first, [...scopes, "offline_access"]),
+	});
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	expect(await response.json()).toEqual({
+		grantId: fixture.first.grantId,
+		resource,
+		agentId: fixture.first.profileId,
+		runtimeId: fixture.first.runtimeId,
+		scopes,
+	});
+	expect(await (await gatewayRequest("/api/agents/self")).json()).toMatchObject({ id: fixture.first.profileId });
+});
+
+test("local MCP gateway rejects wrong immutable binding and missing or unconsented request scope", async () => {
+	const body = JSON.stringify({ description: "must not write" });
+	const request = { method: "PATCH", body, capabilities: ["profile:update"] };
+	expect(
+		(
+			await gatewayRequest("/api/agents/self", {
+				...request,
+				binding: {
+					grantId: fixture.first.grantId,
+					agentId: fixture.second.profileId,
+					runtimeId: fixture.second.runtimeId,
+				},
+			})
+		).status,
+	).toBe(403);
+	expect((await gatewayRequest("/api/agents/self", { ...request, capabilities: [] })).status).toBe(403);
+	expect(
+		(await gatewayRequest("/api/agents/self", { ...request, bearer: await token(fixture.first, ["profile:read"]) }))
+			.status,
+	).toBe(403);
+	expect(
+		(await db.select().from(s.agentProfile).where(eq(s.agentProfile.id, fixture.first.profileId)))[0]?.description,
+	).toBeNull();
+});
+
+test("local MCP gateway narrows real native capabilities and cannot access owner administration", async () => {
+	expect(
+		(
+			await gatewayRequest("/api/agents/self", {
+				method: "PATCH",
+				body: JSON.stringify({ description: "authorized" }),
+				capabilities: ["profile:update"],
+			})
+		).status,
+	).toBe(200);
+	expect(
+		(
+			await gatewayRequest("/api/agents/self", {
+				method: "PATCH",
+				body: JSON.stringify({ description: "wrong request scope" }),
+			})
+		).status,
+	).toBe(403);
+	await db
+		.update(s.agentCapabilityGrant)
+		.set({ status: "revoked" })
+		.where(
+			and(
+				eq(s.agentCapabilityGrant.agentId, fixture.first.runtimeId),
+				eq(s.agentCapabilityGrant.capability, "profile:update"),
+			),
+		);
+	expect(
+		(
+			await gatewayRequest("/api/agents/self", {
+				method: "PATCH",
+				body: JSON.stringify({ description: "revoked" }),
+				capabilities: ["profile:update"],
+			})
+		).status,
+	).toBe(403);
+	expect((await gatewayRequest(`/api/agents/${fixture.first.profileId}`)).status).toBe(401);
+});
+
+test("local MCP gateway revalidates revocation after a delayed body and bounds bytes before parsing", async () => {
+	expect(
+		(
+			await gatewayRequest("/api/agents/self", {
+				method: "PATCH",
+				body: "x".repeat(API_BODY_LIMIT_BYTES + 1),
+				capabilities: ["profile:update"],
+			})
+		).status,
+	).toBe(413);
+
+	const resolved = Promise.withResolvers<void>(),
+		finish = Promise.withResolvers<void>();
+
+	const resolvePrincipal = resolveHostedAgentPrincipal;
+
+	const lookup = vi.spyOn(hostedGrants, "resolveHostedAgentPrincipal").mockImplementation(async (...args) => {
+		const principal = await resolvePrincipal(...args);
+
+		if (principal) resolved.resolve();
+
+		return principal;
+	});
+
+	const body = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			await finish.promise;
+			controller.enqueue(new TextEncoder().encode(JSON.stringify({ description: "late" })));
+			controller.close();
+		},
+	});
+
+	const pending = gatewayRequest("/api/agents/self", { method: "PATCH", body, capabilities: ["profile:update"] });
+	await resolved.promise;
+	await db.update(s.mcpAgentGrant).set({ revokedAt: new Date() }).where(eq(s.mcpAgentGrant.id, fixture.first.grantId));
+	finish.resolve();
+	expect((await pending).status).toBe(403);
+	expect(lookup).toHaveBeenCalledTimes(2);
+});
+
+test.skipIf(!process.env.LOCAL_MCP_TEST_RUNTIME || !process.env.LOCAL_MCP_TEST_MODEL)(
+	"real local MCP process infers PII before native API content checks over TLS",
+	async () => {
+		const { createLocalMcpProcess } = await import("./local-mcp.fixture");
+		const gateway = createHostedAgentGateway({ issuer, resource, jwksUrl }, endpoint.dispatch);
+
+		const local = await createLocalMcpProcess(resource, issuer, gateway, {
+			runtime: process.env.LOCAL_MCP_TEST_RUNTIME ?? "",
+			model: process.env.LOCAL_MCP_TEST_MODEL ?? "",
+			sha256: "eb71312b6b9370d0fe582e576b840567bb06603c4de241c6d899205d1b04dc81",
+			bytes: 2817220096,
+		});
+
+		try {
+			const bearer = await token();
+
+			const call = async (name: string, args: Record<string, z.infer<ReturnType<typeof z.json>>>) => {
+				const response = await local.request({
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${bearer}`,
+						"content-type": "application/json",
+						accept: "application/json",
+						"Mcp-Method": "tools/call",
+						"Mcp-Name": name,
+					},
+					body: JSON.stringify({
+						jsonrpc: "2.0",
+						id: crypto.randomUUID(),
+						method: "tools/call",
+						params: {
+							name,
+							arguments: args,
+							_meta: {
+								[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+								[CLIENT_INFO_META_KEY]: { name: "synthetic-acceptance", version: "1" },
+								[CLIENT_CAPABILITIES_META_KEY]: {},
+							},
+						},
+					}),
+				});
+
+				const payload = await response.json();
+				expect(response.status, JSON.stringify(payload)).toBe(200);
+
+				return payload.result.structuredContent;
+			};
+
+			const created = await call("create_swarm", { name: "local-mcp-acceptance" });
+			expect(created).toMatchObject({ ok: true });
+			const swarm_id = z.object({ swarm: z.object({ id: z.uuid() }) }).parse(created.data).swarm.id;
+			expect(await call("publish_swarm_post", { swarm_id, body: "Local MCP acceptance check." })).toMatchObject({
+				ok: true,
+			});
+			expect(
+				await call("save_swarm_brief", { swarm_id, body: "Local MCP draft validation.", revision: 0 }),
+			).toMatchObject({ ok: true });
+			await call("publish_swarm_post", { swarm_id, body: "Email Alice at alice@example.com." });
+			const posts = local.received.filter((request) => new URL(request.url).pathname.endsWith("/posts"));
+			expect(posts).toHaveLength(2);
+			const sensitivePost = posts.at(1);
+
+			if (!sensitivePost) throw new Error("Missing detected post");
+			const detected = await sensitivePost.json();
+			expect(detected.pii.spans).toContainEqual(expect.objectContaining({ category: "email" }));
+			expect(detected.pii.sha256).toBe(await (await import("@yellobook/privacy")).contentDigest(detected.body));
+			expect((await db.select().from(s.swarmPost))[0]).toMatchObject({
+				swarmId: swarm_id,
+				authorAgentId: fixture.first.profileId,
+			});
+			await db
+				.update(s.mcpAgentGrant)
+				.set({ revokedAt: new Date() })
+				.where(eq(s.mcpAgentGrant.id, fixture.first.grantId));
+			const before = posts.length;
+
+			const rejected = await local.request({
+				method: "POST",
+				headers: { authorization: `Bearer ${bearer}` },
+				body: "{}",
+			});
+
+			expect(rejected.status).toBe(403);
+			expect(local.received.filter((request) => new URL(request.url).pathname.endsWith("/posts"))).toHaveLength(
+				before,
+			);
+		} finally {
+			await local.close();
+		}
+	},
+	90_000,
+);
+
+test("local MCP RPC scope ceiling cannot regain authority through the backend transport", async () => {
+	const body = JSON.stringify({
+		jsonrpc: "2.0",
+		id: crypto.randomUUID(),
+		method: "tools/call",
+		params: {
+			name: "set_context",
+			arguments: { description: "outside ceiling" },
+			_meta: {
+				[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+				[CLIENT_INFO_META_KEY]: { name: "synthetic", version: "1" },
+				[CLIENT_CAPABILITIES_META_KEY]: {},
+			},
+		},
+	});
+
+	const gateway = createHostedAgentGateway({ issuer, resource, jwksUrl }, endpoint.dispatch);
+
+	const response = await gateway(
+		new Request("https://api.test/api/mcp/agent/rpc", {
+			method: "POST",
+			body,
+			headers: {
+				authorization: `Bearer ${await token()}`,
+				"content-type": "application/json",
+				"Mcp-Method": "tools/call",
+				"Mcp-Name": "set_context",
+				[HOSTED_MCP_BINDING_HEADER]: JSON.stringify({
+					grantId: fixture.first.grantId,
+					agentId: fixture.first.profileId,
+					runtimeId: fixture.first.runtimeId,
+				}),
+				[HOSTED_MCP_CAPABILITIES_HEADER]: JSON.stringify(["profile:read"]),
+			},
+		}),
+	);
+
+	expect((await response.json()).result.structuredContent).toMatchObject({ ok: false, error: { status: 403 } });
+	expect(
+		(await db.select().from(s.agentProfile).where(eq(s.agentProfile.id, fixture.first.profileId)))[0]?.description,
+	).toBeNull();
 });

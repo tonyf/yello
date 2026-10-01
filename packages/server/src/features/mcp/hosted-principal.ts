@@ -1,6 +1,5 @@
 import { createMcpProtectedRequestHandler } from "@better-auth/mcp";
 import type { AgentAuthType } from "@server/features/auth/middleware";
-import { AGENT_CAPABILITY_NAMES } from "@server/protocol/capabilities";
 import type { JWTPayload } from "jose";
 import { z } from "zod";
 
@@ -25,7 +24,9 @@ export type HostedAgentPrincipal = {
 
 export type RevalidateHostedPrincipal = () => Promise<HostedAgentPrincipal | null>;
 
-export const HOSTED_MCP_SCOPES = [...AGENT_CAPABILITY_NAMES, "yello:events"] as const;
+export { HOSTED_MCP_SCOPES } from "@server/protocol/hosted-mcp";
+
+import { HOSTED_MCP_SCOPES } from "@server/protocol/hosted-mcp";
 
 export function createHostedResourceHandler(
 	config: { issuer: string; resource: string; jwksUrl: string },

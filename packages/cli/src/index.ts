@@ -12,6 +12,7 @@ import keysCommand from "@/commands/keys";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import mcpCommand from "@/commands/mcp";
+import mcpHttpCommand from "@/commands/mcp-http";
 import notificationsCommand from "@/commands/notifications";
 import onboardCommand from "@/commands/onboard";
 import privacyCommand from "@/commands/privacy";
@@ -40,6 +41,7 @@ import { CLI_VERSION } from "@/lib/version";
 
 const commands = {
 	mcp: mcpCommand,
+	"mcp-http": mcpHttpCommand,
 	hooks: hooksCommand,
 	delivery: deliveryCommand,
 	login: loginCommand,

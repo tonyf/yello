@@ -161,6 +161,7 @@ beforeAll(async () => {
 	const transport = createHostedToolTransport(service);
 	endpoint = {
 		fetch: createHostedResourceHandler({ issuer, resource, jwksUrl }, resolveHostedAgentPrincipal, transport.fetch),
+		dispatch: transport.fetch,
 		close: transport.close,
 		events: service,
 	};

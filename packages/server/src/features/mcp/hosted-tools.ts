@@ -1,28 +1,10 @@
-import { toolDescriptions, toolInputs, toolNames, type ToolArguments, type ToolName } from "@server/protocol/mcp-tools";
+import { hostedToolNames, isHostedTool, type HostedToolName } from "@server/protocol/hosted-mcp";
+import { toolDescriptions, toolInputs, type ToolArguments, type ToolName } from "@server/protocol/mcp-tools";
 import { z } from "zod";
 import { createHostedAgentApi } from "./hosted-api";
 import { requireHostedContentWrites, type HostedAgentPrincipal } from "./hosted-principal";
 
-const nativeOnly = [
-	"read_batch",
-	"acknowledge_batch",
-	"claim_event_inbox",
-	"configure_delivery",
-	"save_sharing_default",
-	"recover_delivery",
-	"setup_privacy",
-	"create_monitor_ticket",
-] as const;
-
-const nativeOnlySet = new Set<ToolName>(nativeOnly);
-
-type HostedToolName = Exclude<ToolName, (typeof nativeOnly)[number]>;
-
-function isHostedTool(name: ToolName): name is HostedToolName {
-	return !nativeOnlySet.has(name);
-}
-
-export const hostedToolNames = toolNames.filter(isHostedTool);
+export { hostedToolNames };
 
 export const hostedToolDescriptions = {
 	get_context:

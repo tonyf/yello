@@ -18,7 +18,12 @@ type Effect = {
 export class ToolEffects {
 	private readonly effects: Effect[] = [];
 
-	track<T>(kind: string, runtime: AgentRuntime, binding: ToolBinding, requested: T) {
+	track<T>(
+		kind: string,
+		runtime: Pick<AgentRuntime, "serverUrl"> & { agent: { id: string; handle?: string } },
+		binding: { context: Pick<ToolBinding["context"], "key"> },
+		requested: T,
+	) {
 		const effect: Effect = {
 			kind,
 			context_key: binding.context.key,
@@ -42,10 +47,10 @@ export class ToolEffects {
 		return {
 			dispatched,
 			committed,
-			remote: async <R>(run: (dispatch: () => void) => Promise<R>) => {
+			remote: async <R>(run: (dispatch: () => void) => Promise<R>, receipt?: (result: R) => ToolData) => {
 				try {
 					const result = await run(dispatched);
-					committed(result);
+					committed(receipt ? receipt(result) : result);
 
 					return result;
 				} catch (error) {

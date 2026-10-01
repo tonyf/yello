@@ -10,6 +10,25 @@ test -s "$plugin_dir/skills/yello-agent/SKILL.md"
 test -s "$plugin_dir/.claude-plugin/plugin.json"
 test -s "$plugin_dir/.codex-plugin/plugin.json"
 [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+if [[ -f "$plugin_dir/scripts/runtime" ]]; then
+  test -s "$plugin_dir/runtime/SHA256SUMS"
+  python3 - "$plugin_dir" <<'PYRUNTIME'
+import json, pathlib, re, sys
+plugin = pathlib.Path(sys.argv[1])
+version = json.loads((plugin / ".codex-plugin/plugin.json").read_text())["version"]
+entries = {}
+for line in (plugin / "runtime/SHA256SUMS").read_text().splitlines():
+    match = re.fullmatch(r"([0-9a-f]{64})\s+([^/\s]+)", line)
+    if not match or match[2] in entries:
+        raise SystemExit("Invalid or duplicate runtime checksum")
+    entries[match[2]] = match[1]
+for target in ("darwin-x64", "darwin-arm64", "linux-x64-glibc", "linux-arm64-glibc",
+               "linux-x64-musl", "linux-arm64-musl", "windows-x64", "windows-arm64"):
+    suffix = "zip" if target.startswith("windows-") else "tar.gz"
+    if f"yello-v{version}-{target}.{suffix}" not in entries:
+        raise SystemExit(f"Missing pinned runtime for {version} {target}")
+PYRUNTIME
+fi
 
 mirror_dir="$(mktemp -d)"
 trap 'rm -rf "$mirror_dir"' EXIT

@@ -49,6 +49,14 @@ class PublishingTests(unittest.TestCase):
         wrapper.parent.mkdir()
         wrapper.write_text("#!/bin/sh\nexit 0\n")
         wrapper.chmod(0o755)
+        (plugin / "scripts/runtime").write_text("#!/bin/sh\nexit 0\n")
+        (plugin / "runtime").mkdir()
+        checksums = plugin / "runtime/SHA256SUMS"
+        checksums.write_text("".join(
+            f"{'a' * 64}  yello-v0.2.0-{target}.{'zip' if target.startswith('windows-') else 'tar.gz'}\n"
+            for target in ["darwin-x64", "darwin-arm64", "linux-x64-glibc", "linux-arm64-glibc",
+                           "linux-x64-musl", "linux-arm64-musl", "windows-x64", "windows-arm64"]
+        ))
         skill.write_text("---\nname: yello-agent\n---\nFirst\n")
         reference = skill.parent / "references/identity.md"
         reference.parent.mkdir()
@@ -57,6 +65,15 @@ class PublishingTests(unittest.TestCase):
                               str(self.remote), "a" * 40)
         publish()
         first = run("git", "--git-dir", str(self.remote), "rev-parse", "main")
+        self.assertEqual(checksums.read_text().strip(), run("git", "--git-dir", str(self.remote),
+                         "show", "main:plugin/runtime/SHA256SUMS"))
+        pinned = checksums.read_text()
+        for invalid in [pinned.replace("0.2.0", "0.1.9"), pinned.splitlines()[0] + "\n", pinned + pinned]:
+            checksums.write_text(invalid)
+            with self.assertRaises(subprocess.CalledProcessError):
+                publish()
+            self.assertEqual(first, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
+        checksums.write_text(pinned)
         pi = json.loads(run("git", "--git-dir", str(self.remote), "show", "main:package.json"))["pi"]
         self.assertEqual(pi, {"extensions":["./plugin/extensions/yello.ts"], "skills":["./plugin/skills/yello-agent"]})
         for resource in pi["extensions"]:
@@ -90,7 +107,7 @@ class PublishingTests(unittest.TestCase):
 
     def test_release_versions_retry_and_main_preservation(self):
         for name in ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
-                     "packages/cli/skill/.codex-plugin/plugin.json"]:
+                     "packages/cli/skill/.codex-plugin/plugin.json", "packages/cli/plugin/plugin.json"]:
             path = self.work / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('{"name": "@yellobook/cli", "version": "0.2.0"}\n')
@@ -129,7 +146,7 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(source, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
         self.assertEqual(source, run("git", "rev-parse", "cli-v0.2.1^", cwd=self.work))
         for name in ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
-                     "packages/cli/skill/.codex-plugin/plugin.json"]:
+                     "packages/cli/skill/.codex-plugin/plugin.json", "packages/cli/plugin/plugin.json"]:
             self.assertEqual("0.2.1", json.loads(run("git", "show", f"cli-v0.2.1:{name}", cwd=self.work))["version"])
         self.assertIn('"version": "0.2.1"', run("git", "show", "cli-v0.2.1:bun.lock", cwd=self.work))
         run("git", "checkout", "--detach", source, cwd=self.work)
@@ -180,9 +197,16 @@ class PublishingTests(unittest.TestCase):
         prepare(native_source)
         self.assertEqual(native_source, run("git", "rev-parse", "cli-v0.2.4^", cwd=self.work))
 
+        run("git", "checkout", "main", cwd=self.work)
+        portable = self.work / "packages/cli/plugin/mcp.json"
+        portable.write_text('{"mcpServers": {}}\n')
+        portable_source = self.commit()
+        prepare(portable_source)
+        self.assertEqual(portable_source, run("git", "rev-parse", "cli-v0.2.5^", cwd=self.work))
+
     def test_release_rejects_either_host_version_mismatch(self):
         paths = ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
-                 "packages/cli/skill/.codex-plugin/plugin.json"]
+                 "packages/cli/skill/.codex-plugin/plugin.json", "packages/cli/plugin/plugin.json"]
         for mismatched in paths[1:]:
             with self.subTest(manifest=mismatched):
                 for name in paths:
@@ -201,7 +225,7 @@ class PublishingTests(unittest.TestCase):
         # Exercise the checked-in versions too: synthetic fixtures cannot catch drift.
         repository = SCRIPTS.parent.parent
         paths = ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
-                 "packages/cli/skill/.codex-plugin/plugin.json", "bun.lock"]
+                 "packages/cli/skill/.codex-plugin/plugin.json", "packages/cli/plugin/plugin.json", "bun.lock"]
         for name in paths:
             path = self.work / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -211,7 +235,7 @@ class PublishingTests(unittest.TestCase):
         source = self.commit()
         run("python3", str(SCRIPTS / "prepare-release.py"), "cli", source, cwd=self.work)
         version = json.loads((self.work / paths[0]).read_text())["version"]
-        for name in paths[1:3]:
+        for name in paths[1:4]:
             self.assertEqual(version, json.loads((self.work / name).read_text())["version"])
         self.assertEqual(source, run("git", "rev-parse", f"cli-v{version}^", cwd=self.work))
         self.assertEqual(source, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
@@ -225,6 +249,8 @@ class PublishingTests(unittest.TestCase):
             path = self.work / "packages/cli/skill" / host / "plugin.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('{"name": "yello", "version": "0.1.0"}\n')
+        (self.work / "packages/cli/plugin").mkdir(parents=True, exist_ok=True)
+        (self.work / "packages/cli/plugin/plugin.json").write_text('{"name":"yello","version":"0.1.0"}\n')
         (self.work / "bun.lock").write_text(
             '{"workspaces": {"packages/cli": {"name": "@yellobook/cli", "version": "0.1.0",},'
             ' "packages/sdk": {"name": "@yellobook/sdk", "version": "0.1.0",}}}\n')

@@ -1,6 +1,7 @@
 import type { HostIdentity } from "@auth/agent";
 import { z } from "zod";
 import { acquireLoginLease } from "@/lib/agent-storage";
+import { cliCommand } from "@/lib/current-cli";
 import type { AgentSharing } from "@/lib/directory-sharing";
 import { createHumanAuthClient, humanAuthError } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
@@ -44,7 +45,7 @@ function humanHeaders(storage: FileHumanCredentialStorage, serverUrl: string): H
 
 	if (!credential)
 		throw new CliError(
-			"Human authorization is required for this operation. Run `yello login`, then retry. Keep the current agent identity; agent authorization and delivery readiness are separate.",
+			`Human authorization is required for this operation. Run ${cliCommand(["login"])}, then retry. Keep the current agent identity; agent authorization and delivery readiness are separate.`,
 			"missing_human_session",
 		);
 

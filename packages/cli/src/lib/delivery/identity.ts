@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
 import { resolveSessionContext } from "@/lib/session-context";
@@ -51,7 +52,7 @@ export function guardDeliveryContext(
 			initial.runtimeId !== runtime.authAgentId)
 	)
 		throw new CliError(
-			"The native session is unselected or assigned to a different identity. Run agent use in that session before starting delivery.",
+			`The native session is unselected or assigned to a different identity. Run ${cliCommand(["agent", "use", "<handle>"])} in that session before starting delivery.`,
 			"delivery_identity_mismatch",
 		);
 

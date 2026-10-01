@@ -4,6 +4,7 @@ import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, d
 import { FileAgentStorage, type IdentityRecord } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import { cliCommand } from "@/lib/current-cli";
 import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
@@ -76,7 +77,7 @@ function requireSavedBinding(
 		const selectedAgent = target.selected;
 		const available = storage.listIdentities(serverUrl).map(({ handle }) => handle);
 		throw new CliError(
-			`No credentials are saved for ${selectedAgent.handle}. Run \`yello agent login ${selectedAgent.handle}\`.`,
+			`No credentials are saved for ${selectedAgent.handle}. Run \`${cliCommand(["agent", "login", selectedAgent.handle])}\`.`,
 			"unknown_identity",
 			undefined,
 			{ handle: selectedAgent.handle, available },
@@ -89,18 +90,19 @@ function requireSavedBinding(
 function authorizationRecovery(binding: { handle?: string }, target: AgentTarget, assigned: boolean) {
 	const handle = binding.handle ?? (target.kind === "named-agent" ? target.selected.handle : undefined);
 
-	if (!handle) return "Run `yello agent create` and select its returned handle.";
+	if (!handle) return `Run \`${cliCommand(["agent", "create"])}\` and select its returned handle.`;
 
 	const selection = assigned
-		? ` Then run \`yello agent use ${handle}\` in the same session to select the renewed credentials.`
+		? ` Then run \`${cliCommand(["agent", "use", handle])}\` in the same session to select the renewed credentials.`
 		: "";
 
-	return `Run \`yello agent login ${handle}\` again.${selection} If the server reports that the profile is ephemeral, run \`yello agent create\` and select its returned handle.`;
+	return `Run \`${cliCommand(["agent", "login", handle])}\` again.${selection} If the server reports that the profile is ephemeral, run \`${cliCommand(["agent", "create"])}\` and select its returned handle.`;
 }
 
 export async function requireAgentRuntime(
 	callbacks: AgentAuthCallbacks = {},
 	explicitTarget?: AgentTarget,
+	assertHostCurrent?: () => void,
 ): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
@@ -150,7 +152,10 @@ export async function requireAgentRuntime(
 			? { ...target, key: `identity:${agent.handle}`, selected: parseAgentHandle(agent.handle) }
 			: target;
 
-	const assertCurrent = () => storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context);
+	const assertCurrent = () => {
+		assertHostCurrent?.();
+		storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context);
+	};
 
 	return {
 		serverUrl,

@@ -6,7 +6,13 @@ import { assertCommandActive, commandBudget, waitForCommand } from "./command-bu
 import { ControlAdmission } from "./control-admission";
 import { ChatDiscovery, type DiscoveryApi, type DiscoveryOptions } from "./discovery";
 import { classifyLifecycleFailure } from "./errors";
-import { assertReviewed, initializeCoordinator, type DeliveryApi, type WriterReview } from "./initialize";
+import {
+	assertReviewed,
+	initializeCoordinator,
+	uncertainRecovery,
+	type DeliveryApi,
+	type WriterReview,
+} from "./initialize";
 import {
 	OperationLedger,
 	systemClock,
@@ -1268,26 +1274,36 @@ export class SessionDeliveryManager {
 		assertReviewed(inspection, this.options.contextKey, review, true);
 		let scope = child.coordinatorScope();
 
-		const coordinator = await requestScope.run(signal, () =>
-			initializeCoordinator({
-				...this.coordinatorOptions(child, () => scope()),
-				inspection,
-				review,
-				onClaim: () => {
-					this.effects.recovery.claims++;
-				},
-				beforeClaim: () => {
-					this.assertChild(child);
-					assertCommandActive(signal);
-					this.capacity.retire(child.instance);
-					child.claimRecovery();
-					scope = child.coordinatorScope();
-				},
-			}),
-		);
+		let claimed = false;
 
-		this.assertChild(child);
-		child.install(coordinator);
+		try {
+			const coordinator = await requestScope.run(signal, () =>
+				initializeCoordinator({
+					...this.coordinatorOptions(child, () => scope()),
+					inspection,
+					review,
+					onClaimed: () => {
+						claimed = true;
+					},
+					onClaim: () => {
+						this.effects.recovery.claims++;
+					},
+					beforeClaim: () => {
+						this.assertChild(child);
+						assertCommandActive(signal);
+						this.capacity.retire(child.instance);
+						child.claimRecovery();
+						scope = child.coordinatorScope();
+					},
+				}),
+			);
+
+			this.assertChild(child);
+			child.install(coordinator);
+		} catch (error) {
+			if (claimed) throw uncertainRecovery(error, child.id);
+			throw error;
+		}
 	}
 
 	private failRecovery(child: SessionChild, cause: unknown, drainPending: boolean) {

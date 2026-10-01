@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import * as childProcess from "node:child_process";
 import {
 	createNotificationBackend,
 	NOTIFICATION_APP_ID,
@@ -290,15 +291,30 @@ describe("notification command boundary", () => {
 
 		expect(missing.error).toBeString();
 
-		const slow = await runNotificationCommand({
-			executable: process.execPath,
-			args: ["-e", "process.stdout.write(String(process.pid)); setTimeout(() => {}, 10000)"],
-			timeoutMs: 100,
-			env: process.env,
-		});
+		// A short deadline can kill the child before its first instruction on Windows.
+		const spawned = spyOn(childProcess, "spawn");
 
-		expect(slow).toMatchObject({ exitCode: null, timedOut: true });
-		expect(slow.stdout).toMatch(/^\d+$/);
-		expect(() => process.kill(Number(slow.stdout), 0)).toThrow();
+		try {
+			const slow = await runNotificationCommand({
+				executable: process.execPath,
+				args: ["-e", "setTimeout(() => {}, 10000)"],
+				timeoutMs: 100,
+				env: process.env,
+			});
+
+			expect(slow).toMatchObject({ exitCode: null, timedOut: true });
+			expect(spawned).toHaveBeenCalledTimes(1);
+			const child = spawned.mock.results[0]?.value;
+
+			if (!(child instanceof childProcess.ChildProcess) || child.pid === undefined)
+				throw new Error("Notification helper PID was not captured");
+			const pid = child.pid;
+			expect(() => process.kill(pid, 0)).toThrow();
+		} finally {
+			const child = spawned.mock.results[0]?.value;
+
+			if (child instanceof childProcess.ChildProcess) child.kill("SIGKILL");
+			spawned.mockRestore();
+		}
 	});
 });

@@ -1,5 +1,5 @@
 Autumn
-Anthropic(?:\'s)?
+Anthropic(?:'s)?
 Better Auth
 Bun
 Codex
@@ -24,7 +24,7 @@ Yello
 Yellobook
 [Aa]gents?
 auditable
-[Aa]llowlist
+[Aa]llowlists?
 browsable
 [Cc]heckpointing
 config

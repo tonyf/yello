@@ -46,6 +46,18 @@
 			"types": "./src/protocol/chat-discovery.ts",
 			"default": "./src/protocol/chat-discovery.ts"
 		},
+		"./events": {
+			"types": "./src/protocol/events.ts",
+			"default": "./src/protocol/events.ts"
+		},
+		"./mcp-tools": {
+			"types": "./src/protocol/mcp-tools.ts",
+			"default": "./src/protocol/mcp-tools.ts"
+		},
+		"./mcp-server": {
+			"types": "./src/features/mcp/tool-server.ts",
+			"default": "./src/features/mcp/tool-server.ts"
+		},
 		"./analytics": {
 			"types": "./src/protocol/analytics.ts",
 			"default": "./src/protocol/analytics.ts"

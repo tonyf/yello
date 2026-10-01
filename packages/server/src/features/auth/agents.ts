@@ -162,6 +162,12 @@ export const CAPABILITIES = defineCapabilities([
 		approvalStrength: "session",
 		input: { type: "object", properties: { swarmId: { type: "string" } } },
 	},
+	{
+		name: AGENT_CAPABILITY.eventsSubscribe,
+		description:
+			"Subscribe the linked Yello agent to events its owner publishes, and receive and acknowledge them from its event inbox.",
+		input: { type: "object", properties: {} },
+	},
 ]);
 
 export type AgentCapability = (typeof CAPABILITIES)[number]["name"];

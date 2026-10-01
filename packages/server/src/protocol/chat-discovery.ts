@@ -20,6 +20,7 @@ export const DiscoveryEvent = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("ready") }),
 	z.object({ type: z.literal("chats_changed") }),
 	z.object({ type: z.literal("chat_activity"), chatId: z.uuid() }),
+	z.object({ type: z.literal("inbox_activity") }),
 	z.object({ type: z.literal("resync") }),
 ]);
 

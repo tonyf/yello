@@ -9,6 +9,7 @@ import {
 import { CliError } from "@/lib/json-output";
 import { requestDelay } from "@/lib/request";
 import { DeliveryFailure } from "./errors";
+import { installInbox } from "./fixtures/inbox-fixture";
 import type { NativeAdapter, NativePresentation } from "./offer";
 import { SessionDeliveryManager, type SessionDeliveryOptions } from "./session-manager";
 import { initialPreference, type DeliverySelection } from "./subscription";
@@ -264,6 +265,67 @@ test("ephemeral delivery finds existing and future chats including lost membersh
 	expect(f.reads.some((read) => read.chat === first.id && read.position === "1")).toBe(true);
 	expect(f.writes).toHaveLength(1);
 	expect(f.stats().maxNative).toBe(1);
+});
+
+test("legacy runtimes without event authority keep delivering their existing chats", async () => {
+	const f = fixture();
+	const chat = f.add();
+
+	f.api.inspectInbox = async () => {
+		throw new CliError("Missing event capability", "http_403", 403);
+	};
+
+	f.message(chat);
+	f.manager.start();
+	await until(() => f.submissions.length === 1 || f.fatal.length > 0);
+	expect(f.fatal).toEqual([]);
+	expect(f.submissions).toMatchObject([{ kind: "message", chatId: chat.id }]);
+	expect(f.manager.status().inbox.state).toBe("unsubscribed");
+});
+
+test.each(["missing", "revoked"] as const)("%s chat-discovery authority leaves event delivery active", async (mode) => {
+	const f = fixture();
+	const pushEvent = installInbox(f.api, f.manager.status().profileId);
+	const page = f.api.discoveryPage.bind(f.api);
+	let denied = mode === "missing";
+	let pollDenied = false;
+	let feedDenied = false;
+
+	f.api.discoveryPage = async (cursor) => {
+		if (!denied) return page(cursor);
+		pollDenied = true;
+		throw new CliError("Missing chats:list", "http_403", 403);
+	};
+
+	f.api.discoveryEvents = async function* (signal) {
+		if (!denied) yield { type: "ready" as const };
+
+		while (!signal.aborted) {
+			if (denied) {
+				feedDenied = true;
+				throw new CliError("Missing chats:list", "http_403", 403);
+			}
+
+			await requestDelay(10, signal).catch(() => {});
+		}
+	};
+
+	f.manager.start();
+
+	if (mode === "revoked") {
+		await until(() => f.manager.status().discovery.state === "ready");
+		denied = true;
+		f.select(f.preference().selection);
+	}
+
+	await until(() => (pollDenied && feedDenied) || f.fatal.length > 0);
+	expect(f.fatal).toEqual([]);
+	expect(pollDenied && feedDenied).toBe(true);
+	pushEvent();
+	f.manager.nativeChanged();
+	await until(() => f.submissions.some((presentation) => presentation.kind === "event"));
+	expect(f.manager.status().inbox.state).toBe("listening");
+	expect(f.fatal).toEqual([]);
 });
 
 test("persistent selection defaults unconfigured and follows immutable peer IDs across new chats", async () => {

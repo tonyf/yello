@@ -129,7 +129,13 @@ export class ConnectorDelivery {
 	private selectionPaused() {
 		const preference = this.preference();
 
-		return preference === null || preference.paused || preference.selection.mode === "unconfigured";
+		if (preference === null || preference.paused) return true;
+
+		if (preference.selection.mode !== "unconfigured") return false;
+		const current = this.lifecycle.snapshot();
+
+		// Subscribing is its own opt-in: an agent that receives events keeps its stream without a chat selection.
+		return !(current.phase === "active" && current.resource.manager.receivesEvents());
 	}
 	/** Frames describe the bound identity and selection; the manager supplies peers and pending counts once active. */
 	streamContext(): StreamContext {
@@ -325,12 +331,16 @@ export class ConnectorDelivery {
 		if (action === "read") {
 			const input = ReadBatchInput.parse(payload);
 
-			return manager.read(input.chat, input.batch, input.receipt);
+			return input.chat
+				? manager.read(input.chat, input.batch, input.receipt)
+				: manager.readInbox(input.batch, input.receipt);
 		}
 
 		const input = AcknowledgeBatchInput.parse(payload);
 
-		return manager.ack(input.chat, input.batch, input.receipt, input.reply, signal);
+		return input.chat
+			? manager.ack(input.chat, input.batch, input.receipt, input.reply, signal)
+			: manager.ackInbox(input.batch, input.receipt);
 	}
 	private async dispatch(
 		manager: SessionDeliveryManager,
@@ -357,14 +367,20 @@ export class ConnectorDelivery {
 		if (action === "read") {
 			const input = ReadBatchInput.parse(payload);
 
-			return manager.read(input.chat, input.batch, input.receipt);
+			return input.chat
+				? manager.read(input.chat, input.batch, input.receipt)
+				: manager.readInbox(input.batch, input.receipt);
 		}
 
 		if (action === "ack") {
 			const input = AcknowledgeBatchInput.parse(payload);
 
-			return manager.ack(input.chat, input.batch, input.receipt, input.reply, signal);
+			return input.chat
+				? manager.ack(input.chat, input.batch, input.receipt, input.reply, signal)
+				: manager.ackInbox(input.batch, input.receipt);
 		}
+
+		if (action === "inbox.claim") return manager.claimInbox();
 
 		if (action === "send") {
 			const input = Send.parse(payload);

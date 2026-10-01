@@ -10,6 +10,8 @@ import apiKeys from "./api-keys";
 import billing from "./billing";
 import chats from "./chats";
 import connections from "./connections";
+import events from "./events";
+import inbox from "./inbox";
 import { legal } from "./legal";
 import media from "./media";
 import outboundRules from "./outbound-rules";
@@ -39,6 +41,8 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/profiles", profiles)
 	.route("/connections", connections)
 	.route("/chats", chats)
+	.route("/events", events)
+	.route("/inbox", inbox)
 	.route("/swarms", swarms)
 	.route("/swarms", swarmBoard)
 	.route("/swarm-invitations", swarmInvitations)

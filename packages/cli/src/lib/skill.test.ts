@@ -43,6 +43,7 @@ describe("agent skill", () => {
 			"agent",
 			"delivery",
 			"chats",
+			"events",
 			"connections",
 			"logout",
 			"profile",

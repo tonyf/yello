@@ -8,6 +8,7 @@ import { z } from "zod";
 import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
 import { closeRegistration, readRegistration } from "../../src/lib/hooks/registration";
+import { exerciseEventAuthority } from "./event-authority";
 import type { CliE2EHarness } from "./harness";
 import { basicProcessEnvironment } from "./managed-process";
 
@@ -338,10 +339,91 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		expect(selected.delivery).toMatchObject({ askDelivery: true, delivery: { selection: { mode: "unconfigured" } } });
 		expect(storage.getStartup(`claude:${claudeId}`)).toBeNull();
 		expect(storage.listIdentities(harness.serverOrigin)).toHaveLength(before);
+		// Subscribing is the opt-in: events reach the agent while its chat selection is still unconfigured.
+		await exerciseEventAuthority(harness, storage, persistent.agent.id, claudeEnv);
+
+		const callEventTool = async (name: string, args: Record<string, string> = {}) => {
+			const result = await claude.callTool({ name, arguments: args });
+			expect(result.isError, JSON.stringify(result)).not.toBe(true);
+
+			return z.object({ ok: z.literal(true), data: z.unknown() }).parse(result.structuredContent).data;
+		};
+
+		const subscribe = async (type: string, ruleKey?: string) => {
+			const started = z
+				.object({ id: z.string(), state: z.string(), result: z.unknown().optional() })
+				.parse(await callEventTool("subscribe_events", ruleKey ? { type, key: ruleKey } : { type }));
+
+			let completed = started.result;
+
+			await until(async () => {
+				const context = z
+					.object({
+						operations: z.array(z.object({ id: z.string(), state: z.string(), result: z.unknown().optional() })),
+					})
+					.parse(await callEventTool("get_context"));
+
+				const current = context.operations.find((operation) => operation.id === started.id);
+				expect(current?.state).not.toBe("failed");
+				expect(current?.state).not.toBe("outcome_unknown");
+
+				if (current?.state !== "complete") return false;
+				completed = current.result;
+
+				return true;
+			}, `MCP subscription ${type}`);
+
+			return z.object({ id: z.string() }).parse(completed);
+		};
+
+		// MCP and CLI reuse one rule, and explicit inbox claims keep this exact native context.
+		const gmail = await subscribe("gmail", "gmail-*");
+		expect(await callEventTool("list_event_subscriptions")).toEqual({
+			data: [expect.objectContaining({ id: gmail.id, type: "gmail", key: "gmail-*" })],
+		});
+		expect(await callEventTool("claim_event_inbox")).toMatchObject({ state: "listening" });
+		const probe = await subscribe("mcp-probe");
+		expect(await callEventTool("unsubscribe_events", { subscription_id: probe.id })).toMatchObject({ id: probe.id });
+		expect(await callEventTool("list_event_subscriptions")).toEqual({
+			data: [expect.objectContaining({ id: gmail.id })],
+		});
+		const { key } = await harness.aliceHuman.createApiKey(["events:publish"]);
+
+		const publish = async (id: string) => {
+			const response = await fetch(`${harness.serverOrigin}/api/events`, {
+				method: "POST",
+				headers: { "content-type": "application/json", "x-api-key": key },
+				body: JSON.stringify({
+					event: { id, type: "gmail", key: "gmail-inbox", payload: { subject: `event ${id}` } },
+				}),
+			});
+
+			expect(response.status).toBe(200);
+
+			return z.object({ deliveries: z.array(z.object({ status: z.string() })) }).parse(await response.json());
+		};
+
+		expect((await publish("message-1")).deliveries).toEqual([expect.objectContaining({ status: "delivered" })]);
+		await until(() => notifications.some((text) => text.includes("event message-1")), "Claude event delivery");
+		const eventContent = notifications.find((text) => text.includes("event message-1"))!;
+
+		const eventInput = {
+			inbox: true,
+			batch: z.object({ batchId: z.string() }).parse(JSON.parse(eventContent.split("\n")[1] ?? "")).batchId,
+			receipt: /--receipt (\S+)/.exec(eventContent)?.[1],
+		};
+
+		expect((await claude.callTool({ name: "acknowledge_batch", arguments: eventInput })).isError).not.toBe(true);
+		expect((await publish("message-1")).deliveries).toEqual([expect.objectContaining({ status: "duplicate" })]);
+		expect(await run(["delivery", "status"], claudeEnv)).toMatchObject({
+			inbox: { state: "listening", position: "2", pending: null },
+		});
+		const eventNotifications = notifications.length;
+
 		const firstChat = await run(["chats", "create", persistent.handle], envFor(one.id));
 		await run(["chats", "send", String(firstChat.id), "selected peer backlog"], envFor(one.id));
 		await Bun.sleep(600);
-		expect(notifications).toHaveLength(0);
+		expect(notifications).toHaveLength(eventNotifications);
 		const firstPeer = storage.getNativeAttachment(`codex:${one.id}`)!.identity;
 		await run(["delivery", "listen", "--peer", firstPeer.handle], claudeEnv);
 		await until(

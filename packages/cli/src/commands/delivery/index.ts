@@ -22,14 +22,20 @@ const inspect = define({
 		),
 });
 
+// A batch comes from one chat or from the agent's event inbox; the connector rejects both or neither.
+const batchSource = {
+	chat: { type: "string" as const, description: "Chat ID of a chat batch" },
+	inbox: { type: "boolean" as const, description: "Acknowledge or read the event inbox batch" },
+};
+
 const ack = define({
 	name: "ack",
 	description: "Explicitly acknowledge the currently presented batch",
 	args: {
-		chat: chatArg,
+		...batchSource,
 		batch: { type: "string", required: true },
 		receipt: { type: "string", required: true },
-		reply: { type: "string" },
+		reply: { type: "string", description: "Reply in the chat while acknowledging (chat batches only)" },
 	},
 	run: ({ values }) =>
 		withAgentRuntime(async (runtime) =>
@@ -93,7 +99,7 @@ const status = define({
 const read = define({
 	name: "read",
 	description: "Read the complete presented batch",
-	args: { chat: chatArg, batch: { type: "string", required: true }, receipt: { type: "string", required: true } },
+	args: { ...batchSource, batch: { type: "string", required: true }, receipt: { type: "string", required: true } },
 	run: ({ values }) =>
 		withAgentRuntime(async (runtime) =>
 			printSuccess("delivery.read", await localDeliveryRequest("read", values, runtime), runtimeMeta(runtime)),

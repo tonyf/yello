@@ -5,6 +5,8 @@ import { dbPool } from "@server/db";
 import { startAnalyticsDeletionWorker } from "@server/features/analytics-deletion";
 import { startChatDeletionWorker } from "@server/features/chat/deletion";
 import { startChatRetentionWorker } from "@server/features/chat/retention";
+import { startEventInboxDeletionWorker } from "@server/features/events/deletion";
+import { startEventRetentionWorker } from "@server/features/events/retention";
 import { legalPublished } from "@server/features/legal";
 import { startHostedReplayCleanupWorker } from "@server/features/mcp/hosted-replay";
 import { validateEnv } from "@server/infra/env";
@@ -33,6 +35,9 @@ if (import.meta.main) {
 	logger.info(`server listening on :${server.port}`);
 	const stopAnalyticsDeletionWorker = startAnalyticsDeletionWorker();
 	const stopHostedReplayCleanupWorker = startHostedReplayCleanupWorker();
+	const stopEventRetentionWorker = startEventRetentionWorker();
+	const stopEventInboxDeletionWorker = process.env.S2_ACCESS_TOKEN ? startEventInboxDeletionWorker() : async () => {};
+
 	const stopChatDeletionWorker = process.env.S2_ACCESS_TOKEN ? startChatDeletionWorker() : async () => {};
 
 	const stopChatRetentionWorker = process.env.S2_ACCESS_TOKEN ? startChatRetentionWorker() : async () => {};
@@ -57,6 +62,8 @@ if (import.meta.main) {
 			stopChatRetentionWorker(),
 			stopAnalyticsDeletionWorker(),
 			stopHostedReplayCleanupWorker(),
+			stopEventRetentionWorker(),
+			stopEventInboxDeletionWorker(),
 		]);
 		await Promise.allSettled([dbPool.close({ timeout: 1 }), closeSentry(2_000)]);
 		closeRedisClient();

@@ -356,11 +356,10 @@ This is an integration audit, not fresh acceptance of their implementations.
   boundary. No PR closure, merge, branch deletion, deployment, or release follows
   from this audit.
 
-Exact #279 head `afaef7e` has three successful CI checks and a cancelled unit job.
-The unit job hit its 15-minute deadline after passing CLI, server, SDK, and web,
-while running site tests. The downloaded log shows no assertion failure; this
-still is not a passing required check. Local test results remain separately
-recorded above.
+Exact #279 head `afaef7e` initially had three successful CI checks and a cancelled
+unit job that reached its deadline during site tests. The same job was rerun;
+GitHub now reports all four checks successful on that unchanged head, verified
+2026-09-30 at 17:18 UTC. Local evidence remains separately recorded above.
 
 ## Runtime installer ownership correction
 
@@ -395,3 +394,248 @@ records, unknown identity, EPERM, live matching ownership, and real minimal Alpi
 Enable the checked-in Alpine fixture with `YELLO_RUN_ALPINE_RUNTIME_TEST=1`;
 normal unit runs gate Docker-dependent acceptance. Typecheck, lint, formatting,
 and shell syntax pass. No network source is changed and no release is cut.
+
+## Event server consolidation
+
+The next draft layer integrates #268's exact head `9991ced6` through a local Git
+merge above #280, preserving its implementation and ancestry. #268 remains open;
+its old migration is regenerated after the current OAuth migrations. The new
+additive migration has only been applied to synthetic local test databases.
+
+Original #268 delivery rows captured successful destinations but did not freeze
+the input, candidate set, or terminal nonmatches. Retries could therefore route
+the same identity differently or replace an in-doubt delivery's content. The new
+publication row commits the original event, target, and rule/runtime snapshot
+before model or S2 calls. Retries reject altered input, preserve terminal
+decisions, and reevaluate only undecided original instructions. One durable
+delivery body and ID per publication/agent survive lost acknowledgments; repeated
+stream records remain possible and require client deduplication.
+
+Instruction routing reuses outbound-rule owner/agent admission and plan checks.
+Subscriptions and their runtime, host, and capability are rechecked after remote
+waits. The bounded append holds the current authority rows with shared locks,
+serializing revocation against publication. Constraint-bearing grants stay denied
+for inbox reads, acknowledgments, and subscription changes as well as publication
+until an argument evaluator exists. A profile move during the final billing wait
+requires a retry against the new customer's plan. Existing active-runtime age-deadline removal
+remains intact; runtime status is authoritative.
+
+Publication identities and stored raw bodies expire after ten days, with indexed,
+bounded pruning and cascading delivery cleanup. Inbox writes serialize on their
+database row and use an S2 conditional append with a generation-specific writer
+fence. Provisioning confirms ten-day retention after fencing before publishing
+the generation. Missing streams or sequence resets
+rotate the generation and clear old ownership; claims return the current ACK
+cursor atomically. This reuses the inbox rather than adding a message queue.
+
+Adversarial review found stream recreation at sequence zero could reuse a
+generation, a profile move could reuse the old customer's billing result, and
+native inbox endpoints accepted constraints they could not evaluate. The writer
+fence, customer-scope comparison, and shared current-grant condition address those
+findings. A lost append acknowledgment with an advanced tail preserves the
+generation and stored delivery identity for retry.
+
+Sources: [CloudEvents identity](https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md),
+[S2 appends](https://s2.dev/docs/concepts/appends), and
+[S2 retry preconditions](https://s2.dev/docs/sdk/retries-timeouts).
+Verified 2026-09-30 at 18:07 UTC: native PostgreSQL 17.11 passes all 53 event
+tests, including independent-connection duplicate publishes, writer-fence races,
+customer moves during billing, and current grant checks. The portable PGlite run
+passes 47 with six native gates. The full server suite passes 954 with 83
+environment gates, plus four site-routing checks. Native agent lifecycle, billing,
+and seat tests pass all 72; their event-cleanup mocks now return promises like the
+production API. SDK tests pass 14 with four live-server gates; SDK examples typecheck.
+Server typecheck, lint, formatting, and migration history checks pass. Hosted MCP
+events, real S2 provider acceptance, and CLI event reconciliation are still pending.
+
+At exact draft #282 head `8010f6a1`, the second adversarial review found no
+remaining substantive issue. All four GitHub checks completed successfully,
+including the live-server CLI E2E job, on 2026-09-30 at 18:24 UTC. This verifies
+the draft branch's checks; real S2 provider acceptance remains separate.
+
+## CLI event consolidation
+
+The next layer incorporates #269's exact head `8d85ea29` through a local Git
+merge and preserves the current native MCP runtime. #269 remains open. Event
+receipt schemas retain exactly one chat or inbox selector, with replies limited
+to chat batches. MCP uncertain-write receipts now retain the inbox selector too.
+
+The inbox lane uses the ownership claim's atomic ACK cursor, reports explicit
+takeover races, and releases claims that return after shutdown. It serializes
+ACKs and retains completed receipts in bounded coordinator memory so response
+loss and later batches do not invalidate a retry. It does not add a durable local
+queue or promise one presentation across session restarts. Native input checks
+current ownership, session identity, and pause state after remote waits and before
+writing. Terminal native failures stop the session and release ownership. Monitor
+frames preserve the external, untrusted-event instructions within their byte cap.
+
+Subscription preflight validates input and the persistent-agent requirement
+before requesting approval. Missing or expired grants request renewal; current
+constrained or malformed grants stay denied. Selection changes during status or
+approval waits prevent subscription dispatch.
+
+Verified 2026-09-30 at 18:36 UTC: the full CLI suite passes 1,063 tests with 21
+environment gates. Inbox lane regressions pass all 18 tests; Monitor and MCP
+receipt/effect tests pass all 25. CLI types, lint, formatting, and standalone build
+pass. Documentation lint reports no errors, and the build verifies 42 canonical
+pages, 34 aliases, and 1,907 links. Shared hosted/native tool contracts, hosted MCP
+tools/events, owner UI, and hosted privacy-path acceptance remain pending.
+The CLI's live-server E2E exposed a JSONB adapter mismatch that the node-postgres
+and PGlite suites did not exercise. Event publication and delivery writes now use
+the existing `toJsonb` helper, whose intermediate text cast prevents Bun SQL from
+double-encoding prepared JSON parameters or binding unprepared objects as
+`[object Object]`. Three new integration tests use the deployed Bun SQL adapter
+against a dedicated PostgreSQL database and run in CI. They verify object input,
+candidate arrays, exact retries, identity conflicts, and terminal routing updates.
+Verified 2026-09-30 at 19:01 UTC: all three adapter checks and 53 native event
+tests pass; full server passes 954 with 83 environment gates plus four routing
+checks. The first parallel full-suite run exceeded a filesystem audit's five-second
+deadline; the configured suite passed when rerun without competing native tests.
+Types, lint, formatting, and diff checks pass. The CLI E2E will validate the delivery
+write through the real local server after this correction reaches its draft layer.
+Source: [Bun SQL documentation](https://bun.sh/docs/runtime/sql).
+
+The CLI review found that Agent Auth 0.6.2 summarizes only one grant per
+capability, preferring the newest active row. A constrained summary can hide an
+older valid unrestricted grant. The CLI now uses the existing subscription read
+endpoint's fresh database guard before dispatch, instead of treating that summary
+as effective authority. Missing or expired grants still use the existing owner
+renewal flow; rejected authority checks never request broader permission.
+
+Verified 2026-09-30 at 19:09 UTC: sixteen preflight tests pass, including summary
+ordering, unavailable authority, and binding changes during each wait. The live
+local CLI E2E passes 788 assertions through real auth/HTTP, Bun SQL over an
+isolated PGlite PostgreSQL wire server, Redis, and S2 Lite. Its real-provider
+regression verifies the collapsed constrained summary, accepts the older valid
+grant, and denies constrained-only authority without creating another approval.
+The same run verifies publication JSON, delivery JSON, native Claude receipt ACK,
+and duplicate publication. The inbox cursor assertion now includes its generation
+fence record. Types, lint, formatting, and the E2E's standalone build pass; the
+configured full CLI regression rerun is still running. Native PostgreSQL adapter
+and concurrency checks are recorded above; remote S2 and hosted host acceptance
+remain separate. Source: [Agent Auth documentation](https://better-auth.com/docs/plugins/agent-auth).
+
+The configured full CLI rerun passed 1,070 tests with 21 environment gates in
+395.85 seconds. Adversarial review then reproduced a renewal race: after a stale
+empty status response, Agent Auth could discover a constrained event grant and
+automatically create broader authority from the host budget. An ahead client
+clock could also misclassify a server-current grant as expired. The provider patch
+now sends event broadening through its existing owner approval flow when its
+fresh read finds a current nonempty constrained event grant. The CLI trusts the
+provider's server-filtered active summary and leaves final authority to the fresh
+event guard. The correction is limited to event renewal and retains existing
+host-budget behavior for unrestricted or expired grants.
+
+Verified 2026-09-30 at 19:38 UTC: all fifteen real-provider PostgreSQL tests pass,
+including stale status followed by a new constrained grant without revoked/denied
+history, pending broader authority, preserved constraints, mixed grants, and
+ordinary renewal. Sixteen CLI preflight tests pass, including an ahead local clock
+and no automatic renewal of the server-active constrained summary. The live local
+E2E passes all 788 assertions after the provider correction; full server passes
+954 with 83 environment gates plus four routing checks. Types, lint, formatting,
+diff checks, and frozen offline dependency installation pass. A macOS x64 privacy
+CI failure on the prior head was a GitHub DNS lookup error downloading the pinned
+notification binary; that failed job has been retried. Fresh review and CI on this
+revision remain pending.
+
+The follow-up review found that the SDK ended a capability wait on an older
+constrained active summary while broader authority remained pending. Denial was
+hidden by that same summary. Device capability polling now observes the existing
+approval request ID through an optional authenticated `agent/status` query. The
+provider checks the request belongs to the resolved runtime and reports server
+expiry. The SDK waits for that request's disposition and retains capability checks
+for partial approval; ordinary agent status and registration are unchanged.
+
+Verified 2026-09-30 at 20:06 UTC: twenty real-provider PostgreSQL tests pass. The
+actual SDK waits without caching authority before an owner decision, then handles
+approval, denial, expiry, and partial approval even when a newer constrained
+summary hides the broader row. Wrong-runtime and missing approval IDs are denied.
+CLI preflight passes sixteen; live local E2E passes all 788 assertions in 99.67
+seconds. Full server passes 954 with 83 environment gates and four routing checks;
+types, lint, formatting, diff checks, and frozen offline installation pass. GitHub
+CI on the prior `b3105f36` head passed all twelve checks. Fresh adversarial review
+and CI remain pending for this correction. No production changes were made.
+
+Request disposition alone did not identify which scopes a partial owner approval
+covered. The optional polling query now includes the original requested scopes;
+the provider projects their coverage from every fresh active grant using its
+existing constraint helper. That helper now preserves every existing restricted
+field and treats empty constraints as unrestricted. The projection is separate
+from the complete grant summary, so caching approval cannot discard unrelated
+authority. Neither read grants authority or bypasses native route checks.
+
+Verified 2026-09-30 at 20:26 UTC: all 22 provider/SDK PostgreSQL tests pass, including
+both partial-approval orientations, a later constrained summary hiding an approved
+broad row, omitted restrictions, added restrictions, empty constraints, malformed
+query input, missing/wrong-runtime requests, and preservation of other grants.
+Real registration and owner approval pass five further checks. The final live
+local E2E passes 788 assertions in 98.62 seconds; full server passes 954 with 83
+environment gates and four routing checks. Types, lint, format, diff checks, and
+frozen offline installation pass. The event server's older unit job timed out
+without a failed assertion and has been retried; later descendant heads already
+passed their complete CI suites. Fresh review and CI for this revision are pending.
+
+## Shared MCP tool contract
+
+The next draft layer moves the existing native schemas, annotations, descriptions,
+and wire-result encoding into pure server package exports. Native MCP reuses that
+registration with its trusted host context, version, instructions, and Claude-only
+Monitor tool. Receipt schemas retain the current chat-or-inbox selector and
+chat-only atomic reply rule. These exports import no auth or database machinery;
+adapters continue to own identity, authorization, privacy, effects, and delivery.
+
+Modern HTTP fixtures exercise MCP `2026-07-28` discovery and tool calls against
+the same registration. They reject forged acting identity, ambiguous or missing
+receipt selectors, and inbox replies before dispatch, and verify normalized inputs
+and consistent text/structured results. Outbound hosted content remains blocked
+with `hosted_content_requires_local_detection`, reflecting the selected local
+privacy boundary. This layer does not enable hosted tools or production routes.
+
+Verified 2026-09-30 at 19:25 UTC: all 90 native MCP/inbox/runner tests pass, and
+modern HTTP plus hosted-grant tests pass all 57. Full server passes 964 with 83
+environment gates, plus four site-routing checks. CLI and server types, lint,
+formatting, diff checks, and standalone CLI build pass. The first native fixture
+run was blocked by sandbox listener permissions; it passes with authorized local
+listeners and a dedicated temporary configuration directory. The prior full CLI
+run is recorded above; this extraction's affected native tests are green.
+Sources: [MCP TypeScript server SDK](https://github.com/modelcontextprotocol/typescript-sdk/tree/main/packages/server)
+and [OpenAI MCP Events requirements](https://developers.openai.com/plugins/build/mcp-events).
+
+## Native event tools
+
+The next draft layer exposes `list_event_subscriptions`, `subscribe_events`,
+`unsubscribe_events`, and `claim_event_inbox` through the shared MCP contract.
+The subscription input is shared with the CLI and server route. These actions use
+this native session's existing profile, Agent Auth flow, event authority guard,
+and inbox coordinator. Tool input cannot select the acting agent or inbox owner.
+Subscriptions remain limited to persistent agents and current unrestricted event
+authority; reads never request broader authority.
+
+Owner approval waits return a local operation and continue through `get_context`.
+Repeated pending inputs reuse the operation. Session changes or connector closure
+stop dispatch. Lost subscription or deletion responses retain the original
+context, profile, and effect as uncertain; an already committed mutation remains
+visible if a later context check fails. Uncertain operations remain inspectable
+for the connector's lifetime, subject to its existing registry bound. Explicit
+inbox claims preserve exact native ownership and receipt semantics. Event payloads
+remain untrusted data and do not authorize actions.
+
+Verified 2026-09-30 at 20:49 UTC: the targeted native/event suite passes 84 checks;
+the live local CLI/auth/database/S2/MCP fixture passes all 804 assertions, including
+subscription reuse between CLI and MCP, inbox claim, deletion, and exact event ACK.
+CLI and server types, lint, formatting, and diff checks pass. Documentation prose
+has no errors; the docs build checks 42 pages, 34 aliases, and 1,908 internal links.
+The first docs build lacked listener permission and the first live fixture used
+an incorrect response expectation; both pass after their fixture/environment
+corrections. Full CLI and server regression runs and adversarial review are pending.
+The preceding drafts' unit jobs reached the 15-minute job limit; CLI head `2da2945e`
+reached passing summaries for every package. Its Windows x64 real inference job
+failed on `privacy_canceled`; the failure is retained for follow-up. No hosted
+endpoint, production migration, credentials, merge, release, or deployment changed.
+Source: [MCP tool schemas and structured results](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+
+Verified 2026-09-30 at 20:55 UTC on native tools head `f0739057`: the complete CLI
+suite passes 1,082 tests with 21 environment gates and no failures in 391.51 seconds.
+The complete server passes 964 with 83 environment gates, plus four routing tests.
+The edited event reference has no prose warnings or errors. Draft PR #285 is open
+against the shared contract; fresh CI and its adversarial review remain pending.

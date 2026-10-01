@@ -5,7 +5,14 @@ import {
 	RuleProbabilities,
 	type RuleResult,
 } from "@server/protocol/outbound-rules";
-import { APIError, choice, TypeSafeClient, type TypeSafeClientConfig } from "@typesafe-ai/sdk";
+import {
+	APIError,
+	choice,
+	type ChoiceQuestion,
+	type JsonValue,
+	TypeSafeClient,
+	type TypeSafeClientConfig,
+} from "@typesafe-ai/sdk";
 import { z } from "zod";
 
 export const RULE_DECISION_VERSION = "message-choice-v2-p90-c80";
@@ -16,27 +23,45 @@ const MAX_CONCURRENT_EVALUATIONS = 8;
 
 let activeEvaluations = 0;
 
-const ChoiceAnswer = z
+const ChoiceAnswer = z.strictObject({
+	type: z.literal("choice"),
+	choice: z.enum(["complies", "violates", "insufficient_context"]),
+	confidence: z.number().min(0).max(1),
+	probabilities: RuleProbabilities,
+});
+
+/** Any choice question's answer; callers narrow `choice` and `probabilities` to their own options. */
+export const ProviderChoice = z
 	.strictObject({
 		type: z.literal("choice"),
-		choice: z.enum(["complies", "violates", "insufficient_context"]),
+		choice: z.string(),
 		confidence: z.number().min(0).max(1),
-		probabilities: RuleProbabilities,
+		probabilities: z.record(z.string(), z.number().min(0).max(1)),
 	})
 	.refine(
 		(answer) => Math.abs(Object.values(answer.probabilities).reduce((a, b) => a + b, 0) - 1) < 0.001,
 		"Invalid probability sum",
 	)
 	.refine(
-		(answer) => answer.probabilities[answer.choice] >= Math.max(...Object.values(answer.probabilities)),
+		(answer) => (answer.probabilities[answer.choice] ?? -1) >= Math.max(...Object.values(answer.probabilities)),
 		"Choice must have the highest probability",
 	);
 
+export type ProviderChoice = z.infer<typeof ProviderChoice>;
+
 const ProviderResponse = z.object({
 	model: z.string().min(1),
-	answers: z.record(z.string(), ChoiceAnswer),
-	usage: z.object({ input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative() }),
+	answers: z.record(z.string(), ProviderChoice),
+	usage: z.object({
+		input_tokens: z.number().int().nonnegative(),
+		output_tokens: z.number().int().nonnegative(),
+	}),
 });
+
+/** Decisions below p90 or confidence 0.8 are never acted on. */
+export function certainChoice(answer: ProviderChoice) {
+	return (answer.probabilities[answer.choice] ?? 0) >= 0.9 && answer.confidence >= 0.8 ? answer.choice : null;
+}
 
 export class RuleValidationUnavailable extends Error {
 	constructor(
@@ -97,8 +122,8 @@ export function ruleQuestion(rule: OutboundRule) {
 }
 
 function interpretRule(rule: OutboundRule, answer: z.infer<typeof ChoiceAnswer>): RuleResult {
-	const certain = answer.probabilities[answer.choice] >= 0.9 && answer.confidence >= 0.8;
-	const outcome = certain && answer.choice !== "insufficient_context" ? answer.choice : "uncertain";
+	const choice = certainChoice(answer);
+	const outcome = choice === "complies" || choice === "violates" ? choice : "uncertain";
 
 	const reasonCode =
 		outcome === "violates"
@@ -136,60 +161,33 @@ export async function evaluateRules(
 ): Promise<EvaluatedRules> {
 	const enabled = rules.filter((rule) => rule.enabled);
 
-	if (!enabled.length) return { outcome: "allowed", results: [], model: null, inputTokens: 0, outputTokens: 0 };
+	if (!enabled.length)
+		return {
+			outcome: "allowed",
+			results: [],
+			model: null,
+			inputTokens: 0,
+			outputTokens: 0,
+		};
 
 	if (Buffer.byteLength(content) > MAX_RULE_MESSAGE_BYTES) throw new RuleInputTooLarge();
 
-	if (!client && !process.env.TYPESAFE_API_KEY?.trim()) throw new RuleValidationUnavailable("configuration", false);
-
-	if (activeEvaluations >= MAX_CONCURRENT_EVALUATIONS) throw new RuleValidationUnavailable("capacity");
-	activeEvaluations++;
-
-	try {
-		signal?.throwIfAborted();
-
-		return await requestEvaluation(content, enabled, signal, client ?? createRuleClient());
-	} catch (error) {
-		if (error instanceof RuleValidationUnavailable) throw error;
-		const status = error instanceof APIError ? error.status : undefined;
-		logger.warn("Outbound rule provider unavailable", { status });
-		throw new RuleValidationUnavailable("provider", status !== 401 && status !== 403 && status !== 422);
-	} finally {
-		activeEvaluations--;
-	}
-}
-
-async function requestEvaluation(
-	content: string,
-	rules: OutboundRule[],
-	signal: AbortSignal | undefined,
-	client: TypeSafeClient,
-) {
-	const deadline = AbortSignal.timeout(RULE_VALIDATION_TIMEOUT_MS);
-
-	const response = await client.systemOne(
+	const response = await askChoices(
 		{
-			model: ruleModel(),
-			state: {
-				message: { recipientVisibleText: content },
-				context: { scope: "current_message_only", externalFacts: "not_provided" },
-			},
-			questions: Object.fromEntries(rules.map((rule) => [rule.id, ruleQuestion(rule)])),
+			message: { recipientVisibleText: content },
+			context: { scope: "current_message_only", externalFacts: "not_provided" },
 		},
-		{ signal: signal ? AbortSignal.any([signal, deadline]) : deadline },
+		Object.fromEntries(enabled.map((rule) => [rule.id, ruleQuestion(rule)])),
+		signal,
+		client,
 	);
 
-	const parsed = ProviderResponse.safeParse(response);
+	const results = enabled.map((rule) => {
+		const answer = ChoiceAnswer.safeParse(response.answers[rule.id]);
 
-	if (!parsed.success || Object.keys(parsed.data.answers).length !== rules.length)
-		throw new RuleValidationUnavailable("invalid_response");
+		if (!answer.success) throw new RuleValidationUnavailable("invalid_response");
 
-	const results = rules.map((rule) => {
-		const answer = parsed.data.answers[rule.id];
-
-		if (!answer) throw new RuleValidationUnavailable("invalid_response");
-
-		return interpretRule(rule, answer);
+		return interpretRule(rule, answer.data);
 	});
 
 	const outcome = results.some((result) => result.outcome === "violates")
@@ -201,8 +199,54 @@ async function requestEvaluation(
 	return {
 		outcome,
 		results,
-		model: parsed.data.model,
-		inputTokens: parsed.data.usage.input_tokens,
-		outputTokens: parsed.data.usage.output_tokens,
+		model: response.model,
+		inputTokens: response.usage.input_tokens,
+		outputTokens: response.usage.output_tokens,
 	} satisfies EvaluatedRules;
+}
+
+/**
+ * One bounded TypeSafe call, shared by outbound rules and event routing so both draw on the
+ * same concurrency cap. Answers are returned for exactly the questions asked.
+ */
+export async function askChoices(
+	state: { [key: string]: JsonValue },
+	questions: Record<string, ChoiceQuestion>,
+	signal?: AbortSignal,
+	client?: TypeSafeClient,
+) {
+	if (!client && !process.env.TYPESAFE_API_KEY?.trim()) throw new RuleValidationUnavailable("configuration", false);
+
+	if (activeEvaluations >= MAX_CONCURRENT_EVALUATIONS) throw new RuleValidationUnavailable("capacity");
+	activeEvaluations++;
+
+	try {
+		signal?.throwIfAborted();
+		const deadline = AbortSignal.timeout(RULE_VALIDATION_TIMEOUT_MS);
+
+		const response = await (client ?? createRuleClient()).systemOne(
+			{ model: ruleModel(), state, questions },
+			{ signal: signal ? AbortSignal.any([signal, deadline]) : deadline },
+		);
+
+		const parsed = ProviderResponse.safeParse(response);
+
+		const asked = Object.keys(questions);
+
+		if (
+			!parsed.success ||
+			Object.keys(parsed.data.answers).length !== asked.length ||
+			asked.some((id) => !parsed.data.answers[id])
+		)
+			throw new RuleValidationUnavailable("invalid_response");
+
+		return parsed.data;
+	} catch (error) {
+		if (error instanceof RuleValidationUnavailable) throw error;
+		const status = error instanceof APIError ? error.status : undefined;
+		logger.warn("Rule provider unavailable", { status });
+		throw new RuleValidationUnavailable("provider", status !== 401 && status !== 403 && status !== 422);
+	} finally {
+		activeEvaluations--;
+	}
 }

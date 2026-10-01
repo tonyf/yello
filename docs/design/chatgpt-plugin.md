@@ -840,6 +840,16 @@ acceptance, fresh adversarial review, and GitHub CI remain to be completed. No
 production migration, credential provisioning, merge, release, or deployment is
 authorized or performed.
 
+Adversarial review found that excluding native inbox tools did not exclude their
+underlying API routes. The gateway now admits only the exact verbs and routes
+used for local content and fenced sending; other shared tools use scoped RPC.
+It rejects native inbox ownership, acknowledgement, streaming, and release, plus
+receipt-only or combined message/receipt appends. All 38 native PostgreSQL
+gateway/tool cases pass after this correction, including unchanged live inbox
+owner/fence/ACK state and the real CLI/model/TLS content check. Full server now
+passes 1,039 tests plus four routing cases; type checks and lint pass. Fresh
+review and CI follow the corrected draft head.
+
 Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization),
 [MCP security](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices),
 and [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events).

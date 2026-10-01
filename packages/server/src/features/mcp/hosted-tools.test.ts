@@ -839,7 +839,13 @@ test("local MCP gateway projects only the verified actor and agent scopes", asyn
 		runtimeId: fixture.first.runtimeId,
 		scopes,
 	});
-	expect(await (await gatewayRequest("/api/agents/self")).json()).toMatchObject({ id: fixture.first.profileId });
+	expect(
+		await (
+			await gatewayRequest(
+				`/api/profiles/owner-${fixture.userId.slice(0, 8)}/agent-${fixture.first.profileId.slice(0, 8)}`,
+			)
+		).json(),
+	).toMatchObject({ agent: { agentId: fixture.first.profileId } });
 });
 
 test("local MCP gateway rejects wrong immutable binding and missing or unconsented request scope", async () => {
@@ -867,43 +873,101 @@ test("local MCP gateway rejects wrong immutable binding and missing or unconsent
 	).toBeNull();
 });
 
-test("local MCP gateway narrows real native capabilities and cannot access owner administration", async () => {
-	expect(
-		(
-			await gatewayRequest("/api/agents/self", {
-				method: "PATCH",
-				body: JSON.stringify({ description: "authorized" }),
-				capabilities: ["profile:update"],
-			})
-		).status,
-	).toBe(200);
-	expect(
-		(
-			await gatewayRequest("/api/agents/self", {
-				method: "PATCH",
-				body: JSON.stringify({ description: "wrong request scope" }),
-			})
-		).status,
-	).toBe(403);
+test("local MCP gateway narrows native profile reads and rejects owner administration", async () => {
+	const path = `/api/profiles/owner-${fixture.userId.slice(0, 8)}/agent-${fixture.first.profileId.slice(0, 8)}`;
+	expect((await gatewayRequest(path)).status).toBe(200);
+	expect((await gatewayRequest(path, { capabilities: ["chats:read"] })).status).toBe(403);
 	await db
 		.update(s.agentCapabilityGrant)
 		.set({ status: "revoked" })
 		.where(
 			and(
 				eq(s.agentCapabilityGrant.agentId, fixture.first.runtimeId),
-				eq(s.agentCapabilityGrant.capability, "profile:update"),
+				eq(s.agentCapabilityGrant.capability, "profile:read"),
 			),
 		);
+	expect((await gatewayRequest(path)).status).toBe(403);
+	expect((await gatewayRequest(`/api/agents/${fixture.first.profileId}`)).status).toBe(403);
+});
+
+test("local MCP gateway rejects native inbox ownership and acknowledgement without changing its receipt", async () => {
+	const ownerId = crypto.randomUUID(),
+		fencingToken = crypto.randomUUID(),
+		generation = crypto.randomUUID();
+
+	await db.insert(s.agentEventInbox).values({
+		agentId: fixture.first.profileId,
+		generation,
+		ackPosition: 1,
+		ownerId,
+		context: "native-session",
+		fencingToken,
+		leaseExpiresAt: new Date(Date.now() + 60_000),
+	});
+
+	for (const [method, path] of [
+		["POST", "/api/inbox/owner"],
+		["POST", "/api/inbox/ack"],
+		["POST", "/api/inbox/owner/check"],
+		["POST", "/api/inbox/owner/release"],
+		["GET", "/api/inbox/stream"],
+	]) {
+		expect(
+			(
+				await gatewayRequest(path, {
+					method,
+					capabilities: ["events:subscribe"],
+					body:
+						method === "POST"
+							? JSON.stringify({
+									ownerId: crypto.randomUUID(),
+									context: "oauth-caller",
+									expectedOwnerId: ownerId,
+								})
+							: undefined,
+				})
+			).status,
+		).toBe(403);
+	}
+
 	expect(
-		(
-			await gatewayRequest("/api/agents/self", {
-				method: "PATCH",
-				body: JSON.stringify({ description: "revoked" }),
-				capabilities: ["profile:update"],
-			})
-		).status,
-	).toBe(403);
-	expect((await gatewayRequest(`/api/agents/${fixture.first.profileId}`)).status).toBe(401);
+		(await db.select().from(s.agentEventInbox).where(eq(s.agentEventInbox.agentId, fixture.first.profileId)))[0],
+	).toMatchObject({ ownerId, fencingToken, ackPosition: 1 });
+});
+
+test("local MCP gateway rejects receipt-only and combined appends", async () => {
+	const { createPiiReport } = await import("@yellobook/privacy/detect");
+
+	const input = {
+		ownerId: crypto.randomUUID(),
+		fencingToken: crypto.randomUUID(),
+		generation: crypto.randomUUID(),
+		expectedPosition: "0",
+		operationId: crypto.randomUUID(),
+		receipt: {
+			peerStreamId: "native/peer",
+			peerGeneration: crypto.randomUUID(),
+			nextPosition: "1",
+			batchId: "native-batch",
+		},
+	};
+
+	for (const body of [
+		input,
+		{
+			...input,
+			message: { content: "hello", pii: await createPiiReport("hello", []), clientMessageId: crypto.randomUUID() },
+		},
+	])
+		expect(
+			(
+				await gatewayRequest(`/api/chats/${crypto.randomUUID()}/messages`, {
+					method: "POST",
+					capabilities: ["chats:send"],
+					body: JSON.stringify(body),
+				})
+			).status,
+		).toBe(403);
 });
 
 test("local MCP gateway revalidates revocation after a delayed body and bounds bytes before parsing", async () => {

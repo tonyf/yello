@@ -1,4 +1,5 @@
 import { AGENT_CAPABILITY_NAMES } from "@server/protocol/capabilities";
+import { AppendOperation } from "@server/protocol/directional";
 import {
 	HOSTED_MCP_BINDING_HEADER,
 	HOSTED_MCP_CAPABILITIES_HEADER,
@@ -19,6 +20,32 @@ import {
 const capabilities = z.array(z.enum(AGENT_CAPABILITY_NAMES)).min(1).max(AGENT_CAPABILITY_NAMES.length);
 
 const rpcScopes = z.array(z.enum(HOSTED_MCP_SCOPES)).max(HOSTED_MCP_SCOPES.length);
+
+const localApiRoutes = [
+	["GET", /^\/api\/profiles\/[^/]+(?:\/[^/]+)?$/],
+	["POST", /^\/api\/chats$/],
+	["GET", /^\/api\/chats\/[\da-f-]{36}\/delivery$/i],
+	["POST", /^\/api\/chats\/[\da-f-]{36}\/delivery\/owner(?:\/check)?$/i],
+	["POST", /^\/api\/chats\/[\da-f-]{36}\/messages$/i],
+	["POST", /^\/api\/chats\/[\da-f-]{36}\/outbound-rules\/[\da-f-]{36}\/evaluate$/i],
+	["POST", /^\/api\/swarms\/[\da-f-]{36}\/posts$/i],
+	["PUT", /^\/api\/swarms\/[\da-f-]{36}\/brief$/i],
+] as const;
+
+/** Only the native calls used for local content and fenced sending; other tools use scoped RPC. */
+function localApiRequestAllowed(method: string, path: string, body: Uint8Array | undefined) {
+	if (!localApiRoutes.some(([verb, pattern]) => verb === method && pattern.test(path))) return false;
+
+	if (!path.endsWith("/messages")) return true;
+
+	try {
+		const input = AppendOperation.safeParse(JSON.parse(new TextDecoder().decode(body)));
+
+		return input.success && input.data.message !== undefined && input.data.receipt === undefined;
+	} catch {
+		return false;
+	}
+}
 
 /** Backend of the same OAuth protected resource as the local MCP; never a token for a different API audience. */
 export function createHostedAgentGateway(
@@ -65,7 +92,8 @@ export function createHostedAgentGateway(
 		if (path === "/rpc" && request.method === "POST")
 			return rpcRequest(request, body, config.resource, current, revalidate, rpc);
 
-		if (!path.startsWith("/api/")) return Response.json({ error: "Not found" }, { status: 404 });
+		if (!localApiRequestAllowed(request.method, path, body))
+			return Response.json({ error: "hosted_native_route_unavailable" }, { status: 403 });
 		const requested = capabilities.safeParse(parseHeader(request.headers.get(HOSTED_MCP_CAPABILITIES_HEADER)));
 
 		if (!requested.success || !requested.data.every((capability) => current.consentedScopes.includes(capability)))

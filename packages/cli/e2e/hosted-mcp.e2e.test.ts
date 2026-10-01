@@ -258,6 +258,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 
 			const context = await tool("get_context", {});
 			expect(object(context.agent).id).toBe(sender.profileId);
+			expect(context.privacy).toMatchObject({ local_inference: true, content_writes: "ready" });
 			const listed = object((await rpc("tools/list", {})).result);
 			const toolList = z.array(z.object({ name: z.string() })).parse(listed.tools);
 			expect(toolList).toHaveLength(32);
@@ -371,6 +372,9 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			);
 
 			bearer = string(refreshed.access_token);
+			const retained = await tool("get_context", {});
+			expect(object(retained.agent).id).toBe(sender.profileId);
+			expect(retained.scopes).toEqual(["profile:read"]);
 
 			const narrowed = object(
 				object((await rpc("tools/call", { name: "read_chat", arguments: { chat_id: chatId } })).result)
@@ -378,6 +382,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			);
 
 			expect(narrowed.ok).toBe(false);
+			expect(narrowed.error).toMatchObject({ status: 403 });
 			await harness.sql`UPDATE mcp_agent_grant SET revoked_at = now() WHERE id = ${grant.id}`;
 
 			const rejected = await local.request({

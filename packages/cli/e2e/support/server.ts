@@ -104,7 +104,18 @@ export async function startServer(input: {
 		},
 	});
 
-	await waitForServer(origin, child, 30_000);
+	try {
+		await waitForServer(origin, child, 30_000);
+	} catch (error) {
+		// Callers can register this process only after readiness succeeds.
+		try {
+			await child.stop();
+		} catch (cleanupError) {
+			throw new AggregateError([error, cleanupError], "Server startup and cleanup failed");
+		}
+
+		throw error;
+	}
 
 	return { origin, betterAuthSecret, chatSigningPublicJwk, process: child };
 }

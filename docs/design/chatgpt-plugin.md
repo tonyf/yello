@@ -938,7 +938,7 @@ Source: [TanStack URL rewrites](https://tanstack.com/router/latest/docs/guide/ur
 
 ## Full source acceptance
 
-Verified 2026-10-01 UTC: the complete disposable source fixture passes 79
+Verified 2026-10-01 UTC: the complete disposable source fixture passes 85
 assertions. It runs the actual Bun server entrypoint, Better Auth/Agent Auth and
 seat-aware adapter, PostgreSQL 17, Redis, S2 storage, and a separate local MCP
 process using the existing pinned F16 model read-only. It exercises signed OAuth
@@ -954,7 +954,9 @@ and stored content; an identical request ID appends only once. A native event
 rule, verified callback challenge, and actual background worker deliver an
 independently HMAC-verified advisory. Full event content is read through MCP.
 Neither callback acceptance nor the read changes native inbox owner, fence, or
-ACK. Refresh cannot regain omitted chat permissions; revocation rejects RPC and
+ACK. Refresh retains the selected sender's profile access with exactly the
+`profile:read` scope and rejects chat reads with 403. Refresh cannot regain
+omitted chat permissions; revocation rejects RPC and
 refresh and stops a newly queued event before its callback. The source process
 exits successfully on SIGTERM. All 39 native PostgreSQL gateway/tool cases also
 pass, including the existing real-model/TLS fixture after its helper changes.
@@ -976,8 +978,17 @@ real Linux helper, verifies the pinned model download, and runs this same fixtur
 with isolated PostgreSQL/Redis services and S2.
 
 Integration draft #290 at `06ea5f85` is cleared by fresh adversarial review and
-all four GitHub checks pass. The acceptance layer's draft review and hosted CI
-remain pending. All work remains draft-only: no merge, release, production
+all four GitHub checks pass. The acceptance workflow verified the original 79
+assertions on Linux at `f5a40d41`. Adversarial review found an inherited startup
+cleanup gap: a source process that never became ready was not yet registered
+with the harness and could survive fixture failure. The shared startup helper
+now awaits child shutdown before rejecting and retains both diagnostics if
+shutdown also fails. Two isolated regression cases failed before the correction
+and pass afterward; module mocks cannot affect the actual E2E process. The
+revised live fixture passes 85 assertions, including retained profile access,
+explicit chat denial after refresh narrowing, and local privacy readiness.
+Final review and current-head CI evidence are tracked in draft PR #291.
+All work remains draft-only: no merge, release, production
 migration, real credential provisioning, hosted deployment, or plugin publication.
 
 Sources: [Bun module mocks](https://bun.sh/docs/test/mocks),

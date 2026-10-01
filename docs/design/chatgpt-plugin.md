@@ -991,6 +991,14 @@ Final review and current-head CI evidence are tracked in draft PR #291.
 All work remains draft-only: no merge, release, production
 migration, real credential provisioning, hosted deployment, or plugin publication.
 
+Windows x64 CI at `9c0cf6fa` found an existing notification test assumed the
+helper would print its PID before a 100-millisecond deadline. The timeout result
+was correct, but the helper could be terminated before its first instruction.
+The test now observes the actual spawned child's PID in the parent and retains
+the assertion that the process is gone after the deadline. The timeout and
+production implementation are unchanged. All 44 notification and startup
+regressions, CLI type checks, lint, and formatting pass locally.
+
 Sources: [Bun module mocks](https://bun.sh/docs/test/mocks),
 [Bun typed SQL arrays](https://bun.sh/reference/bun/TransactionSQL/array),
 and [MCP Events](https://developers.openai.com/plugins/build/mcp-events).

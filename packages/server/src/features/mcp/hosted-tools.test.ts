@@ -61,6 +61,7 @@ import { createHostedAgentGateway } from "./hosted-agent-gateway";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
 import * as hostedGrants from "./hosted-grants";
 import { createHostedResourceHandler } from "./hosted-principal";
+import { createHostedRuntime } from "./hosted-runtime";
 import { createHostedMcpTools, createHostedToolTransport } from "./hosted-tool-server";
 import { callHostedTool } from "./hosted-tools";
 
@@ -72,6 +73,50 @@ const issuer = "https://auth.test/api/auth";
 const resource = "https://yello.test/mcp";
 
 const scopes = [...AGENT_CAPABILITY_NAMES, "yello:events"];
+
+test("mounted central MCP rejects oversized valid OAuth exchanges before SDK parsing", async () => {
+	const runtime = createHostedRuntime({
+		issuer,
+		resource,
+		jwksUrl,
+		loginPage: "https://web.test/mcp/login",
+		ownerApprovalPage: "https://web.test/mcp/authorize",
+		consentPage: "https://web.test/mcp/authorize",
+		events: { encryptionKey: "synthetic-runtime-test-encryption-key" },
+	});
+
+	const body = JSON.stringify({
+		jsonrpc: "2.0",
+		id: "oversized",
+		method: "tools/list",
+		params: {
+			_meta: {
+				[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+				[CLIENT_INFO_META_KEY]: { name: "synthetic-runtime-test", version: "1" },
+				[CLIENT_CAPABILITIES_META_KEY]: {},
+				padding: "x".repeat(API_BODY_LIMIT_BYTES + 1),
+			},
+		},
+	});
+
+	try {
+		const response = await runtime.routes.request(resource, {
+			method: "POST",
+			headers: {
+				host: new URL(resource).host,
+				authorization: `Bearer ${await token()}`,
+				"content-type": "application/json",
+				"Mcp-Method": "tools/list",
+				accept: "application/json, text/event-stream",
+			},
+			body,
+		});
+
+		expect(response.status).toBe(413);
+	} finally {
+		await runtime.close();
+	}
+});
 
 const jwks = createServer();
 

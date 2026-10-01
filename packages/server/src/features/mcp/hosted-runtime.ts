@@ -5,6 +5,7 @@ import {
 } from "@modelcontextprotocol/server";
 import type { AppEnv } from "@server/http/types";
 import { HOSTED_MCP_SCOPES } from "@server/protocol/hosted-mcp";
+import { ApiBodyLimitError, readApiBody } from "@server/protocol/http-body";
 import { Hono } from "hono";
 import { createHostedAgentGateway } from "./hosted-agent-gateway";
 import { hostedMcpConfig, type readHostedMcpConfig } from "./hosted-config";
@@ -16,6 +17,56 @@ export function createHostedRuntime(config: NonNullable<ReturnType<typeof readHo
 	const gateway = createHostedAgentGateway(config, endpoint.dispatch);
 	const resourceMetadataPath = new URL(getOAuthProtectedResourceMetadataUrl(new URL(config.resource))).pathname;
 	const allowedHosts = [new URL(config.issuer).hostname, new URL(config.resource).hostname];
+	const stopping = new AbortController();
+
+	const fetchMcp = async (original: Request) => {
+		const rejected =
+			hostHeaderValidationResponse(original, allowedHosts) ?? originValidationResponse(original, allowedHosts);
+
+		if (rejected) return rejected;
+
+		const lifetime = AbortSignal.any([original.signal, stopping.signal]);
+		const deadline = AbortSignal.any([lifetime, AbortSignal.timeout(30_000)]);
+		const dispatchCancellation = new AbortController();
+		const cancelDispatch = () => dispatchCancellation.abort(deadline.reason);
+		deadline.addEventListener("abort", cancelDispatch, { once: true });
+		const cancelled = () => new Response("Request cancelled", { status: 408 });
+		let onAbort: (() => void) | undefined;
+
+		try {
+			const body = await readApiBody(original.body, deadline);
+			deadline.throwIfAborted();
+			// Listening can remain open after its bounded input/auth/dispatch handshake.
+			// Ordinary RPC keeps the deadline through its result, including SSE results.
+			const signal = AbortSignal.any([lifetime, dispatchCancellation.signal]);
+
+			const request = new Request(original.url, {
+				method: original.method,
+				headers: original.headers,
+				body,
+				signal,
+			});
+
+			const aborted = new Promise<Response>((resolve) => {
+				onAbort = () => resolve(cancelled());
+				deadline.addEventListener("abort", onAbort, { once: true });
+			});
+
+			const response = await Promise.race([endpoint.fetch(request), aborted]);
+
+			if (original.headers.get("mcp-method") === "subscriptions/listen")
+				deadline.removeEventListener("abort", cancelDispatch);
+
+			return response;
+		} catch (error) {
+			if (error instanceof ApiBodyLimitError) return new Response("Request body too large", { status: 413 });
+
+			if (deadline.aborted) return cancelled();
+			throw error;
+		} finally {
+			if (onAbort) deadline.removeEventListener("abort", onAbort);
+		}
+	};
 
 	const routes = new Hono<AppEnv>()
 		.get(resourceMetadataPath, (c) =>
@@ -25,13 +76,7 @@ export function createHostedRuntime(config: NonNullable<ReturnType<typeof readHo
 				scopes_supported: HOSTED_MCP_SCOPES,
 			}),
 		)
-		.all(
-			"/mcp",
-			(c) =>
-				hostHeaderValidationResponse(c.req.raw, allowedHosts) ??
-				originValidationResponse(c.req.raw, allowedHosts) ??
-				endpoint.fetch(c.req.raw),
-		)
+		.all("/mcp", (c) => fetchMcp(c.req.raw))
 		.all("/api/mcp/agent/*", (c) => gateway(c.req.raw));
 
 	return {
@@ -41,7 +86,10 @@ export function createHostedRuntime(config: NonNullable<ReturnType<typeof readHo
 
 			return startHostedEventWorker(endpoint.events);
 		},
-		close: endpoint.close,
+		close: async () => {
+			stopping.abort();
+			await endpoint.close();
+		},
 	};
 }
 

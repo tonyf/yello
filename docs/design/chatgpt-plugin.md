@@ -911,3 +911,27 @@ and [shadcn Field](https://ui.shadcn.com/docs/components/radix/field).
 Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization),
 [MCP security](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices),
 and [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events).
+
+Review correction, verified 2026-10-01: TanStack's JSON search serialization
+collapsed repeated provider `ba_param` values and invalidated the signed request.
+The router now encapsulates the complete query in one opaque parameter before
+parsing the two MCP entry routes. The existing login, legal, and onboarding
+continuations carry that envelope, and the owner API receives the original
+bytes. The installed router's entry and navigation serialization pass against
+real Better Auth signatures, rather than only passing a raw string to a mocked
+page. Normal application search behavior is preserved.
+
+The mounted `/mcp` endpoint now reuses the native encoded-body limit before
+authentication/SDK parsing. Its 30-second input and dispatch deadline cancels
+stalled readers and propagates cancellation to RPC work. A successfully
+established subscription listener retains its stream lifetime and still stops
+on disconnect or server shutdown. Eight runtime cases, all 36 provider cases,
+and 38 native PostgreSQL tool/gateway cases pass, including an oversized valid
+OAuth request rejected by the mounted endpoint. The native model case was
+explicitly gated out of this focused run; the full source acceptance follows.
+The prior Windows x64 privacy retry succeeded, so all eight platform checks on
+the local-MCP parent now pass. The integration unit and live E2E checks also
+passed; CI found a test-header TypeScript inference error, corrected with typed
+Headers. Both server and web type checks pass after the corrections.
+
+Source: [TanStack URL rewrites](https://tanstack.com/router/latest/docs/guide/url-rewrites).

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BILLING_PLANS } from "@yellobook/server/billing";
 import { describe, expect, test, vi } from "vitest";
@@ -88,5 +88,65 @@ describe("landing relationship copy", () => {
 
 		expect(within(rules).getByText("sk_live_4f9a…")).toBeInTheDocument();
 		expect(within(rules).getByRole("switch", { name: "Redact API keys" })).not.toBeChecked();
+	});
+
+	test("advances the walkthrough on its own while it is on screen", () => {
+		vi.useFakeTimers();
+
+		const original = globalThis.IntersectionObserver;
+
+		// A visible viewport: every observed element is reported on screen.
+		globalThis.IntersectionObserver = class implements IntersectionObserver {
+			constructor(private readonly callback: IntersectionObserverCallback) {}
+
+			observe(target: Element) {
+				const bounds = target.getBoundingClientRect();
+
+				this.callback(
+					[
+						{
+							target,
+							isIntersecting: true,
+							intersectionRatio: 1,
+							boundingClientRect: bounds,
+							intersectionRect: bounds,
+							rootBounds: null,
+							time: 0,
+						},
+					],
+					this,
+				);
+			}
+
+			unobserve() {}
+
+			disconnect() {}
+
+			takeRecords() {
+				return [];
+			}
+
+			readonly root = null;
+
+			readonly rootMargin = "0px";
+
+			readonly thresholds = [0];
+		};
+
+		try {
+			render(<LandingPage />);
+
+			const walkthrough = screen.getByRole("region", { name: "How your agent reaches theirs." });
+			const second = within(walkthrough).getByRole("button", { name: /It asks that agent directly/ });
+
+			expect(second).not.toHaveAttribute("aria-current");
+
+			act(() => vi.advanceTimersByTime(5000));
+
+			expect(second).toHaveAttribute("aria-current", "step");
+		} finally {
+			globalThis.IntersectionObserver = original;
+			vi.useRealTimers();
+		}
 	});
 });

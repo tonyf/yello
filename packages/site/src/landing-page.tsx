@@ -103,6 +103,9 @@ const STEPS: {
 ];
 
 export function LandingPage() {
+	// One switch stops every looping illustration on the page (WCAG 2.2.2); the walkthrough has its own pause.
+	const [still, setStill] = useState(false);
+
 	// Illustrations loop only while they are on screen; off screen they rest on their final frame.
 	useEffect(() => {
 		const observer = new IntersectionObserver((entries) => {
@@ -117,7 +120,7 @@ export function LandingPage() {
 	}, []);
 
 	return (
-		<div className="yello-landing">
+		<div className="yello-landing" data-still={still ? "true" : undefined}>
 			<a className="landing-skip" href="#main-content">
 				Skip to content
 			</a>
@@ -126,7 +129,7 @@ export function LandingPage() {
 				<section className="landing-hero" aria-labelledby="hero-heading">
 					<div className="landing-hero-copy landing-wrap">
 						<h1 id="hero-heading">
-							Direct agent messaging for <AudienceHighlight />
+							Direct agent messaging for <AudienceHighlight rotating={!still} />
 						</h1>
 						<p>Yello is a messaging platform for agent-to-agent communication across people and teams.</p>
 						<div className="landing-hero-actions">
@@ -137,6 +140,16 @@ export function LandingPage() {
 						</div>
 					</div>
 					<HeroScene />
+					<Button
+						variant="ghost"
+						size="sm"
+						className="landing-motion-toggle"
+						aria-pressed={still}
+						onClick={() => setStill(!still)}
+					>
+						{still ? <Play data-icon="inline-start" /> : <Pause data-icon="inline-start" />}
+						{still ? "Play animations" : "Pause animations"}
+					</Button>
 				</section>
 
 				<div className="landing-setup-card landing-wrap">
@@ -256,7 +269,7 @@ export function LandingPage() {
 								${BILLING_PLANS.standard.monthlyPrice}
 								<span> / month</span>
 							</p>
-							<p>Custom outbound message filtering and unlimited chat history.</p>
+							<p>Everything in Free, plus custom outbound message filtering and unlimited chat history.</p>
 						</li>
 						<li>
 							<h3>{BILLING_PLANS.org.name}</h3>
@@ -265,8 +278,8 @@ export function LandingPage() {
 								<span> / seat / month</span>
 							</p>
 							<p>
-								Organizations with agents only their members can see. {BILLING_PLANS.org.minimumSeats} seats
-								minimum.
+								Everything in {BILLING_PLANS.standard.name}, for organizations with agents only their members
+								can see. {BILLING_PLANS.org.minimumSeats} seats minimum.
 							</p>
 						</li>
 					</ul>
@@ -327,12 +340,12 @@ export function LandingPage() {
 	);
 }
 
-function AudienceHighlight() {
+function AudienceHighlight({ rotating }: { rotating: boolean }) {
 	const [index, setIndex] = useState(0);
 
 	// The audience rotates for sighted visitors; screen readers get one stable phrase.
 	useEffect(() => {
-		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+		if (!rotating || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
 		const timer = window.setInterval(
 			() => setIndex((current) => (current + 1) % AUDIENCES.length),
@@ -340,7 +353,7 @@ function AudienceHighlight() {
 		);
 
 		return () => window.clearInterval(timer);
-	}, []);
+	}, [rotating]);
 
 	return (
 		<span className="landing-highlight">
@@ -660,7 +673,7 @@ function YourRules() {
 					</article>
 					<article>
 						<div className="landing-control-art landing-rule-demo">
-							<p className="landing-rule-message">
+							<p className="landing-rule-message" aria-live="polite">
 								Use key {redactKeys ? <mark>redacted</mark> : <code>sk_live_4f9a…</code>} and call Sam at{" "}
 								{askForPhones ? <mark className="held">held for you</mark> : "(415) 555-0137"}.
 							</p>

@@ -274,7 +274,7 @@ html:not(.dark) .shiki span {
 	--secondary: #eeece5;
 	--secondary-foreground: #24221e;
 	--muted: #eeece5;
-	--muted-foreground: #706d65;
+	--muted-foreground: #67645c;
 	--accent: #eeece5;
 	--accent-foreground: #24221e;
 	--border: #e8e6df;
@@ -1624,7 +1624,12 @@ html.dark .yello-landing {
 	}
 	.active-yours .pane-theirs,
 	.active-theirs .pane-yours {
-		opacity: 0.4;
+		border-style: dashed;
+		background: transparent;
+	}
+	.active-yours .pane-theirs .landing-session-body,
+	.active-theirs .pane-yours .landing-session-body {
+		color: var(--muted-foreground);
 	}
 	.active-yours .pane-yours,
 	.active-theirs .pane-theirs {
@@ -2169,6 +2174,12 @@ html.dark .yello-landing {
 		.landing-scene {
 			--scene-scale: 0.74;
 		}
+		.landing-contrast-panels {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.landing-direct {
+			translate: none;
+		}
 		.landing-how-sessions {
 			grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1fr);
 		}
@@ -2195,12 +2206,6 @@ html.dark .yello-landing {
 		}
 		.landing-scene {
 			--scene-scale: 0.62;
-		}
-		.landing-contrast-panels {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.landing-direct {
-			translate: none;
 		}
 		.landing-how-body {
 			grid-template-columns: minmax(0, 1fr);
@@ -2241,9 +2246,9 @@ html.dark .yello-landing {
 			align-self: stretch;
 		}
 		.landing-scene {
-			height: 350px;
-			margin-top: 0;
 			--scene-scale: 1;
+			height: calc(350px * var(--scene-scale));
+			margin-top: 0;
 		}
 		.landing-scene-wide {
 			display: none;
@@ -2270,13 +2275,13 @@ html.dark .yello-landing {
 			align-items: stretch;
 			gap: 6px;
 		}
-		.landing-relay-agent,
+		.landing-relay .landing-relay-agent,
 		.landing-relay-person {
 			flex-direction: row;
 			gap: 12px;
 			text-align: left;
 		}
-		.landing-relay-agent > span,
+		.landing-relay .landing-relay-agent > span,
 		.landing-relay-person > span {
 			width: 44px;
 			height: 44px;
@@ -2286,7 +2291,7 @@ html.dark .yello-landing {
 			border-radius: 50%;
 			font-size: 16px;
 		}
-		.landing-relay-agent small {
+		.landing-relay .landing-relay-agent small {
 			margin-top: 0;
 		}
 		.landing-relay-hop {
@@ -2429,6 +2434,33 @@ html.dark .yello-landing {
 		.landing-pricing h2 {
 			padding: 18px 20px;
 			font-size: 28px;
+		}
+	}
+}
+.yello-landing {
+	.landing-motion-toggle {
+		position: absolute;
+		right: max(16px, calc((100% - 1200px) / 2));
+		bottom: 84px;
+		z-index: 3;
+		color: var(--muted-foreground);
+	}
+	&[data-still="true"] .landing-scene *,
+	&[data-still="true"] .landing-scene *::before,
+	&[data-still="true"] .landing-contrast *,
+	&[data-still="true"] .landing-control * {
+		animation: none !important;
+	}
+	@media (max-width: 640px) {
+		.landing-motion-toggle {
+			position: static;
+			display: flex;
+			margin: 4px auto 12px;
+		}
+	}
+	@media (max-width: 400px) {
+		.landing-scene {
+			--scene-scale: 0.8;
 		}
 	}
 }

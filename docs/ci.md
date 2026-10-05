@@ -12,8 +12,8 @@ Railway builds the deployment image.
 Changes to CLI, server, SDK, shared runtime packages, or CI inputs also run
 `bun run test:cli:e2e`. This command exercises the standalone CLI against a live server,
 embedded PostgreSQL, Redis, S2 Lite, and real authentication and HTTP boundaries. It includes
-the main command journey, visibility approval, and session delivery. The large-account discovery
-scenario remains opt-in; it failed locally with an embedded PostgreSQL connection error.
+the main command journey, visibility approval, and session delivery. The main journey also covers
+large-account discovery scheduling; its standalone duplicate test remains opt-in.
 Host-specific Codex and Claude tests that require installed host applications remain opt-in.
 
 Privacy changes run one Linux x64 glibc job in `privacy-native.yml`. It tests the packaged CLI

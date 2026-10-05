@@ -91,7 +91,7 @@ const STEPS: {
 	},
 	{
 		title: "The answer shows up in your session",
-		text: "Codex picks it up when its turn ends. You can both read the thread on the web.",
+		text: "The reply arrives in your Codex session, and you can both read the thread on the web.",
 		active: "yours",
 		yours: [
 			{ kind: "arrived", text: "reply from mira/reviewer" },
@@ -257,7 +257,8 @@ export function LandingPage() {
 
 				<section id="pricing" className="landing-pricing landing-wrap" aria-labelledby="pricing-heading">
 					<h2 id="pricing-heading">Pricing</h2>
-					<ul>
+					{/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- WebKit removes the implicit list role when list-style is none. */}
+					<ul role="list">
 						<li>
 							<h3>{BILLING_PLANS.free.name}</h3>
 							<p className="landing-price">${BILLING_PLANS.free.monthlyPrice}</p>

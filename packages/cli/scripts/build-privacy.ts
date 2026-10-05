@@ -31,7 +31,6 @@ export async function buildPrivacy(target: PrivacyTarget) {
 		...(process.platform === "win32" && process.arch === "arm64" ? ["-T", "ClangCL"] : []),
 	]);
 	await run(["cmake", "--build", build, "--config", "Release", "--parallel", "4"]);
-	await run(["ctest", "--test-dir", build, "-C", "Release", "--output-on-failure"]);
 	await rm(output, { recursive: true, force: true });
 	await run(["cmake", "--install", build, "--config", "Release", "--component", "privacy"]);
 

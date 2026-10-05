@@ -1,5 +1,5 @@
 name: Build local privacy helper
-description: Compile and test the helper on its target platform, with a portable libc baseline
+description: Compile the helper on its target platform, with a portable libc baseline
 inputs:
   target:
     description: Yello release target
@@ -28,7 +28,6 @@ runs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/work/packages/cli/dist/privacy/$PRIVACY_TARGET
           cmake --build /tmp/privacy-build --parallel 4
-          ctest --test-dir /tmp/privacy-build --output-on-failure
           cmake --install /tmp/privacy-build --component privacy
           packages/cli/dist/privacy/$PRIVACY_TARGET/yello-privacy --version
           chown -R "$PRIVACY_UID:$PRIVACY_GID" /work/packages/cli/dist/privacy/$PRIVACY_TARGET

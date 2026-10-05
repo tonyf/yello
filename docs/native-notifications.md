@@ -95,4 +95,5 @@ Local evidence: macOS 27.0 arm64 native helper built and signed; status reported
 permission and then denial without enabling Yello. After the user enabled Yello in System Settings,
 setup and send succeeded, and the user confirmed the visible "Yello notification test" banner.
 Windows interactive delivery, audible sound, and OS Focus suppression remain acceptance checks;
-native Windows compilation and automated contracts are checked separately in CI.
+Windows helpers are compiled during release packaging. Automated runtime tests run only on Linux;
+Windows notification contracts remain available as local tests.

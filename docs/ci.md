@@ -31,8 +31,10 @@ Releases still build all eight distributed targets. Only Linux targets run execu
 installer smoke tests. macOS and Windows runtime behavior requires manual validation.
 Builds no longer invoke the native privacy protocol unit test; it can be run locally with
 `ctest --test-dir packages/cli/native/privacy/build/<target> -C Release --output-on-failure`
-after building the helper. SDK releases typecheck and exercise the packed package in a clean
-consumer project.
+after building the helper. Pass `--verify` after the target to `build-privacy.ts` or
+`build-notifications.ts` to run the retained local helper runtime checks. Archive packaging
+compiles, signs, and checks structural integrity without running those helper tests.
+SDK releases typecheck and exercise the packed package in a clean consumer project.
 
 `bun run test` and `bun run validate` retain their full local suites. Workflow concurrency
 continues to cancel superseded pull-request runs. Release publishing remains serialized.

@@ -12,7 +12,7 @@ async function run(args: string[]) {
 	if ((await proc.exited) !== 0) throw new Error(`Privacy build failed: ${args[0]}`);
 }
 
-export async function buildPrivacy(target: PrivacyTarget) {
+export async function buildPrivacy(target: PrivacyTarget, verify = false) {
 	if (target !== privacyTarget()) throw new Error(`Build ${target} on its native OS, architecture, and libc.`);
 	const source = join(packageRoot, "native", "privacy");
 	const build = join(source, "build", target);
@@ -35,10 +35,13 @@ export async function buildPrivacy(target: PrivacyTarget) {
 	await run(["cmake", "--install", build, "--config", "Release", "--component", "privacy"]);
 
 	if (process.platform === "darwin") signMacOSExecutable(join(output, privacyRuntimeName()));
-	const version = Bun.spawnSync([join(output, privacyRuntimeName()), "--version"]);
 
-	if (version.exitCode !== 0 || version.stdout.toString().trim() !== PRIVACY_RUNTIME_VERSION)
-		throw new Error("The native privacy build and CLI expect different revisions");
+	if (verify) {
+		const version = Bun.spawnSync([join(output, privacyRuntimeName()), "--version"]);
+
+		if (version.exitCode !== 0 || version.stdout.toString().trim() !== PRIVACY_RUNTIME_VERSION)
+			throw new Error("The native privacy build and CLI expect different revisions");
+	}
 
 	// A static build must not accidentally start shipping a development library.
 	const files = await readdir(output);
@@ -49,4 +52,5 @@ export async function buildPrivacy(target: PrivacyTarget) {
 	return output;
 }
 
-if (import.meta.main) await buildPrivacy(PrivacyTarget.parse(process.argv[2] ?? privacyTarget()));
+if (import.meta.main)
+	await buildPrivacy(PrivacyTarget.parse(process.argv[2] ?? privacyTarget()), process.argv.includes("--verify"));

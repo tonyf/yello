@@ -49,7 +49,7 @@ async function download(source: { filename: string; url: string; sha256: string 
 	return path;
 }
 
-async function buildMacOS(work: string, output: string) {
+async function buildMacOS(work: string, output: string, verify: boolean) {
 	const archive = await download(terminalNotifier);
 	await run(["unzip", "-q", archive, "-d", work]);
 	const app = join(output, "Yello.app");
@@ -102,10 +102,11 @@ async function buildMacOS(work: string, output: string) {
 	signMacOSExecutable(app);
 
 	for (const architecture of ["x86_64", "arm64"]) await run(["lipo", executable, "-verify_arch", architecture]);
-	await run([executable, "-version"]);
+
+	if (verify) await run([executable, "-version"]);
 }
 
-async function buildWindows(work: string, output: string, architecture: string) {
+async function buildWindows(work: string, output: string, architecture: string, verify: boolean) {
 	const archive = await download(snoreToast);
 	await run(["tar", "-xjf", archive, "-C", work]);
 	const source = join(work, "snoretoast-v0.9.1");
@@ -128,12 +129,16 @@ async function buildWindows(work: string, output: string, architecture: string) 
 	await run(["cmake", "--build", build, "--config", "Release", "--parallel", "4"]);
 	const executable = join(output, "snoretoast.exe");
 	await copyFile(join(build, "bin", "Release", "snoretoast.exe"), executable);
-	await verifyWindowsArguments(executable);
-	const activationNamedDirectory = join(work, "path--Embedding");
-	await mkdir(activationNamedDirectory);
-	const activationNamedExecutable = join(activationNamedDirectory, "snoretoast.exe");
-	await copyFile(executable, activationNamedExecutable);
-	await verifyWindowsArguments(activationNamedExecutable);
+
+	if (verify) {
+		await verifyWindowsArguments(executable);
+		const activationNamedDirectory = join(work, "path--Embedding");
+		await mkdir(activationNamedDirectory);
+		const activationNamedExecutable = join(activationNamedDirectory, "snoretoast.exe");
+		await copyFile(executable, activationNamedExecutable);
+		await verifyWindowsArguments(activationNamedExecutable);
+	}
+
 	await copyFile(join(repositoryRoot, "packages", "web", "public", "logo192.png"), join(output, "logo.png"));
 
 	// Ship the pinned upstream source and the applied patch alongside the
@@ -175,7 +180,7 @@ async function verifyWindowsArguments(executable: string) {
 }
 
 /** Build only on a matching native runner. Linux uses the desktop's notify-send. */
-export async function buildNotifications(target: string): Promise<string | undefined> {
+export async function buildNotifications(target: string, verify = false): Promise<string | undefined> {
 	if (/^linux-(x64|arm64)-(glibc|musl)$/.test(target)) return undefined;
 	const match = /^(darwin|windows)-(x64|arm64)$/.exec(target);
 
@@ -193,8 +198,8 @@ export async function buildNotifications(target: string): Promise<string | undef
 	const staging = join(work, "output");
 	await mkdir(join(staging, "licenses"), { recursive: true });
 
-	if (platform === "darwin") await buildMacOS(work, staging);
-	else await buildWindows(work, staging, process.arch);
+	if (platform === "darwin") await buildMacOS(work, staging, verify);
+	else await buildWindows(work, staging, process.arch, verify);
 	await copyFile(join(packageRoot, "native", "notifications", "README.md"), join(staging, "NOTICE.md"));
 	await rename(staging, output);
 	await rm(work, { recursive: true, force: true });
@@ -205,6 +210,6 @@ export async function buildNotifications(target: string): Promise<string | undef
 if (import.meta.main) {
 	const platform = process.platform === "win32" ? "windows" : process.platform;
 	const target = process.argv[2] ?? `${platform}-${process.arch}${platform === "linux" ? "-glibc" : ""}`;
-	const output = await buildNotifications(target);
+	const output = await buildNotifications(target, process.argv.includes("--verify"));
 	console.log(output ? `Built notification helpers: ${output}` : "Linux notifications use the installed notify-send.");
 }

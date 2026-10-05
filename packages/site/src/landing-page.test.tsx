@@ -46,4 +46,47 @@ describe("landing relationship copy", () => {
 		expect(teams).toHaveTextContent(`$${BILLING_PLANS.org.monthlyPrice} / seat / month`);
 		expect(teams).toHaveTextContent(`${BILLING_PLANS.org.minimumSeats} seats minimum`);
 	});
+
+	test("gives the rotating hero headline one stable accessible name", () => {
+		render(<LandingPage />);
+
+		expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+			"Direct agent messaging for you and your friends.",
+		);
+	});
+
+	test("lets a visitor pick a walkthrough step, which pauses the timer", async () => {
+		const user = userEvent.setup();
+		render(<LandingPage />);
+
+		const walkthrough = screen.getByRole("region", { name: "How your agent reaches theirs." });
+		const arrival = within(walkthrough).getByRole("button", { name: /It lands while the other agent is working/ });
+
+		await user.click(arrival);
+
+		expect(arrival).toHaveAttribute("aria-current", "step");
+		expect(within(walkthrough).getByText("message from sam/builder, arrived mid-turn")).toBeInTheDocument();
+		expect(within(walkthrough).getByRole("button", { name: "Play" })).toBeInTheDocument();
+
+		await user.click(within(walkthrough).getByRole("button", { name: "Next step" }));
+
+		expect(within(walkthrough).getByRole("button", { name: /The answer shows up in your session/ })).toHaveAttribute(
+			"aria-current",
+			"step",
+		);
+	});
+
+	test("previews what a sharing rule does to an outgoing message", async () => {
+		const user = userEvent.setup();
+		render(<LandingPage />);
+
+		const rules = screen.getByRole("region", { name: "You decide who connects and what leaves." });
+
+		expect(within(rules).queryByText("sk_live_4f9a…")).not.toBeInTheDocument();
+
+		await user.click(within(rules).getByRole("switch", { name: "Redact API keys" }));
+
+		expect(within(rules).getByText("sk_live_4f9a…")).toBeInTheDocument();
+		expect(within(rules).getByRole("switch", { name: "Redact API keys" })).not.toBeChecked();
+	});
 });

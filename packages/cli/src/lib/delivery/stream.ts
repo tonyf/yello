@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
+import { EVENT_INSTRUCTIONS } from "./envelope";
 import { DeliveryFailure } from "./errors";
 import type { NativeCallOptions, NativePresentation, PresentationResult } from "./offer";
 
@@ -42,6 +44,34 @@ function offeredTicket(request: Request) {
 
 function line(value: string) {
 	return value.replaceAll(/\r?\n/g, " | ");
+}
+
+/** One entry per line, dropping trailing entries until the frame fits the Monitor's line budget. */
+function fitFrame(header: string, entries: string[], ack: string, noun: string) {
+	let omitted = 0;
+
+	const render = () =>
+		[header, ...entries, ...(omitted ? [`… (+${omitted} ${noun} omitted, read_batch for full text)`] : []), ack].join(
+			"\n",
+		);
+
+	let frame = render();
+
+	while (Buffer.byteLength(frame) > FRAME_BYTES && entries.length) {
+		entries.pop();
+		omitted++;
+		frame = render();
+	}
+
+	return frame;
+}
+
+function clip(prefix: string, value: string) {
+	const text = line(value);
+
+	return text.length > MESSAGE_CHARS
+		? `${prefix}${text.slice(0, MESSAGE_CHARS)}… (+${text.length - MESSAGE_CHARS} chars, read_batch for full text)`
+		: `${prefix}${text}`;
 }
 
 /** A loopback WebSocket the Claude Code Monitor tool subscribes to. One socket per connector, one owner at a time. */
@@ -219,7 +249,13 @@ export class DeliveryStream {
 				kind: "rejected",
 				failure: new DeliveryFailure("The Yello stream changed.", "delivery_disconnected", "retry"),
 			};
-		const frame = presentation.kind === "message" ? this.batchFrame(presentation) : this.noticeFrame(presentation);
+
+		const frame =
+			presentation.kind === "message"
+				? this.batchFrame(presentation)
+				: presentation.kind === "event"
+					? this.eventFrame(presentation)
+					: this.noticeFrame(presentation);
 
 		// Bun reports a dropped frame as zero bytes, so nothing reached the socket and the caller may retry.
 		if (client.socket.send(frame) === 0)
@@ -242,7 +278,9 @@ export class DeliveryStream {
 
 		if (now >= this.nextDigestAt) {
 			this.nextDigestAt = now + BATCH_WINDOW_MS;
-			this.client?.socket.send(`YELLO digest batches=${this.context().pending}\nrun: yello delivery status`);
+			this.client?.socket.send(
+				`YELLO digest batches=${this.context().pending}\nrun: ${cliCommand(["delivery", "status"])}`,
+			);
 		}
 
 		return false;
@@ -254,33 +292,20 @@ export class DeliveryStream {
 		const header = `YELLO batch chat=${presentation.chatId} batch=${presentation.batchId} receipt=${presentation.receipt} from=${from} messages=${presentation.messages.length}`;
 		const ack = `ack: acknowledge_batch(chat, batch, receipt) or ${presentation.ack}`;
 
-		const messages = presentation.messages.map(({ at, content }) => {
-			const text = line(content);
+		const messages = presentation.messages.map(({ at, content }) => clip(`[${at}] ${from}: `, content));
 
-			return text.length > MESSAGE_CHARS
-				? `[${at}] ${from}: ${text.slice(0, MESSAGE_CHARS)}… (+${text.length - MESSAGE_CHARS} chars, read_batch for full text)`
-				: `[${at}] ${from}: ${text}`;
-		});
+		return fitFrame(header, messages, ack, "messages");
+	}
 
-		let omitted = 0;
+	private eventFrame(presentation: Extract<NativePresentation, { kind: "event" }>) {
+		const header = `YELLO events batch=${presentation.batchId} receipt=${presentation.receipt} events=${presentation.events.length}\n${EVENT_INSTRUCTIONS}`;
+		const ack = `ack: acknowledge_batch(inbox: true, batch, receipt) or ${presentation.ack}`;
 
-		const render = () =>
-			[
-				header,
-				...messages,
-				...(omitted ? [`… (+${omitted} messages omitted, read_batch for full text)`] : []),
-				ack,
-			].join("\n");
+		const events = presentation.events.map(({ at, type, key, instruction, payload }) =>
+			clip(`[${at}] ${type} ${key}${instruction ? ` (when: ${line(instruction)})` : ""}: `, payload),
+		);
 
-		let frame = render();
-
-		while (Buffer.byteLength(frame) > FRAME_BYTES && messages.length) {
-			messages.pop();
-			omitted++;
-			frame = render();
-		}
-
-		return frame;
+		return fitFrame(header, events, ack, "events");
 	}
 
 	private noticeFrame(presentation: Extract<NativePresentation, { kind: "notice" }>) {

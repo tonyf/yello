@@ -1,9 +1,34 @@
 import { expect, test } from "bun:test";
 import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
+import { toolNames } from "@/lib/mcp/contract";
 import { hookOutput, piStartupContext, startupFailure, type StartupResult } from "./output";
 
 const claudeOutput = (result: StartupResult) => hookOutput(result, "claude");
+
+test("hooks retain CLI workflows while the expanded MCP actions await a manual trial", () => {
+	const result: StartupResult = {
+		state: "ready",
+		handle: "alice/helper",
+		serverUrl: "https://yello.sh",
+		visibility: "private",
+		directory: "/tmp/project",
+		askSharing: true,
+		askDelivery: true,
+		delivery: { selection: { mode: "unconfigured" }, paused: false, revision: "p", assignmentRevision: "a" },
+		stream: { active: false },
+		peers: { asOf: new Date().toISOString(), status: "complete", peers: [] },
+	};
+
+	const contexts = [hookOutput(result, "codex"), hookOutput(result, "claude"), piStartupContext(result)];
+
+	for (const context of contexts) {
+		// Claude's existing channel already has read/ACK tools. This change must not
+		// turn startup, sharing, discovery, or recovery into expanded MCP instructions.
+		for (const name of toolNames.filter((name) => name !== "read_batch" && name !== "acknowledge_batch"))
+			expect(JSON.stringify(context)).not.toContain(name);
+	}
+});
 
 test.each(["ready", "pending"] as const)("Codex %s startup is passive even when setup is unconfigured", (state) => {
 	const output = hookOutput(
@@ -36,7 +61,7 @@ test("Codex failures and unavailable delivery appear in the UI rather than model
 	);
 
 	const failure = hookOutput(failed, "codex");
-	expect(failure.systemMessage).toContain("yello login");
+	expect(failure.systemMessage).toContain(" login, then start or resume this thread.");
 	expect(failure.systemMessage).not.toContain("remote secret");
 	expect(failure.hookSpecificOutput.additionalContext).toBe("");
 

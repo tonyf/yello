@@ -202,7 +202,9 @@ function createAdapter(
 
 	if (options.via !== "claude") throw new CliError("via must be codex or claude", "invalid_arguments");
 
-	const validate = (chat: string) => {
+	const validate = (chat: string | undefined) => {
+		if (!chat) throw new CliError("A single-chat delivery run has no event inbox.", "invalid_arguments");
+
 		if (chat !== options.chat) throw new Error("wrong_chat");
 
 		return getCoordinator();
@@ -316,7 +318,7 @@ async function runOwnedDelivery(runtime: AgentRuntime, options: DeliveryRunOptio
 		);
 
 		if (adapter instanceof ClaudeAdapter) {
-			const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
+			const { StdioServerTransport } = await import("@modelcontextprotocol/server/stdio");
 			await adapter.attach(new StdioServerTransport());
 		}
 

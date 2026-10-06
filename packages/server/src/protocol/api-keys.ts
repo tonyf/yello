@@ -12,6 +12,9 @@ export const API_KEY_SCOPES = [
 	"permissions:write",
 	"activity:read",
 	"profiles:read",
+	"events:publish",
+	"events:read",
+	"events:write",
 ] as const;
 
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];

@@ -1,6 +1,7 @@
 import { PiiReport } from "@yellobook/privacy";
 import { z } from "zod";
 import { ChatMessageSchema } from "./chat";
+import { sseFrames } from "./sse";
 
 export const Position = z
 	.string()
@@ -123,40 +124,10 @@ export async function* directionalEvents(
 	response: Pick<Response, "body">,
 	signal: AbortSignal,
 ): AsyncGenerator<{ cursor: string; entry: PositionedRecord }> {
-	if (!response.body) throw new Error("missing_stream_body");
-	const reader = response.body.getReader();
-	const decoder = new TextDecoder();
-	let buffer = "";
+	for await (const frame of sseFrames(response, signal)) {
+		const event = parseDirectionalFrame(frame);
 
-	const abort = () => {
-		void reader.cancel();
-	};
-
-	signal.addEventListener("abort", abort, { once: true });
-
-	try {
-		while (!signal.aborted) {
-			const { value, done } = await reader.read();
-
-			if (done) break;
-			buffer = (buffer + decoder.decode(value, { stream: true })).replaceAll("\r\n", "\n");
-
-			if (buffer.length > 2_097_152) throw new Error("stream_frame_too_large");
-			let end = buffer.indexOf("\n\n");
-
-			while (end >= 0) {
-				const frame = buffer.slice(0, end);
-				buffer = buffer.slice(end + 2);
-				end = buffer.indexOf("\n\n");
-				const event = parseDirectionalFrame(frame);
-
-				if (event) yield event;
-			}
-		}
-	} finally {
-		signal.removeEventListener("abort", abort);
-		await reader.cancel();
-		reader.releaseLock();
+		if (event) yield event;
 	}
 }
 

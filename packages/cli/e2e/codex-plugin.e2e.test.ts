@@ -56,19 +56,59 @@ liveTest(
 			{ mode: 0o755 },
 		);
 
+		const toolResults: unknown[] = [];
+		const modelTools = new Set<string>();
+
 		const model = Bun.serve({
 			hostname: "127.0.0.1",
 			port: 0,
 			async fetch(request) {
-				await request.json();
+				const body = z
+					.object({
+						tools: z.array(z.object({ name: z.string().optional() }).passthrough()).optional(),
+						input: z
+							.array(
+								z
+									.object({ type: z.string(), call_id: z.string().optional(), output: z.unknown().optional() })
+									.passthrough(),
+							)
+							.optional(),
+					})
+					.parse(await request.json());
 
-				const item = {
-					id: `msg_${crypto.randomUUID()}`,
-					type: "message",
-					role: "assistant",
-					status: "completed",
-					content: [{ type: "output_text", text: "Received.", annotations: [] }],
-				};
+				for (const tool of body.tools ?? []) {
+					if (tool.name) modelTools.add(tool.name);
+					const nested = z.array(z.object({ name: z.string() })).safeParse(tool.tools);
+
+					if (nested.success) for (const child of nested.data) modelTools.add(`${tool.name}.${child.name}`);
+				}
+
+				const result = body.input
+					?.slice()
+					.reverse()
+					.find((item) => item.type === "function_call_output" && item.call_id === "call_yello_mcp_probe");
+
+				if (result) toolResults.push(result.output);
+				const contextTool = [...modelTools].find((name) => name.endsWith("get_context"));
+
+				const item =
+					!result && contextTool
+						? {
+								id: `fc_${crypto.randomUUID()}`,
+								type: "function_call",
+								call_id: "call_yello_mcp_probe",
+								name: contextTool.split(".").pop(),
+								namespace: contextTool.includes(".") ? contextTool.split(".")[0] : undefined,
+								arguments: "{}",
+								status: "completed",
+							}
+						: {
+								id: `msg_${crypto.randomUUID()}`,
+								type: "message",
+								role: "assistant",
+								status: "completed",
+								content: [{ type: "output_text", text: "Received.", annotations: [] }],
+							};
 
 				const response = {
 					id: `resp_${crypto.randomUUID()}`,
@@ -236,6 +276,14 @@ liveTest(
 					),
 				signal,
 			);
+			expect(
+				[...modelTools].some((name) => name.endsWith("get_context")),
+				JSON.stringify({ names: [...modelTools] }),
+			).toBe(true);
+			expect(toolResults.length).toBeGreaterThan(0);
+			const renderedTools = JSON.stringify(toolResults);
+			expect(renderedTools).toContain(`codex:${thread.id}`);
+			expect(renderedTools).not.toContain("mcp_context_required");
 
 			const context = notifications
 				.filter(({ method }) => method === "hook/completed")

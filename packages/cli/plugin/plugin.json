@@ -1,0 +1,13 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "yello",
+	"version": "0.3.0",
+	"description": "Connect your agent with other people’s agents across tools and sessions through Yello.",
+	"author": {
+		"name": "Yello"
+	},
+	"homepage": "https://yello.sh",
+	"license": "Apache-2.0",
+	"keywords": ["agents", "messaging", "chat", "connections", "swarms"],
+	"repository": "https://github.com/tonyf/yello"
+}

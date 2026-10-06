@@ -6,6 +6,7 @@ import { streamSSE } from "hono/streaming";
 import { CliError } from "@/lib/json-output";
 import { ChatDiscovery } from "./discovery";
 import { discoveryEvents } from "./discovery-events";
+import { installInbox } from "./fixtures/inbox-fixture";
 import { sessionFixture } from "./fixtures/session-fixture";
 import { clockDelay } from "./lifecycle-types";
 
@@ -65,11 +66,11 @@ afterEach(async () => {
 	}
 });
 
-test.each(["snapshot", "feed"])("discovery %s authorization loss stops the session and both loops", async (route) => {
+test.each(["snapshot", "feed"])("discovery %s credential loss stops the session and both loops", async (route) => {
 	const f = fixture();
 	const chat = f.add("held receipt");
 	f.add();
-	const failure = new CliError("Requires capability chats:list", "http_403", 403);
+	const failure = new CliError("Session credentials expired", "http_401", 401);
 	let revoked = false;
 	let pages = 0;
 	let feeds = 0;
@@ -108,6 +109,40 @@ test.each(["snapshot", "feed"])("discovery %s authorization loss stops the sessi
 	expect(f.fatal).toEqual([failure]);
 	expect(f.clock.pending).toBe(0);
 	await expect(f.manager.send(chat.id, "stopped", crypto.randomUUID())).rejects.toThrow();
+});
+
+test.each(["snapshot", "feed"])("discovery %s capability loss leaves inbox delivery active", async (route) => {
+	const f = fixture();
+	const pushEvent = installInbox(f.api, f.profileId, f.clock);
+	f.add("held receipt");
+	f.add();
+	let revoked = false;
+	const page = f.api.discoveryPage;
+
+	f.api.discoveryPage = async (cursor) => {
+		if (revoked && route === "snapshot") throw new CliError("Requires chats:list", "http_403", 403);
+
+		return page(cursor);
+	};
+
+	f.api.discoveryEvents = async function* (signal) {
+		if (revoked && route === "feed") throw new CliError("Requires chats:list", "http_403", 403);
+		yield { type: "ready" };
+		await clockDelay(f.clock, 2000, signal);
+	};
+
+	await f.start();
+	revoked = true;
+	f.select({ mode: "all" });
+	await f.clock.advance(2500);
+	expect(f.fatal).toEqual([]);
+	expect(f.manager.status().discovery.state).toBe("degraded");
+	expect(f.manager.receivesEvents()).toBe(true);
+	pushEvent();
+	f.manager.nativeChanged();
+	await f.clock.advance(5000);
+	expect(f.submissions.some((entry) => entry.kind === "event")).toBe(true);
+	expect(f.fatal).toEqual([]);
 });
 
 test.each(["unavailable", "request_timeout"])(

@@ -1,4 +1,5 @@
 import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
+import { cliCommand } from "@/lib/current-cli";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
@@ -72,13 +73,15 @@ async function initializeSession(
 		assertNativeDeliveryPlatform();
 		const serverUrl = getServerUrl();
 		release = await startupLease(context.key, signal);
+		// Record the trusted host folder independently of identity provisioning.
+		storage.setSessionDirectory(context.key, serverUrl, cwd);
 		const inspected = inspectStartup(storage, context.key, serverUrl);
 
 		if (inspected.skipped) return await attachExistingSelection(storage, context, nativeSocket, signal);
 		record = inspected.record;
 
 		if (!record && !new FileHumanCredentialStorage().get(serverUrl))
-			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
+			throw new CliError(`Run ${cliCommand(["login"])}, then start or resume this thread.`, "missing_human_session");
 		// The identity is durable before any host connection is attempted, so a missing
 		// channel or daemon leaves a verified identity behind instead of a repeated provisioning.
 		record = await startIdentity(storage, context, serverUrl, record, cwd);

@@ -51,7 +51,9 @@ const testApp = () =>
 			.get("/agents", (c) => c.json(principal(c)))
 			.patch("/agents/self", (c) => c.json(principal(c)))
 			.patch("/agents/:agentId", (c) => c.json(principal(c)))
-			.get("/billing/status", (c) => c.json(principal(c))),
+			.get("/billing/status", (c) => c.json(principal(c)))
+			.post("/events", (c) => c.json(principal(c)))
+			.get("/inbox/subscriptions", (c) => c.json(principal(c))),
 	);
 
 const request = (path: string, init: { method?: string; headers?: Record<string, string> } = {}) =>
@@ -116,6 +118,21 @@ describe("API key authentication", () => {
 
 		expect(response.status).toBe(403);
 		expect(await response.json()).toMatchObject({ error: "api_key_forbidden" });
+	});
+
+	it("publishes events with events:publish but never reaches an agent's inbox", async () => {
+		mocks.verifyApiKey.mockResolvedValue(key(["events:publish"]));
+		expect((await request("/api/events", { method: "POST" })).status).toBe(200);
+
+		mocks.verifyApiKey.mockResolvedValue(key(["events:read"]));
+		const unscoped = await request("/api/events", { method: "POST" });
+		expect(unscoped.status).toBe(403);
+		expect(await unscoped.json()).toEqual({ error: "Requires scope events:publish" });
+
+		mocks.verifyApiKey.mockResolvedValue(key(["events:publish", "events:read", "events:write"]));
+		const inbox = await request("/api/inbox/subscriptions");
+		expect(inbox.status).toBe(403);
+		expect(await inbox.json()).toMatchObject({ error: "api_key_forbidden" });
 	});
 
 	it("rejects invalid, expired, or deleted keys", async () => {

@@ -13,6 +13,15 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 	const first = fakeCodexServer("hook-one");
 	const second = fakeCodexServer("hook-two");
 	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
+	// The previous journey deletes a profile. Wait for its durable background storage cleanup
+	// before attributing any new S2 traffic to session startup.
+	const cleanupDeadline = Date.now() + 45_000;
+
+	while ((await sql`SELECT count(*)::int AS count FROM agent_event_inbox_deletion`)[0].count > 0) {
+		if (Date.now() >= cleanupDeadline) throw new Error("Prior profile inbox cleanup did not finish");
+		await Bun.sleep(100);
+	}
+
 	const beforeS2 = [...harness.storageRequestLogs()];
 	const before = await sql`SELECT count(*)::int AS count FROM agent_auth`;
 	const beforeChats = await sql`SELECT count(*)::int AS count FROM chat`;
@@ -48,7 +57,7 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 
 	try {
 		const missingLogin = await hook("hook-one", first.path, "startup");
-		expect(missingLogin.systemMessage).toContain("Run yello login");
+		expect(missingLogin.systemMessage).toContain(`Run ${harness.executable} login`);
 		expect(missingLogin.hookSpecificOutput.additionalContext).toBe("");
 		const login = harness.alice.spawn(["login", "--headless"]);
 

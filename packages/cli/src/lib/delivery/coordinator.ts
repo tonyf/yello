@@ -53,12 +53,12 @@ export class DeliveryCoordinator {
 		private writer: Writer,
 		private readonly append: (input: AppendOperation) => Promise<{ nextPosition: string }>,
 		private readonly validateWriter: (proof: WriterProof, signal?: AbortSignal) => Promise<void>,
-		private readonly adapter: NativeAdapter,
+		private readonly adapter: NativeAdapter | undefined,
 		private readonly commandPrefix: string,
 		private readonly detectPii: PiiDetector,
 		private readonly now = Date.now,
 		private readonly assertCurrent: () => void = () => {},
-		private readonly receivingAllowed: () => boolean = () => true,
+		private readonly receivingAllowed: () => boolean = () => adapter !== undefined,
 		private readonly onBufferedChange: (delta: number) => void = () => {},
 	) {
 		this.watermark = inspection.receipt?.nextPosition ?? "0";
@@ -102,7 +102,7 @@ export class DeliveryCoordinator {
 	}
 
 	accept(entry: PositionedRecord): boolean {
-		if (this.blocked || !this.receiving) return false;
+		if (!this.adapter || this.blocked || !this.receiving) return false;
 		this.assertSource(entry);
 		const record = entry.record;
 		const size = record?.type === "chat.message" ? Buffer.byteLength(record.message.content) : 0;
@@ -224,6 +224,9 @@ export class DeliveryCoordinator {
 		if (!batch || batch.attempts >= 3 || (batch.lastAttempt !== null && this.now() - batch.lastAttempt < 120000))
 			return;
 		await this.serial(async () => {
+			const adapter = this.adapter;
+
+			if (!adapter) return;
 			this.assertPresentation(batch);
 
 			const options = {
@@ -237,7 +240,7 @@ export class DeliveryCoordinator {
 				this.paused ||
 				batch.attempts >= 3 ||
 				(batch.lastAttempt !== null && this.now() - batch.lastAttempt < 120000) ||
-				!(await this.adapter.ready(undefined, options))
+				!(await adapter.ready(undefined, options))
 			)
 				return;
 			await this.validateWriter(
@@ -257,9 +260,9 @@ export class DeliveryCoordinator {
 			const previouslyPresented = batch.presented;
 			batch.presented = true;
 			const ack = `${this.commandPrefix} ack --chat ${this.chatId} --batch ${batch.id} --receipt ${batch.handle}`;
-			const content = `${DELIVERY_INSTRUCTIONS}\n${JSON.stringify({ chatId: this.chatId, batchId: batch.id, source: this.inspection.peer, start: batch.start, end: batch.end, messages: batch.messages.map((m) => ({ position: m.position, message: m.record?.type === "chat.message" ? m.record.message : null })) })}\nACK: ${ack}`;
+			const content = `${DELIVERY_INSTRUCTIONS}\n${JSON.stringify({ chatId: this.chatId, batchId: batch.id, receipt: { chat: this.chatId, batch: batch.id, receipt: batch.handle }, source: this.inspection.peer, start: batch.start, end: batch.end, messages: batch.messages.map((m) => ({ position: m.position, message: m.record?.type === "chat.message" ? m.record.message : null })) })}\nACK: ${ack}`;
 
-			const result = await this.adapter.submit(
+			const result = await adapter.submit(
 				{
 					kind: "message",
 					chatId: this.chatId,

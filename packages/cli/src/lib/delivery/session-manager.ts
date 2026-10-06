@@ -6,7 +6,14 @@ import { assertCommandActive, commandBudget, waitForCommand } from "./command-bu
 import { ControlAdmission } from "./control-admission";
 import { ChatDiscovery, type DiscoveryApi, type DiscoveryOptions } from "./discovery";
 import { classifyLifecycleFailure } from "./errors";
-import { assertReviewed, initializeCoordinator, type DeliveryApi, type WriterReview } from "./initialize";
+import { type InboxApi, InboxLane } from "./inbox-lane";
+import {
+	assertReviewed,
+	initializeCoordinator,
+	uncertainRecovery,
+	type DeliveryApi,
+	type WriterReview,
+} from "./initialize";
 import {
 	OperationLedger,
 	systemClock,
@@ -26,7 +33,7 @@ import { WorkPool } from "./work-pool";
 export type SessionDeliveryOptions = {
 	profileId: string;
 	contextKey: string;
-	api: DeliveryApi & DiscoveryApi;
+	api: DeliveryApi & DiscoveryApi & InboxApi;
 	adapter: NativeAdapter;
 	commandPrefix: string;
 	preference(): DeliveryPreference;
@@ -69,6 +76,7 @@ export class SessionDeliveryManager {
 	private readonly native = new WorkPool(1);
 	private readonly lifetime = new AbortController();
 	private readonly discovery: Pick<ChatDiscovery, "run" | "status" | "reconcile">;
+	private readonly inbox: InboxLane;
 	private preference: DeliveryPreference;
 	private task?: Promise<void>;
 	private readonly wake = new WakeSignal();
@@ -103,20 +111,36 @@ export class SessionDeliveryManager {
 			},
 			traversalFinished: (traversal) => this.finishTraversal(traversal),
 			activity: (id) => this.activity(id),
+			inboxActivity: () => this.inbox.activity(),
 			changed: () => this.wake.wake(),
 			failure: (error) => {
-				if (error instanceof CliError && error.status === 403) this.fail(error);
-				else this.checkFatal(error);
+				// Discovery's chats:list denial must not revoke independent events:subscribe authority.
+				if (error instanceof CliError && error.status === 403 && error.code === "http_403") return;
+				this.checkFatal(error);
 			},
 			intervalMs: options.sweepMs,
 			clock: this.clock,
+		});
+		this.inbox = new InboxLane({
+			api: options.api,
+			adapter: options.adapter,
+			commandPrefix: options.commandPrefix,
+			contextKey: options.contextKey,
+			clock: this.clock,
+			// Shares the native queue, so event and chat presentations never interleave.
+			present: (run) => this.native.schedule("inbox", run),
+			presentable: () => this.nativeReady && !this.preference.paused,
+			assertCurrent: () => this.assertCurrent(),
+			fatal: this.fail.bind(this),
+			readSliceMs: options.readSliceMs,
+			sweepMs: options.sweepMs,
 		});
 	}
 
 	start() {
 		if (this.task || this.lifetime.signal.aborted) return;
 		this.unwatchNative = this.options.adapter.onReadinessChange?.(() => this.nativeChanged());
-		this.task ??= Promise.all([this.discovery.run(), this.loop()])
+		this.task ??= Promise.all([this.discovery.run(), this.loop(), this.inbox.run(this.lifetime.signal)])
 			.then(() => {})
 			.catch((error) => {
 				if (!this.lifetime.signal.aborted) this.fail(error);
@@ -136,12 +160,14 @@ export class SessionDeliveryManager {
 			this.changed(child, true);
 		}
 
+		this.inbox.activity();
 		this.wake.wake();
 	}
 
 	/** A new stream owner has not seen batches the previous destination presented. */
 	nativeReplaced() {
 		if (this.lifetime.signal.aborted) return;
+		this.inbox.renewPresentation();
 
 		for (const child of this.children.values()) {
 			const coordinator = child.coordinator;
@@ -176,7 +202,7 @@ export class SessionDeliveryManager {
 
 		for (const child of this.children.values()) if (child.coordinator?.batch) pending++;
 
-		return pending;
+		return pending + (this.inbox.batch ? 1 : 0);
 	}
 
 	private stopWatchingNative() {
@@ -203,6 +229,7 @@ export class SessionDeliveryManager {
 		this.preference = current;
 
 		for (const child of this.children.values()) this.applyEligibility(child);
+		this.inbox.activity();
 		this.nextSweep = 0;
 		this.discovery.reconcile();
 		this.wake.wake();
@@ -1268,26 +1295,36 @@ export class SessionDeliveryManager {
 		assertReviewed(inspection, this.options.contextKey, review, true);
 		let scope = child.coordinatorScope();
 
-		const coordinator = await requestScope.run(signal, () =>
-			initializeCoordinator({
-				...this.coordinatorOptions(child, () => scope()),
-				inspection,
-				review,
-				onClaim: () => {
-					this.effects.recovery.claims++;
-				},
-				beforeClaim: () => {
-					this.assertChild(child);
-					assertCommandActive(signal);
-					this.capacity.retire(child.instance);
-					child.claimRecovery();
-					scope = child.coordinatorScope();
-				},
-			}),
-		);
+		let claimed = false;
 
-		this.assertChild(child);
-		child.install(coordinator);
+		try {
+			const coordinator = await requestScope.run(signal, () =>
+				initializeCoordinator({
+					...this.coordinatorOptions(child, () => scope()),
+					inspection,
+					review,
+					onClaimed: () => {
+						claimed = true;
+					},
+					onClaim: () => {
+						this.effects.recovery.claims++;
+					},
+					beforeClaim: () => {
+						this.assertChild(child);
+						assertCommandActive(signal);
+						this.capacity.retire(child.instance);
+						child.claimRecovery();
+						scope = child.coordinatorScope();
+					},
+				}),
+			);
+
+			this.assertChild(child);
+			child.install(coordinator);
+		} catch (error) {
+			if (claimed) throw uncertainRecovery(error, child.id);
+			throw error;
+		}
 	}
 
 	private failRecovery(child: SessionChild, cause: unknown, drainPending: boolean) {
@@ -1301,6 +1338,30 @@ export class SessionDeliveryManager {
 		child.failRecovery({ code: cause instanceof CliError ? cause.code : "delivery_unavailable" }, drainPending);
 	}
 
+	readInbox(batch: string, receipt: string) {
+		this.assertCurrent();
+
+		return this.inbox.read(batch, receipt);
+	}
+
+	ackInbox(batch: string, receipt: string) {
+		this.assertCurrent();
+
+		return this.inbox.ack(batch, receipt);
+	}
+
+	/** Subscribed agents receive events whatever their chat selection. */
+	receivesEvents() {
+		return this.inbox.listening;
+	}
+
+	/** Take the event inbox over from another session. */
+	claimInbox() {
+		this.assertCurrent();
+
+		return this.inbox.claim();
+	}
+
 	status(chatId?: string, offset = 0, limit = 100) {
 		this.assertCurrent();
 		const all = [...this.children.values()];
@@ -1312,6 +1373,7 @@ export class SessionDeliveryManager {
 			connection: this.nativeReady ? "ready" : "pending",
 			preference: this.preference,
 			discovery: this.discovery.status(),
+			inbox: this.inbox.status(),
 			chats: selected.map((child) =>
 				child.status(
 					this.preference,
@@ -1348,6 +1410,7 @@ export class SessionDeliveryManager {
 
 	async close() {
 		this.lifetime.abort();
+		await this.inbox.release();
 		this.stopWatchingNative();
 
 		for (const child of this.children.values()) this.retire(child);

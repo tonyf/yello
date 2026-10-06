@@ -23,6 +23,8 @@ export * from "./chat-retention";
 
 export * from "./deletion";
 
+export * from "./events";
+
 export * from "./outbound-rules";
 
 export * from "./connection";
@@ -38,3 +40,7 @@ export * from "./legal";
 export * from "./billing-closure";
 
 export * from "./analytics";
+
+export * from "./oauth";
+
+export * from "./mcp";

@@ -12,7 +12,7 @@ import { type PostgresInstance, runMigrations, startPostgres } from "./postgres"
 import { createPrivacyFixture } from "./privacy";
 import { type RedisInstance, startRedis } from "./redis";
 import { type S2LiteInstance, startS2Lite } from "./s2-lite";
-import { type ServerInstance, startServer } from "./server";
+import { type HostedServerFixture, type ServerInstance, startServer } from "./server";
 import { StorageGate } from "./storage-gate";
 import type { HumanFixtures } from "./types";
 
@@ -151,6 +151,27 @@ export class CliE2EHarness {
 		if (!this.postgres) throw new Error("PostgreSQL is not running");
 
 		return this.postgres.databaseUrl;
+	}
+
+	/** Disposable source entrypoint with the same real database, Redis, and S2 as the native harness. */
+	async hostedServer(config: HostedServerFixture) {
+		if (!this.server || !this.postgres || !this.redis || !this.s2 || !this.storageGate)
+			throw new Error("Harness is not ready");
+
+		const peer = await startServer({
+			repositoryRoot: this.repositoryRoot,
+			databaseUrl: this.postgres.databaseUrl,
+			redisUrl: this.redis.url,
+			s2Origin: this.storageGate.origin,
+			s2Basin: this.s2.basin,
+			dotenvPath: this.dotenvPath,
+			betterAuthSecret: this.server.betterAuthSecret,
+			hosted: config,
+		});
+
+		this.peerServers.push(peer);
+
+		return peer;
 	}
 
 	diagnostics(): string {

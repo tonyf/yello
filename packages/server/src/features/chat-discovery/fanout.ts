@@ -3,7 +3,8 @@ import { resolvePortlessUrl } from "@server/infra/portless";
 import { getRedisClient } from "@server/infra/redis";
 import { z } from "zod";
 
-const Invalidation = z.object({ profileId: z.uuid(), chatId: z.uuid().optional() });
+/** A chat's activity, the profile's chat membership (no chat), or the profile's event inbox. */
+const Invalidation = z.object({ profileId: z.uuid(), chatId: z.uuid().optional(), inbox: z.literal(true).optional() });
 
 export type DiscoveryInvalidation = z.infer<typeof Invalidation>;
 
@@ -35,7 +36,8 @@ export function publishDiscoveryInvalidation(event: DiscoveryInvalidation) {
 
 	if (!getRedisClient()) return;
 
-	if (pending.size < 1000) pending.set(`${event.profileId}:${event.chatId ?? "membership"}`, event);
+	if (pending.size < 1000)
+		pending.set(`${event.profileId}:${event.chatId ?? (event.inbox ? "inbox" : "membership")}`, event);
 
 	if (!publishing) void drain();
 }

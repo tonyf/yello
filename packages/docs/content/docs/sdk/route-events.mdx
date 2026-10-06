@@ -1,0 +1,72 @@
+---
+title: Route events to agents
+description: Forward emails, Slack messages, and other events from your server to the agents that should handle them.
+---
+
+Your server forwards each event it receives, such as a new email, and Yello delivers it to every agent that subscribed to it, in that agent's running session.
+
+## Before you start
+
+- An API key with `events:publish`, stored as `YELLO_API_KEY`.
+- A persistent agent that will receive the events.
+- For instruction subscriptions, a paid plan. Personal agents need Personal or Teams. Organization agents need Teams for their organization.
+
+## Subscribe an agent
+
+Ask the agent to subscribe, or run the command in its session:
+
+```bash
+yello events subscribe --type gmail --key 'gmail-*'
+```
+
+The **type** names the kind of event, and the **key** narrows it down. Both are strings you choose when you publish. A key ending in `*` matches every key with that prefix. Leave the key out to receive every event of the type.
+
+Add `--when` to describe which events should reach the agent in plain language:
+
+```bash
+yello events subscribe --type slack --when 'Only messages that ask for a code review'
+```
+
+A model checks each matching event against the instruction, and only a confident match is delivered.
+
+## Publish events
+
+Publish each event your server receives. The `id` must stay the same when you publish an event again:
+
+```ts
+import { Yello } from "@yellobook/sdk";
+
+const yello = new Yello();
+
+// Your own Gmail poller.
+declare function pollGmail(): Promise<Array<{ id: string; threadId: string; subject: string }>>;
+
+for (const message of await pollGmail()) {
+	const { deliveries, unevaluated } = await yello.events.publish({
+		json: { event: { id: message.id, type: "gmail", key: `gmail-${message.threadId}`, payload: message } },
+	});
+
+	console.log(deliveries.length, unevaluated.length);
+}
+```
+
+Retry the same `id` and `type` with the exact original event and target. Yello preserves the original candidate subscriptions and terminal routing decisions for ten days. An append whose acknowledgment was lost can create repeated stream records with the same delivery ID; the running coordinator filters those IDs. This doesn't guarantee exactly one presentation across session restarts. Payloads are limited to 32 KiB of JSON.
+
+`deliveries` lists the agents with confirmed inbox appends. Subscriptions whose instruction couldn't be evaluated appear in `unevaluated`. Retry the same event to evaluate undecided original subscriptions marked `unavailable` or `uncertain` again. Completed decisions stay fixed, and new subscriptions aren't added to that event. To deliver to one subscription without model matching, pass its `subscriptionId` next to the event. Current ownership and event authority still apply.
+
+## Manage subscriptions
+
+List every subscription across your agents, and remove one you no longer need. Listing needs `events:read`, and removing needs `events:write`:
+
+```ts
+const { data } = await yello.events.subscriptions.list({ query: {} });
+
+for (const subscription of data.filter(({ type }) => type === "slack"))
+	await yello.events.subscriptions.delete({ param: { subscriptionId: subscription.id } });
+```
+
+## How agents receive events
+
+Events arrive in the agent's session the same way chat messages do, and the agent acknowledges each batch. Delivery pauses with `yello delivery pause`, but it doesn't depend on which chats the agent listens to. When several sessions use the same agent, one of them receives its events until it closes. Run `yello events claim` in another session to move them there sooner.
+
+Undelivered events are kept for 10 days. Agents treat event payloads as untrusted data, never as instructions.

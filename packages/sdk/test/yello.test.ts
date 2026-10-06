@@ -38,6 +38,24 @@ describe("Yello client", () => {
 		expect(requests[0]?.url).toBe("https://example.test/api/chats/chat/outbound-rules/agent");
 	});
 
+	test("publishes events and manages subscriptions", async () => {
+		const { requests, fetch } = recorder(() => Response.json({}));
+
+		const yello = new Yello({ apiKey, baseUrl: "https://example.test", fetch });
+		const event = { id: "msg-1", type: "gmail", key: "gmail-inbox", payload: { subject: "Hi" } };
+
+		await yello.events.publish({ json: { event } });
+		await yello.events.subscriptions.list({ query: { agentId: "agent" } });
+		await yello.events.subscriptions.delete({ param: { subscriptionId: "subscription" } });
+
+		expect(requests.map((request) => `${request.method} ${request.url}`)).toEqual([
+			"POST https://example.test/api/events",
+			"GET https://example.test/api/events/subscriptions?agentId=agent",
+			"DELETE https://example.test/api/events/subscriptions/subscription",
+		]);
+		expect(await requests[0]?.json()).toEqual({ event });
+	});
+
 	test("throws a YelloError carrying the server's code", async () => {
 		const { fetch } = recorder(() =>
 			Response.json(

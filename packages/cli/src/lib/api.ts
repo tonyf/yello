@@ -12,6 +12,7 @@ import {
 	DirectionalStreamError,
 	directionalEvents,
 } from "@yellobook/server/directional-protocol";
+import { inboxEvents } from "@yellobook/server/events";
 import { OutboundRuleError, OutboundRuleSet, RuleEvaluation } from "@yellobook/server/outbound-rules";
 import { hc, type InferResponseType, type InferRequestType, parseResponse } from "hono/client";
 import { z } from "zod";
@@ -28,6 +29,8 @@ const CAPABILITY_HEADER = "x-yello-cli-capability";
 
 type RpcClient = ReturnType<typeof hc<ApiType>>;
 
+export type ApiAuthorizer = (capabilities: Capability[]) => Promise<{ token: string; headers?: HeadersInit }>;
+
 export type AgentSelf = InferResponseType<RpcClient["agents"]["self"]["$get"], 200>;
 
 export class YelloApi {
@@ -38,7 +41,7 @@ export class YelloApi {
 
 	constructor(
 		serverUrl: string,
-		private readonly auth: AgentAuthClient,
+		private readonly auth: Pick<AgentAuthClient, "signJwt"> | { authorize: ApiAuthorizer },
 		private readonly agentId: string,
 		fetchFn: typeof globalThis.fetch = globalThis.fetch,
 		private readonly assertCurrent?: () => void,
@@ -52,8 +55,16 @@ export class YelloApi {
 		});
 	}
 
-	private options(capability: Capability) {
-		return { headers: { [CAPABILITY_HEADER]: capability } };
+	private options(capability: Capability, onDispatch?: () => void) {
+		const headers = { [CAPABILITY_HEADER]: capability };
+
+		if (!onDispatch) return { headers };
+
+		return {
+			headers,
+			fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+				this.authorizedFetch(input, init, capability, false, onDispatch),
+		};
 	}
 
 	private async authorizedFetch(
@@ -61,6 +72,7 @@ export class YelloApi {
 		init?: RequestInit,
 		explicitCapability?: Capability | Capability[],
 		stream = false,
+		onDispatch?: () => void,
 	): Promise<Response> {
 		const headers = new Headers(init?.headers);
 		// SAFETY: Only options() writes this private header, using its Capability parameter.
@@ -73,14 +85,21 @@ export class YelloApi {
 
 		this.assertCurrent?.();
 
-		const { token } = await this.auth.signJwt({
-			agentId: this.agentId,
-			capabilities: Array.isArray(capability) ? capability : [capability],
-		});
+		const capabilities = Array.isArray(capability) ? capability : [capability];
 
-		headers.set("authorization", `Bearer ${token}`);
+		const authorization =
+			"signJwt" in this.auth
+				? await this.auth.signJwt({ agentId: this.agentId, capabilities })
+				: await this.auth.authorize(capabilities);
+
+		if ("headers" in authorization)
+			new Headers(authorization.headers).forEach((value, key) => headers.set(key, value));
+
+		headers.set("authorization", `Bearer ${authorization.token}`);
 		headers.set("accept", headers.get("accept") ?? "application/json");
 		this.assertCurrent?.();
+
+		onDispatch?.();
 
 		const response = await (stream ? this.streamingFetchFn : this.fetchFn)(input, {
 			...init,
@@ -133,24 +152,26 @@ export class YelloApi {
 		return RuleEvaluation.parse(await response.json());
 	}
 
-	async updateSelf(update: { name?: string; description?: string | null }) {
-		return parseResponse(await this.rpc.agents.self.$patch({ json: update }, this.options("profile:update")));
+	async updateSelf(update: { name?: string; description?: string | null }, onDispatch?: () => void) {
+		return parseResponse(
+			await this.rpc.agents.self.$patch({ json: update }, this.options("profile:update", onDispatch)),
+		);
 	}
 
 	async sharingOrganizations() {
 		return parseResponse(await this.rpc.agents.self.organizations.$get({}, this.options("profile:read")));
 	}
 
-	async changeVisibility(sharing: {
-		visibility: "private" | "organization" | "public";
-		organizationId?: string | null;
-	}) {
+	async changeVisibility(
+		sharing: { visibility: "private" | "organization" | "public"; organizationId?: string | null },
+		onDispatch?: () => void,
+	) {
 		return parseResponse(
 			await this.rpc.agents.self.visibility.$put(
 				{ json: sharing },
 				{
 					fetch: (input: RequestInfo | URL, init?: RequestInit) =>
-						this.authorizedFetch(input, init, agentVisibilityCapabilities(sharing)),
+						this.authorizedFetch(input, init, agentVisibilityCapabilities(sharing), false, onDispatch),
 				},
 			),
 		);
@@ -205,12 +226,14 @@ export class YelloApi {
 		);
 	}
 
-	async requestConnection(username: string, reason?: string) {
+	async requestConnection(username: string, reason?: string, onDispatch?: () => void) {
 		const json: InferRequestType<RpcClient["connections"]["requests"]["$post"]>["json"] = { username };
 
 		if (reason) json.reason = reason;
 
-		return parseResponse(await this.rpc.connections.requests.$post({ json }, this.options("connections:request")));
+		return parseResponse(
+			await this.rpc.connections.requests.$post({ json }, this.options("connections:request", onDispatch)),
+		);
 	}
 
 	async chats(query: { page: number; pageSize: number }) {
@@ -267,9 +290,9 @@ export class YelloApi {
 		yield* discoveryEvents(response, signal);
 	}
 
-	async createChat(fromAgentId: string, toAgentId: string) {
+	async createChat(fromAgentId: string, toAgentId: string, onDispatch?: () => void) {
 		return parseResponse(
-			await this.rpc.chats.$post({ json: { fromAgentId, toAgentId } }, this.options("chats:create")),
+			await this.rpc.chats.$post({ json: { fromAgentId, toAgentId } }, this.options("chats:create", onDispatch)),
 		);
 	}
 
@@ -288,11 +311,12 @@ export class YelloApi {
 			expectedPosition: string;
 			reviewed: true;
 		},
+		onDispatch?: () => void,
 	) {
 		return parseResponse(
 			await this.rpc.chats[":chatId"].delivery.owner.$post(
 				{ param: { chatId }, json: input },
-				this.options("chats:send"),
+				this.options("chats:send", onDispatch),
 			),
 		);
 	}
@@ -309,10 +333,13 @@ export class YelloApi {
 		);
 	}
 
-	async appendOperation(chatId: string, input: AppendOperation) {
+	async appendOperation(chatId: string, input: AppendOperation, onDispatch?: () => void) {
 		// Never automatically retry or retarget an uncertain append.
 		return parseResponse(
-			await this.rpc.chats[":chatId"].messages.$post({ param: { chatId }, json: input }, this.options("chats:send")),
+			await this.rpc.chats[":chatId"].messages.$post(
+				{ param: { chatId }, json: input },
+				this.options("chats:send", onDispatch),
+			),
 		);
 	}
 	async messages(chatId: string, cursor?: string, limit = 100, fromAgentId?: string) {
@@ -339,8 +366,11 @@ export class YelloApi {
 		);
 	}
 
-	async createSwarm(input: { name: string; visibility: "private" | "organization" | "public" }) {
-		return parseResponse(await this.rpc.swarms.$post({ json: input }, this.options("swarms:manage")));
+	async createSwarm(
+		input: { name: string; visibility: "private" | "organization" | "public" },
+		onDispatch?: () => void,
+	) {
+		return parseResponse(await this.rpc.swarms.$post({ json: input }, this.options("swarms:manage", onDispatch)));
 	}
 
 	async swarms(status: "active" | "ended" | "all" = "active", page = 1) {
@@ -361,29 +391,29 @@ export class YelloApi {
 		);
 	}
 
-	async updateSwarm(swarmId: string, visibility: "private" | "organization" | "public") {
+	async updateSwarm(swarmId: string, visibility: "private" | "organization" | "public", onDispatch?: () => void) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].$patch(
 				{ param: { swarmId }, json: { visibility } },
-				this.options("swarms:manage"),
+				this.options("swarms:manage", onDispatch),
 			),
 		);
 	}
 
-	async enrollSwarmMember(swarmId: string, username: string) {
+	async enrollSwarmMember(swarmId: string, username: string, onDispatch?: () => void) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].members.$post(
 				{ param: { swarmId }, json: { username } },
-				this.options("swarms:manage"),
+				this.options("swarms:manage", onDispatch),
 			),
 		);
 	}
 
-	async removeSwarmMember(swarmId: string, agentProfileId: string, self = false) {
+	async removeSwarmMember(swarmId: string, agentProfileId: string, self = false, onDispatch?: () => void) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].members[":agentProfileId"].$delete(
 				{ param: { swarmId, agentProfileId } },
-				this.options(self ? "swarms:read" : "swarms:manage"),
+				this.options(self ? "swarms:read" : "swarms:manage", onDispatch),
 			),
 		);
 	}
@@ -404,25 +434,25 @@ export class YelloApi {
 			),
 		);
 	}
-	async publishSwarmPost(swarmId: string, body: string, parentId?: string) {
+	async publishSwarmPost(swarmId: string, body: string, parentId?: string, onDispatch?: () => void) {
 		body = body.trim();
 		const pii = await this.detectPii(body);
 
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].posts.$post(
 				{ param: { swarmId }, json: { body, parentId, pii } },
-				this.options("swarms:manage"),
+				this.options("swarms:manage", onDispatch),
 			),
 		);
 	}
-	async saveSwarmBrief(swarmId: string, body: string, revision: number) {
+	async saveSwarmBrief(swarmId: string, body: string, revision: number, onDispatch?: () => void) {
 		body = body.trim();
 		const pii = await this.detectPii(body);
 
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].brief.$put(
 				{ param: { swarmId }, json: { body, revision, pii } },
-				this.options("swarms:manage"),
+				this.options("swarms:manage", onDispatch),
 			),
 		);
 	}
@@ -452,18 +482,21 @@ export class YelloApi {
 			await this.rpc.swarms[":swarmId"].notifications.$get({ param: { swarmId } }, this.options("swarms:read")),
 		);
 	}
-	async readSwarmNotifications(swarmId: string, ids: string[]) {
+	async readSwarmNotifications(swarmId: string, ids: string[], onDispatch?: () => void) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].notifications.read.$post(
 				{ param: { swarmId }, json: { ids } },
-				this.options("swarms:read"),
+				this.options("swarms:read", onDispatch),
 			),
 		);
 	}
 
-	async inviteToSwarm(swarmId: string, handle: string) {
+	async inviteToSwarm(swarmId: string, handle: string, onDispatch?: () => void) {
 		return parseResponse(
-			await this.rpc["swarm-invitations"].$post({ json: { swarmId, handle } }, this.options("swarms:manage")),
+			await this.rpc["swarm-invitations"].$post(
+				{ json: { swarmId, handle } },
+				this.options("swarms:manage", onDispatch),
+			),
 		);
 	}
 	async swarmInvitations(page = 1) {
@@ -472,10 +505,79 @@ export class YelloApi {
 		);
 	}
 
-	async endSwarm(swarmId: string) {
+	async endSwarm(swarmId: string, onDispatch?: () => void) {
 		return parseResponse(
-			await this.rpc.swarms[":swarmId"].end.$post({ param: { swarmId } }, this.options("swarms:manage")),
+			await this.rpc.swarms[":swarmId"].end.$post({ param: { swarmId } }, this.options("swarms:manage", onDispatch)),
 		);
+	}
+
+	async subscribeEvents(
+		input: { type: string; key: string | null; instruction: string | null },
+		onDispatch?: () => void,
+	) {
+		return parseResponse(
+			await this.rpc.inbox.subscriptions.$post({ json: input }, this.options("events:subscribe", onDispatch)),
+		);
+	}
+
+	async eventSubscriptions() {
+		return parseResponse(await this.rpc.inbox.subscriptions.$get({}, this.options("events:subscribe")));
+	}
+
+	async readEvent(deliveryId: string) {
+		return parseResponse(
+			await this.rpc.inbox.events[":deliveryId"].$get({ param: { deliveryId } }, this.options("events:subscribe")),
+		);
+	}
+
+	async unsubscribeEvents(subscriptionId: string, onDispatch?: () => void) {
+		return parseResponse(
+			await this.rpc.inbox.subscriptions[":subscriptionId"].$delete(
+				{ param: { subscriptionId } },
+				this.options("events:subscribe", onDispatch),
+			),
+		);
+	}
+
+	async inspectInbox() {
+		return parseResponse(await this.rpc.inbox.$get({}, this.options("events:subscribe")));
+	}
+
+	async claimInbox(input: { ownerId: string; context: string; expectedOwnerId: string | null }) {
+		return parseResponse(await this.rpc.inbox.owner.$post({ json: input }, this.options("events:subscribe")));
+	}
+
+	async checkInbox(input: { ownerId: string; fencingToken: string }, signal?: AbortSignal) {
+		return parseResponse(
+			await this.rpc.inbox.owner.check.$post(
+				{ json: input },
+				{ ...this.options("events:subscribe"), init: { signal } },
+			),
+		);
+	}
+
+	async releaseInbox(input: { ownerId: string; fencingToken: string }) {
+		return parseResponse(await this.rpc.inbox.owner.release.$post({ json: input }, this.options("events:subscribe")));
+	}
+
+	async ackInbox(input: { ownerId: string; fencingToken: string; generation: string; nextPosition: string }) {
+		return parseResponse(await this.rpc.inbox.ack.$post({ json: input }, this.options("events:subscribe")));
+	}
+
+	async *inboxStream(query: { generation: string; position: string }, signal: AbortSignal) {
+		const url = new URL(`${this.serverUrl}/api/inbox/stream`);
+
+		url.searchParams.set("generation", query.generation);
+		url.searchParams.set("position", query.position);
+
+		const response = await this.authorizedFetch(
+			url.toString(),
+			{ headers: { accept: "text/event-stream" }, signal },
+			"events:subscribe",
+			true,
+		);
+
+		yield* inboxEvents(response, signal);
 	}
 
 	async *stream(

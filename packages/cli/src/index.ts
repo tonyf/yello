@@ -6,10 +6,13 @@ import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
 import deliveryCommand from "@/commands/delivery";
+import eventsCommand from "@/commands/events";
 import hooksCommand from "@/commands/hooks";
 import keysCommand from "@/commands/keys";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
+import mcpCommand from "@/commands/mcp";
+import mcpHttpCommand from "@/commands/mcp-http";
 import notificationsCommand from "@/commands/notifications";
 import onboardCommand from "@/commands/onboard";
 import privacyCommand from "@/commands/privacy";
@@ -37,12 +40,15 @@ import { renderHelp } from "@/lib/usage";
 import { CLI_VERSION } from "@/lib/version";
 
 const commands = {
+	mcp: mcpCommand,
+	"mcp-http": mcpHttpCommand,
 	hooks: hooksCommand,
 	delivery: deliveryCommand,
 	login: loginCommand,
 	logout: logoutCommand,
 	whoami: whoamiCommand,
 	agent: agentCommand,
+	events: eventsCommand,
 	keys: keysCommand,
 	profile: profileCommand,
 	privacy: privacyCommand,
@@ -112,7 +118,10 @@ try {
 
 		if (!validationFailure && !(error instanceof CliError)) Sentry.captureException(error);
 
-		if (argv[0] === "hooks" && ["session-start", "prompt-check", "connect"].includes(argv[1] ?? "")) {
+		if (
+			argv[0] === "mcp" ||
+			(argv[0] === "hooks" && ["session-start", "prompt-check", "connect"].includes(argv[1] ?? ""))
+		) {
 			process.stderr.write(`${describeCliError(outputError).join("; ")}\n`);
 		} else if (prefersPrettyOutput(argv)) {
 			for (const line of describeCliError(outputError)) process.stderr.write(`${red("Error:")} ${line}\n`);

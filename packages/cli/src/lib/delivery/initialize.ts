@@ -14,7 +14,7 @@ export type CoordinatorOptions = {
 	chatId: string;
 	contextKey: string;
 	api: DeliveryApi;
-	adapter: NativeAdapter;
+	adapter?: NativeAdapter;
 	commandPrefix: string;
 	assertCurrent(): void;
 	/** Check admission before claiming; a successful claim must survive later preference changes. */
@@ -22,6 +22,7 @@ export type CoordinatorOptions = {
 	validateInspection?(inspection: Awaited<ReturnType<DeliveryApi["inspectDelivery"]>>): void;
 	onInspect?(): void;
 	onClaim?(): void;
+	onClaimed?(): void;
 	receivingAllowed?(): boolean;
 	review?: WriterReview;
 	inspection?: Awaited<ReturnType<DeliveryApi["inspectDelivery"]>>;
@@ -52,7 +53,13 @@ export async function initializeCoordinator(options: CoordinatorOptions) {
 		reviewed: true,
 	});
 
-	assertCurrent();
+	options.onClaimed?.();
+
+	try {
+		assertCurrent();
+	} catch (error) {
+		throw uncertainRecovery(error, chatId);
+	}
 
 	return new DeliveryCoordinator(
 		chatId,
@@ -111,4 +118,14 @@ async function claim(api: DeliveryApi, chatId: string, input: Parameters<Deliver
 			"fence_installation_requires_inspection",
 		);
 	}
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- A writer claim succeeded before a completion guard failed.
+export function uncertainRecovery(error: unknown, chatId: string) {
+	return new CliError(
+		"The writer claim may have completed. Inspect this chat before another recovery.",
+		"fence_installation_requires_inspection",
+		undefined,
+		{ chat_id: chatId, cause: error instanceof CliError ? error.code : "completion_failed" },
+	);
 }

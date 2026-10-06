@@ -38,10 +38,25 @@ export function getS2Basin() {
 
 /** Delete every generation belonging to a deleted chat. */
 export async function deleteChatStreams(chatId: string, basin = getS2Basin(), signal?: AbortSignal) {
+	await deleteStreamsUnder(`chats/${chatId}/`, basin, signal);
+}
+
+/** Delete a deleted agent's event inbox. */
+export async function deleteAgentStreams(agentId: string, basin = getS2Basin(), signal?: AbortSignal) {
+	await deleteStreamsUnder(`agents/${agentId}/`, basin, signal);
+}
+
+/** Delete one abandoned generation without affecting an agent's current inbox. */
+export async function deleteS2Stream(stream: string, basin = getS2Basin(), signal?: AbortSignal) {
+	const timeout = AbortSignal.timeout(5_000);
+	await deleteStreamIfPresent(basin, stream, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+}
+
+async function deleteStreamsUnder(prefix: string, basin: S2Basin, signal?: AbortSignal) {
 	const timeout = AbortSignal.timeout(5_000);
 	const options = { signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
 
-	for await (const stream of basin.streams.listAll({ prefix: `chats/${chatId}/` }, options))
+	for await (const stream of basin.streams.listAll({ prefix }, options))
 		await deleteStreamIfPresent(basin, stream.name, options);
 }
 

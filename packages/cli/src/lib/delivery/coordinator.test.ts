@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { createPiiReport } from "@yellobook/privacy/detect";
 import {
+	API_BODY_LIMIT_BYTES,
 	type AppendOperation,
 	newDirectionalLayout,
 	type PositionedRecord,
@@ -289,7 +290,11 @@ test("a handoff during readiness prevents presentation to the old native session
 test("serialized body size and server 413 errors leave the writer usable", async () => {
 	const f = fixture();
 
-	for (const content of ["a".repeat(262144), "🦊".repeat(100000), "\u0001".repeat(50000)]) {
+	for (const content of [
+		"a".repeat(API_BODY_LIMIT_BYTES),
+		"🦊".repeat(Math.ceil(API_BODY_LIMIT_BYTES / 4)),
+		"\u0001".repeat(Math.ceil(API_BODY_LIMIT_BYTES / 6)),
+	]) {
 		await expect(f.coordinator.send(content)).rejects.toMatchObject({ code: "message_too_large", status: 413 });
 		expect(f.coordinator.paused).toBe(false);
 		expect(f.coordinator.uncertain).toBeUndefined();

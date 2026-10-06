@@ -11,7 +11,7 @@ import {
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import { validArchiveHostProof } from "@server/features/agents/archive-host-proof";
-import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
+import { AGENT_CAPABILITY, hasBootstrapGrants } from "@server/features/agents/capabilities";
 import {
 	deleteOwnedAgent,
 	expireEndedEphemeralAgent,
@@ -66,8 +66,6 @@ import { OwnedAgent, OwnedAgentsQuery, OwnedAgentsResponse } from "@server/schem
 import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
-
-const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
 
 // The owner inventory and single-agent reads return the same row shape. Built per request:
 // runtime activity compares expiry against the current time.
@@ -325,10 +323,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				(grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now),
 			);
 
-			if (
-				activeCapabilities.length !== defaultCapabilities.size ||
-				activeCapabilities.some((grant) => !defaultCapabilities.has(grant.capability))
-			) {
+			if (!hasBootstrapGrants(new Set(activeCapabilities.map((grant) => grant.capability)))) {
 				return c.json({ error: "Runtime does not have the default capability set" }, 403);
 			}
 
@@ -526,7 +521,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgent,
 		requireAgentCapability(AGENT_CAPABILITY.profileUpdate, false),
 		describeRoute({
-			description: "Update the authenticated agent's name or description.",
+			description:
+				"Update the authenticated agent's description or ephemeral display name. Persistent names are owner-managed.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
@@ -543,10 +539,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const [updated] = await db
 				.update(schema.agentProfile)
 				.set({ ...body, updatedAt: new Date() })
-				.where(eq(schema.agentProfile.id, agent.id))
+				.where(
+					and(
+						eq(schema.agentProfile.id, agent.id),
+						eq(schema.agentProfile.userId, c.get("user").id),
+						eq(schema.agentProfile.agentAuthId, c.get("agentSession").agent.id),
+						body.name !== undefined ? eq(schema.agentProfile.kind, "ephemeral") : undefined,
+					),
+				)
 				.returning();
 
-			if (!updated) return c.json({ error: "Agent not found" }, 404);
+			if (!updated)
+				return c.json(
+					{
+						error: "agent_self_update_rejected",
+						message: "The agent binding or owner-managed name changed. Inspect the profile before retrying.",
+					},
+					403,
+				);
 
 			return c.json(updated, 200);
 		},

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 
 const wrapper = resolve(import.meta.dir, "../../../skill/scripts/yello");
 
-test("a missing CLI produces a Codex UI warning without model context", () => {
+test("an unpublished source plugin produces a Codex UI warning without model context", () => {
 	const root = mkdtempSync(join(tmpdir(), "yello-wrapper-missing-"));
 
 	try {
@@ -16,30 +16,23 @@ test("a missing CLI produces a Codex UI warning without model context", () => {
 		expect(result.exitCode).toBe(0);
 		const output = JSON.parse(result.stdout.toString());
 		expect(Object.keys(output)).toEqual(["systemMessage"]);
-		expect(output.systemMessage).toContain("CLI is not installed");
-		expect(output.systemMessage).toContain("yello login");
+		expect(output.systemMessage).toContain("plugin runtime setup failed");
+		expect(result.stderr.toString()).toContain("no pinned runtime manifest");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
 });
 
-test.each([
-	["YELLO_HOME", "custom/current/yello"],
-	["YELLO_INSTALL_DIR", "custom/yello"],
-	["XDG_DATA_HOME", "custom/yello/current/yello"],
-	["YELLO_BIN", "custom"],
-	["", "home/.local/bin/yello"],
-	["", "home/.local/share/yello/current/yello"],
-])("plugin hooks find %s installations without a shell PATH (%s)", (variable, relative) => {
+test("the explicit development runtime preserves arguments without a shell PATH", () => {
 	const root = mkdtempSync(join(tmpdir(), "yello-wrapper-"));
 
 	try {
-		const executable = join(root, relative);
+		const executable = join(root, "custom");
 		mkdirSync(dirname(executable), { recursive: true });
 		writeFileSync(executable, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
 		const env: Record<string, string> = { HOME: join(root, "home"), PATH: join(root, "empty") };
 
-		if (variable) env[variable] = join(root, "custom");
+		env.YELLO_BIN = executable;
 		const result = Bun.spawnSync(["/bin/sh", wrapper, "hooks", "session-start", "argument with spaces"], { env });
 		expect(result.exitCode).toBe(0);
 		expect(result.stdout.toString()).toBe("hooks\nsession-start\nargument with spaces\n");

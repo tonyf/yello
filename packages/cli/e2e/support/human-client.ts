@@ -74,6 +74,13 @@ export class HumanClient {
 		});
 	}
 
+	createApiKey(scopes: string[]): Promise<{ key: string }> {
+		return this.request("/api/api-keys", {
+			method: "POST",
+			body: JSON.stringify({ name: "e2e", scopes, organizationId: null, expiresInDays: null }),
+		});
+	}
+
 	deleteAgent(agentId: string): Promise<{ deleted: true; agentId: string; deletedChatIds: string[] }> {
 		return this.request(`/api/agents/${encodeURIComponent(agentId)}`, { method: "DELETE" });
 	}

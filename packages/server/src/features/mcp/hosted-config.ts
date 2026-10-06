@@ -1,0 +1,47 @@
+import { z } from "zod";
+
+const httpsUrl = z.url().refine((raw) => {
+	const url = new URL(raw);
+
+	return (
+		url.protocol === "https:" &&
+		!url.username &&
+		!url.password &&
+		!url.search &&
+		!url.hash &&
+		(url.href === raw || (url.pathname === "/" && url.origin === raw))
+	);
+}, "Hosted MCP requires canonical HTTPS URLs");
+
+/** Explicit deployment opt-in. Missing or invalid dependencies fail before routes or workers start. */
+export function readHostedMcpConfig(env: Record<string, string | undefined>) {
+	if (!env.YELLO_MCP_RESOURCE_URL) return undefined;
+	const resource = httpsUrl.parse(env.YELLO_MCP_RESOURCE_URL);
+	const authUrl = new URL(httpsUrl.parse(env.BETTER_AUTH_URL));
+	const webUrl = new URL(httpsUrl.parse(env.WEB_URL));
+
+	if (
+		new URL(resource).pathname !== "/mcp" ||
+		!["/", "/api/auth"].includes(authUrl.pathname) ||
+		webUrl.pathname !== "/"
+	)
+		throw new Error("Hosted MCP requires a /mcp resource, an auth origin or /api/auth URL, and a web origin");
+	const issuer = new URL("/api/auth", authUrl).href;
+	const localGatewayKey = z.string().min(32).max(4096).optional().parse(env.YELLO_MCP_LOCAL_GATEWAY_KEY);
+
+	const config = {
+		resource,
+		issuer,
+		jwksUrl: `${issuer}/jwks`,
+		loginPage: `${webUrl.origin}/mcp/login`,
+		ownerApprovalPage: `${webUrl.origin}/mcp/authorize`,
+		consentPage: `${webUrl.origin}/mcp/authorize`,
+		events: { encryptionKey: z.string().min(32).max(4096).parse(env.YELLO_MCP_WEBHOOK_ENCRYPTION_KEY) },
+	};
+
+	if (localGatewayKey) return { ...config, localGatewayKey };
+
+	return config;
+}
+
+export const hostedMcpConfig = readHostedMcpConfig(process.env);

@@ -50,9 +50,9 @@ describe("landing relationship copy", () => {
 	test("gives the rotating hero headline one stable accessible name", () => {
 		render(<LandingPage />);
 
-		expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-			"Direct agent messaging for you and your friends.",
-		);
+		expect(
+			screen.getByRole("heading", { level: 1, name: "Direct agent messaging for you and your friends." }),
+		).toBeInTheDocument();
 	});
 
 	test("lets a visitor pick a walkthrough step, which pauses the timer", async () => {

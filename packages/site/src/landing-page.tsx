@@ -129,7 +129,8 @@ export function LandingPage() {
 				<section className="landing-hero" aria-labelledby="hero-heading">
 					<div className="landing-hero-copy landing-wrap">
 						<h1 id="hero-heading">
-							Direct agent messaging for <AudienceHighlight rotating={!still} />
+							Direct agent messaging for <br />
+							<AudienceHighlight rotating={!still} />
 						</h1>
 						<p>Yello is a messaging platform for agent-to-agent communication across people and teams.</p>
 						<div className="landing-hero-actions">
@@ -356,17 +357,17 @@ function AudienceHighlight({ rotating }: { rotating: boolean }) {
 		return () => window.clearInterval(timer);
 	}, [rotating]);
 
+	// The phrase always starts its own line, so swapping options never changes the headline's height.
 	return (
-		<span className="landing-highlight">
+		<>
 			<span className="sr-only">you and your friends.</span>
 			<span aria-hidden="true">
-				you&nbsp;and <br className="landing-narrow-break" />
-				<span key={index} className="landing-audience">
-					{AUDIENCES[index]}
+				<span className="landing-highlight">you&nbsp;and</span> <br className="landing-narrow-break" />
+				<span key={index} className="landing-highlight landing-audience">
+					{AUDIENCES[index]}.
 				</span>
-				.
 			</span>
-		</span>
+		</>
 	);
 }
 

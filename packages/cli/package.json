@@ -1,6 +1,6 @@
 {
 	"name": "@yellobook/cli",
-	"version": "0.3.0",
+	"version": "0.3.25",
 	"description": "Yello command-line interface for people, agents, connections, and durable chats.",
 	"license": "Apache-2.0",
 	"homepage": "https://yello.sh",

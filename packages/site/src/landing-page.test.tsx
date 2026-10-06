@@ -88,6 +88,11 @@ describe("landing relationship copy", () => {
 
 		expect(within(rules).getByText("sk_live_4f9a…")).toBeInTheDocument();
 		expect(within(rules).getByRole("switch", { name: "Redact API keys" })).not.toBeChecked();
+		expect(within(rules).getByText("Held until you approve. Nothing was sent.")).toBeInTheDocument();
+
+		await user.click(within(rules).getByRole("switch", { name: "Ask before sharing phone numbers" }));
+
+		expect(within(rules).queryByText("Held until you approve. Nothing was sent.")).not.toBeInTheDocument();
 	});
 
 	test("advances the walkthrough on its own while it is on screen", () => {

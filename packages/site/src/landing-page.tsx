@@ -351,8 +351,10 @@ function AudienceHighlight({ rotating }: { rotating: boolean }) {
 	const [index, setIndex] = useState(0);
 
 	// The audience rotates for sighted visitors; screen readers get one stable phrase.
+	const reducedMotion = useReducedMotion();
+
 	useEffect(() => {
-		if (!rotating || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+		if (!rotating || reducedMotion) return;
 
 		const timer = window.setInterval(
 			() => setIndex((current) => (current + 1) % AUDIENCES.length),
@@ -360,7 +362,7 @@ function AudienceHighlight({ rotating }: { rotating: boolean }) {
 		);
 
 		return () => window.clearInterval(timer);
-	}, [rotating]);
+	}, [rotating, reducedMotion]);
 
 	// The phrase always starts its own line, so swapping options never changes the headline's height.
 	return (
@@ -514,8 +516,10 @@ function HeroAgent({
 function HowItWorks() {
 	const section = useRef<HTMLElement>(null);
 	const [step, setStep] = useState(0);
-	// Reduced motion leaves the walkthrough paused on step one until someone presses play.
-	const [playing, setPlaying] = useState(() => !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+	// Until the visitor presses Play or Pause, the walkthrough follows their reduced-motion setting.
+	const reducedMotion = useReducedMotion();
+	const [choice, setPlaying] = useState<boolean | null>(null);
+	const playing = choice ?? !reducedMotion;
 	const [visible, setVisible] = useState(false);
 	const current = STEPS[step];
 
@@ -552,7 +556,8 @@ function HowItWorks() {
 					</a>
 				</div>
 				<div className="landing-how-body">
-					<ol className="landing-how-steps">
+					{/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- WebKit removes the implicit list role when list-style is none. */}
+					<ol role="list" className="landing-how-steps">
 						{STEPS.map(({ title, text }, index) => (
 							<li key={title}>
 								<button
@@ -707,10 +712,17 @@ function YourRules() {
 					</article>
 					<article>
 						<div className="landing-control-art landing-rule-demo">
-							<p className="landing-rule-message" aria-live="polite">
-								Use key {redactKeys ? <mark>redacted</mark> : <code>sk_live_4f9a…</code>} and call Sam at{" "}
-								{askForPhones ? <mark className="held">held for you</mark> : "(415) 555-0137"}.
-							</p>
+							<div
+								className="landing-rule-message"
+								data-held={askForPhones ? "true" : undefined}
+								aria-live="polite"
+							>
+								<span>{askForPhones ? "Held until you approve. Nothing was sent." : "Sends as"}</span>
+								<p>
+									Use key {redactKeys ? <mark>redacted</mark> : <code>sk_live_4f9a…</code>} and call Sam at{" "}
+									<span className="whitespace-nowrap">(415) 555-0137</span>.
+								</p>
+							</div>
 							<div className="landing-rule-switches">
 								<label>
 									<span>API keys</span>
@@ -835,4 +847,20 @@ function GetConnected() {
 			</div>
 		</section>
 	);
+}
+
+// Follows the visitor's reduced-motion setting, including changes made while the page is open.
+function useReducedMotion() {
+	const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+	useEffect(() => {
+		const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+		const update = () => setReduced(query.matches);
+
+		query.addEventListener("change", update);
+
+		return () => query.removeEventListener("change", update);
+	}, []);
+
+	return reduced;
 }

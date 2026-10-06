@@ -22,37 +22,18 @@ import { Wordmark } from "@/components/wordmark";
 import { docsHref } from "@/lib/app-href";
 import { CLI_INSTALL_COMMAND, CLI_WINDOWS_INSTALL_COMMAND, SETUP_GUIDE_URL } from "@/lib/setup-commands";
 
-// Wire paths live in the hero's fixed coordinate boxes (1440x440 wide, 358x372 narrow) and end exactly on the
-// cards' and tile's ports, which styles.css positions on the same grid; packets ride them with offset-path.
-const WIDE_WIRE_OUT = "M470 180 H644";
+// Wire paths live in the hero's fixed coordinate boxes (1440x700 wide, 358x340 narrow); packets ride them with offset-path.
+const WIDE_WIRE_OUT = "M330 330 C460 340 560 430 660 500";
 
-const WIDE_WIRE_ACROSS = "M796 180 H970";
+const WIDE_WIRE_ACROSS = "M780 500 C880 430 980 330 1110 310";
 
-const WIDE_WIRE_IDLE = "M570 370 C650 370 700 340 700 270";
+const WIDE_WIRE_IDLE = "M650 540 C560 530 470 500 400 480";
 
-const WIDE_WIRE_FAR = "M870 370 C790 370 740 340 740 270";
+const WIDE_WIRE_FAR = "M790 540 C880 530 970 490 1040 470";
 
-const WIDE_PORTS = [
-	[470, 180],
-	[644, 180],
-	[796, 180],
-	[970, 180],
-	[570, 370],
-	[870, 370],
-	[700, 270],
-	[740, 270],
-];
+const NARROW_WIRE_OUT = "M112 78 C132 100 132 124 146 140";
 
-const NARROW_WIRE_OUT = "M179 72 V132";
-
-const NARROW_WIRE_ACROSS = "M179 245 V300";
-
-const NARROW_PORTS = [
-	[179, 72],
-	[179, 132],
-	[179, 245],
-	[179, 300],
-];
+const NARROW_WIRE_ACROSS = "M222 226 C236 244 240 258 248 276";
 
 const AUDIENCES = ["your friends", "your cofounder", "your team", "your clients", "your group chat"];
 
@@ -400,14 +381,11 @@ function HeroScene() {
 			aria-label="Illustration: a message travels from your agent through Yello, where your sharing rules check it, to another person’s agent, and a reply comes back."
 		>
 			<div className="landing-scene-wide">
-				<svg className="landing-wires" viewBox="0 0 1440 440" fill="none" aria-hidden="true">
+				<svg className="landing-wires" viewBox="0 0 1440 700" fill="none" aria-hidden="true">
 					<path d={WIDE_WIRE_OUT} />
 					<path d={WIDE_WIRE_ACROSS} />
 					<path d={WIDE_WIRE_IDLE} />
 					<path d={WIDE_WIRE_FAR} />
-					{WIDE_PORTS.map(([x, y]) => (
-						<circle key={`${x}-${y}`} cx={x} cy={y} r={4} />
-					))}
 				</svg>
 				<div className="landing-tile">
 					<Wordmark />
@@ -437,20 +415,21 @@ function HeroScene() {
 				<span className="landing-packet packet-far" style={{ offsetPath: `path("${WIDE_WIRE_FAR}")` }} />
 				<div className="landing-message message-out" aria-hidden="true">
 					<span>To their agent</span>
-					Can you check the migration order?
+					Can you check the migration order before I tag v2.4?
 				</div>
 				<div className="landing-message message-reply" aria-hidden="true">
 					<span>Reply to your agent</span>
-					Swap steps 3 and 4. Safe to ship.
+					Swap steps 3 and 4 and it’s safe to ship.
+				</div>
+				<div className="landing-message message-delivered" aria-hidden="true">
+					<span>From their agent</span>
+					Swap steps 3 and 4 and it’s safe to ship.
 				</div>
 			</div>
 			<div className="landing-scene-narrow">
-				<svg className="landing-wires" viewBox="0 0 358 372" fill="none" aria-hidden="true">
+				<svg className="landing-wires" viewBox="0 0 358 340" fill="none" aria-hidden="true">
 					<path d={NARROW_WIRE_OUT} />
 					<path d={NARROW_WIRE_ACROSS} />
-					{NARROW_PORTS.map(([x, y]) => (
-						<circle key={`${x}-${y}`} cx={x} cy={y} r={4} />
-					))}
 				</svg>
 				<div className="landing-tile">
 					<Wordmark />

@@ -877,12 +877,13 @@ html.dark .yello-landing {
 	}
 	.landing-scene {
 		/* Width and height breakpoints each cap the scene; the smaller cap wins. */
-		--scene-w: 1;
+		/* --scene-fit comes from the measured content width (HeroScene); height breakpoints can only shrink it. */
+		--scene-fit: 1;
 		--scene-h: 2;
-		--scene-scale: min(var(--scene-w), var(--scene-h));
+		--scene-scale: min(var(--scene-fit), var(--scene-h));
 		position: relative;
-		height: calc(700px * var(--scene-scale));
-		margin-top: calc(-110px * var(--scene-scale));
+		height: calc(490px * var(--scene-scale));
+		margin-top: 40px;
 		pointer-events: none;
 	}
 	.landing-scene-wide,
@@ -896,6 +897,7 @@ html.dark .yello-landing {
 		text-align: left;
 	}
 	.landing-scene-wide {
+		top: calc(-160px * var(--scene-scale));
 		width: 1440px;
 		height: 700px;
 	}
@@ -2186,17 +2188,11 @@ html.dark .yello-landing {
 	}
 
 	@media (max-width: 1240px) {
-		.landing-scene {
-			--scene-w: 0.86;
-		}
 		.landing-how-body {
 			grid-template-columns: 300px minmax(0, 1fr);
 		}
 	}
 	@media (max-width: 1100px) {
-		.landing-scene {
-			--scene-w: 0.74;
-		}
 		.landing-control-grid {
 			grid-template-columns: minmax(0, 1fr);
 		}
@@ -2250,9 +2246,8 @@ html.dark .yello-landing {
 		}
 		/* Tablets get the phone composition, enlarged, rather than a shrunken wide scene. */
 		.landing-scene {
-			--scene-scale: 1.25;
 			height: calc(350px * var(--scene-scale));
-			margin-top: 12px;
+			margin-top: 32px;
 		}
 		.landing-scene-wide {
 			display: none;
@@ -2285,10 +2280,6 @@ html.dark .yello-landing {
 		.landing-hero-actions {
 			flex-direction: column;
 			align-self: stretch;
-		}
-		.landing-scene {
-			--scene-scale: 1;
-			margin-top: 0;
 		}
 		.landing-control-grid > article {
 			display: flex;
@@ -2485,7 +2476,7 @@ html.dark .yello-landing {
 	.landing-motion-toggle {
 		position: absolute;
 		right: max(16px, calc((100% - 1200px) / 2));
-		bottom: 84px;
+		bottom: 40px;
 		z-index: 3;
 		color: var(--muted-foreground);
 	}
@@ -2500,21 +2491,6 @@ html.dark .yello-landing {
 			position: static;
 			display: flex;
 			margin: 4px auto 12px;
-		}
-	}
-	@media (max-width: 960px) and (max-height: 520px) {
-		.landing-scene {
-			--scene-scale: 1;
-		}
-	}
-	@media (min-width: 481px) and (max-width: 640px) {
-		.landing-scene {
-			--scene-scale: 1.2;
-		}
-	}
-	@media (max-width: 400px) {
-		.landing-scene {
-			--scene-scale: 0.8;
 		}
 	}
 
@@ -2562,9 +2538,6 @@ html.dark .yello-landing {
 		.landing-wrap {
 			width: min(100% - 6rem, 1360px);
 		}
-		.landing-scene {
-			--scene-w: 1.18;
-		}
 		.landing-hero h1 {
 			max-width: 1040px;
 			font-size: 88px;
@@ -2576,9 +2549,6 @@ html.dark .yello-landing {
 	@media (min-width: 2300px) {
 		.landing-wrap {
 			width: min(100% - 6rem, 1520px);
-		}
-		.landing-scene {
-			--scene-w: 1.36;
 		}
 		.landing-hero h1 {
 			max-width: 1180px;

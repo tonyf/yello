@@ -35,6 +35,11 @@ const NARROW_WIRE_OUT = "M112 78 C132 100 132 124 146 140";
 
 const NARROW_WIRE_ACROSS = "M222 226 C236 244 240 258 248 276";
 
+// Widths the drawings actually occupy inside those boxes; the scene scales so that width fills the content column.
+const SCENE_WIDE_WIDTH = 1240;
+
+const SCENE_NARROW_WIDTH = 362;
+
 const AUDIENCES = ["your friends", "your cofounder", "your team", "your clients", "your group chat"];
 
 const AUDIENCE_INTERVAL_MS = 2600;
@@ -372,9 +377,36 @@ function AudienceHighlight({ rotating }: { rotating: boolean }) {
 }
 
 function HeroScene() {
+	const figure = useRef<HTMLElement>(null);
+
+	useEffect(() => {
+		const element = figure.current;
+		const narrow = window.matchMedia("(max-width: 960px)");
+
+		if (!element) return;
+
+		// Wide screens may grow the drawing a little past its design size; phones and tablets cap at 1.35x.
+		const fit = () => {
+			const [width, cap] = narrow.matches ? [SCENE_NARROW_WIDTH, 1.35] : [SCENE_WIDE_WIDTH, 1.15];
+
+			element.style.setProperty("--scene-fit", String(Math.min(cap, element.clientWidth / width)));
+		};
+
+		const observer = new ResizeObserver(fit);
+
+		observer.observe(element);
+		narrow.addEventListener("change", fit);
+
+		return () => {
+			observer.disconnect();
+			narrow.removeEventListener("change", fit);
+		};
+	}, []);
+
 	return (
 		<figure
-			className="landing-scene"
+			ref={figure}
+			className="landing-scene landing-wrap"
 			// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- One described graphic built from animated DOM parts; an img cannot render them, and the role keeps the alternating status text out of the accessibility tree.
 			role="img"
 			data-motion="off"

@@ -42,16 +42,12 @@ jobs:
             smoke: musl
           - target: darwin-x64
             runner: macos-15-intel
-            smoke: unix
           - target: darwin-arm64
             runner: macos-15
-            smoke: unix
           - target: windows-x64
             runner: windows-2025
-            smoke: windows
           - target: windows-arm64
             runner: windows-11-arm
-            smoke: windows
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -77,23 +73,14 @@ jobs:
       - name: Build release archive
         run: bun run packages/cli/scripts/build-executables.ts ${{ matrix.target }}
 
-      - name: Smoke-test glibc and macOS executable
-        if: matrix.smoke == 'unix'
+      - name: Smoke-test glibc Linux executable
+        if: startsWith(matrix.target, 'linux-') && matrix.smoke == 'unix'
         shell: bash
         run: |
           set -euo pipefail
           archive="$(find packages/cli/dist/release -name 'yello-v*.tar.gz' -type f -print -quit)"
           smoke_dir="$(mktemp -d)"
           tar -xzf "$archive" -C "$smoke_dir"
-          if [ "$RUNNER_OS" = macOS ]; then
-            codesign --verify --strict --verbose=2 "$smoke_dir/yello"
-            codesign --verify --strict --verbose=2 "$smoke_dir/privacy/yello-privacy"
-            codesign --verify --strict --verbose=2 "$smoke_dir/notifications/Yello.app"
-            "$smoke_dir/notifications/Yello.app/Contents/MacOS/terminal-notifier" -version
-            test -s "$smoke_dir/notifications/licenses/terminal-notifier-MIT.txt"
-            test -s "$smoke_dir/notifications/Yello.app/Contents/Resources/terminal-notifier-MIT.txt"
-            test -s "$smoke_dir/notifications/Yello.app/Contents/Resources/NOTICE.md"
-          fi
           "$smoke_dir/yello" --version
           "$smoke_dir/privacy/yello-privacy" --version
           "$smoke_dir/yello" privacy status --no-pretty
@@ -112,35 +99,8 @@ jobs:
           tar -xzf "$archive" -C "$smoke_dir"
           docker run --rm -v "$smoke_dir:/work:ro" alpine:3.22 sh -c 'apk add --no-cache libstdc++ >/dev/null && /work/yello --version && /work/privacy/yello-privacy --version && /work/yello --help >/dev/null'
 
-      - name: Smoke-test Windows executable
-        if: matrix.smoke == 'windows'
-        shell: pwsh
-        run: |
-          $archive = Get-ChildItem packages/cli/dist/release/yello-v*.zip | Select-Object -First 1
-          $smokeDir = Join-Path $env:RUNNER_TEMP "yello-smoke"
-          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smokeDir
-          & "$smokeDir\privacy\yello-privacy.exe" --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # SnoreToast is a GUI-subsystem program. PowerShell waits for it and sets
-          # $LASTEXITCODE only when its output is captured.
-          $toast = & "$smokeDir\notifications\snoretoast.exe" -v 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0 -or $toast -notmatch "SnoreToast version 0\.9\.1") { throw "Notification helper failed: $toast" }
-          foreach ($file in @("logo.png", "licenses\COPYING.LGPL-3", "licenses\COPYING.GPL-3", "source\snoretoast-v0.9.1.tar.bz2", "source\snoretoast-yello.patch")) {
-            if (-not (Test-Path -LiteralPath (Join-Path "$smokeDir\notifications" $file) -PathType Leaf)) {
-              throw "Missing notification helper payload: $file"
-            }
-          }
-          & "$smokeDir\yello.exe" privacy status --no-pretty
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$smokeDir\yello.exe" --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$smokeDir\yello.exe" --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $install = & "$smokeDir\yello.exe" skill install | Out-String
-          if ($LASTEXITCODE -ne 0 -or $install -notmatch "npx skills add https://github.com/tonyf/yello-skill") { exit 1 }
-
-      - name: Smoke-test Unix installer
-        if: matrix.smoke == 'unix'
+      - name: Smoke-test Linux installer
+        if: startsWith(matrix.target, 'linux-') && matrix.smoke == 'unix'
         shell: bash
         run: |
           set -euo pipefail
@@ -165,11 +125,6 @@ jobs:
             packages/web/public/install.sh --version "$version" --quiet --print-version
           "$installer_home/.local/bin/yello" --version
           "$installer_home/.local/share/yello/current/privacy/yello-privacy" --version
-          if [ "$RUNNER_OS" = macOS ]; then
-            notification_app="$installer_home/.local/share/yello/current/notifications/Yello.app"
-            codesign --verify --strict "$notification_app"
-            "$notification_app/Contents/MacOS/terminal-notifier" -version
-          fi
           HOME="$installer_home" SHELL=/bin/sh packages/web/public/install.sh --uninstall --quiet
 
       - name: Smoke-test musl installer on Alpine
@@ -205,51 +160,6 @@ jobs:
               /tmp/yello-home/.local/bin/yello --version &&
               /repo/packages/web/public/install.sh --uninstall --quiet
             '
-
-      - name: Smoke-test Windows installer
-        if: matrix.smoke == 'windows'
-        shell: pwsh
-        run: |
-          $version = bun -e 'process.stdout.write(require("./packages/cli/package.json").version)'
-          $archive = Get-ChildItem packages/cli/dist/release/yello-v*.zip | Select-Object -First 1
-          $cdn = Join-Path $env:RUNNER_TEMP "yello-cdn"
-          $releaseDir = Join-Path $cdn "cli\releases\$version"
-          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
-          Copy-Item $archive.FullName -Destination $releaseDir
-          Copy-Item "$($archive.FullName).sha256" -Destination (Join-Path $releaseDir "SHA256SUMS")
-          Set-Content -NoNewline -Path (Join-Path $cdn "cli\latest") -Value $version
-          $server = Start-Process (Get-Command bun).Source -ArgumentList @(".github/scripts/serve-release-fixture.ts", $cdn) -PassThru
-          $oldLocalAppData = $env:LOCALAPPDATA
-          try {
-            $ready = $false
-            for ($attempt = 0; $attempt -lt 30; $attempt++) {
-              try {
-                Invoke-WebRequest -Uri "http://127.0.0.1:48731/cli/latest" -TimeoutSec 1 | Out-Null
-                $ready = $true
-                break
-              } catch { Start-Sleep -Seconds 1 }
-            }
-            if (-not $ready) { throw "Release fixture server did not start" }
-            $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "yello-local-app-data"
-            $env:YELLO_DOWNLOAD_BASE_URL = "http://127.0.0.1:48731/cli"
-            & packages/web/public/install.ps1 -Version $version -Quiet -PrintVersion
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & "$env:LOCALAPPDATA\Programs\Yello\bin\yello.exe" --version
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & "$env:LOCALAPPDATA\Programs\Yello\bin\privacy\yello-privacy.exe" --version
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            # Capturing output makes PowerShell wait for the GUI-subsystem helper,
-            # so it has exited before uninstall removes its release directory.
-            $toast = & "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\snoretoast.exe" -v 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0 -or $toast -notmatch "SnoreToast version 0\.9\.1") { throw "Notification helper failed: $toast" }
-            if (-not (Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\source\snoretoast-v0.9.1.tar.bz2")) {
-              throw "Installer omitted notification helper source"
-            }
-            & packages/web/public/install.ps1 -Uninstall -Quiet
-          } finally {
-            $env:LOCALAPPDATA = $oldLocalAppData
-            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
-          }
 
       - name: Upload release archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

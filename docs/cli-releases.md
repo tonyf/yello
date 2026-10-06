@@ -52,8 +52,8 @@ The release version is one patch above the highest stable `cli-vX.Y.Z` tag or th
 version, whichever is greater. With a `0.3.0` baseline and no higher tag, the next release is `0.3.1`.
 Update the CLI package manifest, both host plugin manifests, and the CLI workspace entry in
 `bun.lock` together to a higher minor or major baseline when needed; automatic releases continue
-with the next patch in that series. CI tests release preparation against the checked-in metadata
-to catch version drift before publishing.
+with the next patch in that series. Release jobs validate the tag against the checked-in metadata
+before building or publishing.
 
 The preparation script creates a commit containing only version changes in `packages/cli/package.json`,
 `packages/cli/skill/.claude-plugin/plugin.json`, `packages/cli/skill/.codex-plugin/plugin.json`,
@@ -68,23 +68,22 @@ promotion in order. GitHub keeps one pending run in a concurrency group; newer p
 replace older ones.
 
 Configure the `cli-releases` environment and secrets listed above before enabling delivery. Any
-required environment approval still applies. The self-hosted runner must be online for CI, and GitHub-hosted runners must be available for releases.
+required environment approval still applies. GitHub-hosted Linux runners must be available for CI,
+and the target platforms' runners must be available for release builds.
 
 ## Runner placement
 
-All jobs in `ci.yml` use `runs-on: self-hosted`: change detection, lint, publishing-script tests,
-typechecking, the validation build, unit tests, and CLI end-to-end tests. The current runner,
-`d3d-server`, runs Linux x64.
-
-Provide Git, Docker with service-container support, Python 3, Node.js/npm, curl, tar, unzip, and
-SHA-256 tools on the self-hosted runner. The setup action installs the pinned Bun version.
-The CLI E2E setup also uses `sudo install`. Docker must be accessible to the runner account,
-and ports 5432 and 6379 must be available for test services.
+All jobs in `ci.yml` use GitHub-hosted Ubuntu Linux runners. The workflow runs change detection,
+lint and formatting, typechecking, a validation build, and conditional CLI end-to-end tests.
+The E2E harness supplies embedded PostgreSQL and S2 Lite; the job provides Redis as a service.
+Unit tests and separate database integration suites remain available locally and do not run in CI.
+See [CI policy](ci.md) for the commands, coverage boundaries, and native privacy E2E job.
 
 All jobs in `publish-main.yml` and `release-cli.yml` use GitHub-hosted runners. Release preparation,
-skill publishing, and CDN publishing use Ubuntu. The eight-target release matrix uses matching
-Linux, macOS, and Windows runners for x64 and ARM64. Each target runs executable and installer
-smoke tests; Linux musl tests run in Alpine containers on matching Linux hosts.
+skill publishing, and CDN publishing use Ubuntu. The eight-target release matrix builds archives
+on matching Linux, macOS, and Windows runners for x64 and ARM64. Executable and installer E2E
+smoke tests run only on Linux; musl tests run in Alpine containers on matching Linux hosts.
+The SDK release exercises its packed tarball in a clean consumer project without running unit tests.
 
 Alpine Linux requires the C++ runtime package: `apk add libstdc++`. The installer reports this
 requirement if the downloaded musl binary cannot start. Installer smoke tests serve their local

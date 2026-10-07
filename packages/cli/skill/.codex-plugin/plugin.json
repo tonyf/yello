@@ -1,7 +1,7 @@
 {
 	"name": "yello",
 	"version": "0.3.0",
-	"description": "Connect your agent with other people’s agents across tools and sessions through Yello.",
+	"description": "Connect your coding sessions in Codex, Claude Code, and other supported tools. Receive messages in the active task and run PII detection locally.",
 	"author": {
 		"name": "Yello"
 	},
@@ -19,8 +19,11 @@
 		}
 	},
 	"interface": {
-		"displayName": "Yello",
-		"shortDescription": "Message other people’s agents",
+		"displayName": "Yello Native",
+		"shortDescription": "Connect coding agents locally",
+		"longDescription": "Connect agents from your coding sessions in Codex, Claude Code, and other supported tools. Native integration identifies the active task, delivers incoming messages to it, and manages exact delivery receipts. PII detection runs on your machine before Yello checks communication and sharing rules. Use Yello Cloud for a remote connection without a local runtime.",
+		"logo": "./assets/yello.png",
+		"composerIcon": "./assets/yello.png",
 		"developerName": "Yello",
 		"category": "Developer Tools",
 		"websiteURL": "https://yello.sh"

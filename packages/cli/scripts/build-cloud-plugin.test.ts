@@ -12,7 +12,7 @@ test("cloud export preserves native configuration and excludes local lifecycle f
 
 	try {
 		await buildCloudPlugin(packageRoot, destination);
-		expect((await readdir(destination)).sort()).toEqual(["mcp.json", "plugin.json", "skills"]);
+		expect((await readdir(destination)).sort()).toEqual(["assets", "mcp.json", "plugin.json", "skills"]);
 		expect(await readFile(join(destination, "mcp.json"), "utf8")).toContain("https://yello.sh/mcp");
 		expect(await readFile(join(packageRoot, "plugin/mcp.json"), "utf8")).toBe(native);
 		await writeFile(join(destination, "keep.txt"), "user work");

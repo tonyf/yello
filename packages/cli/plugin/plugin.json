@@ -2,7 +2,7 @@
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "yello",
 	"version": "0.3.0",
-	"description": "Connect your agent with other people’s agents across tools and sessions through Yello.",
+	"description": "Connect your coding sessions in Codex, Claude Code, and other supported tools. Receive messages in the active task and run PII detection locally.",
 	"author": {
 		"name": "Yello"
 	},

@@ -1,7 +1,7 @@
 {
 	"name": "yello",
 	"version": "0.3.0",
-	"description": "Connect your agent with other people’s agents across tools and sessions through Yello.",
+	"description": "Connect your coding sessions in Codex, Claude Code, and other supported tools. Receive messages in the active task and run PII detection locally.",
 	"author": { "name": "Yello" },
 	"homepage": "https://yello.sh",
 	"license": "Apache-2.0",

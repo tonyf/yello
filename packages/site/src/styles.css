@@ -861,21 +861,40 @@ html.dark .yello-landing {
 	.landing-audience {
 		display: inline-block;
 		text-align: left;
-		transition: width 520ms cubic-bezier(0.65, 0, 0.35, 1);
+		transition: width 380ms cubic-bezier(0.65, 0, 0.35, 1);
 	}
 	.landing-audience-text {
 		display: inline-block;
-		/* backwards fill only: once it has played, the leaving transition below can take over. */
-		animation: landing-audience-in 480ms 100ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 		transition:
-			opacity 200ms ease,
-			filter 200ms ease,
-			translate 200ms ease;
+			opacity 480ms cubic-bezier(0.2, 0.8, 0.2, 1),
+			filter 480ms cubic-bezier(0.2, 0.8, 0.2, 1),
+			translate 480ms cubic-bezier(0.2, 0.8, 0.2, 1);
 	}
-	.landing-audience[data-leaving] .landing-audience-text {
+	.landing-audience[data-phase="leaving"] .landing-audience-text {
 		opacity: 0;
 		filter: blur(6px);
 		translate: 0 -0.12em;
+		transition-duration: 200ms;
+	}
+	.landing-audience[data-phase="entering"] .landing-audience-text {
+		opacity: 0;
+		filter: blur(6px);
+		translate: 0 0.2em;
+		transition: none;
+	}
+	/* The marker belongs to the phrase: it leaves with it and draws back in, left to right, under the next one. */
+	.landing-audience::after {
+		transform-origin: left center;
+		transition:
+			scale 420ms cubic-bezier(0.2, 0.8, 0.2, 1) 160ms,
+			opacity 200ms ease 160ms;
+	}
+	.landing-audience:not([data-phase="shown"])::after {
+		scale: 0 1;
+		opacity: 0;
+		transition:
+			scale 200ms ease,
+			opacity 200ms ease;
 	}
 	.landing-audience-measure {
 		position: absolute;
@@ -2880,18 +2899,6 @@ html.dark .yello-landing {
 	100% {
 		offset-distance: 100%;
 		opacity: 0;
-	}
-}
-@keyframes landing-audience-in {
-	from {
-		opacity: 0;
-		filter: blur(6px);
-		translate: 0 0.2em;
-	}
-	to {
-		opacity: 1;
-		filter: blur(0);
-		translate: 0 0;
 	}
 }
 @keyframes landing-direct-forward {

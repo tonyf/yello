@@ -339,7 +339,8 @@ export function LandingPage() {
 
 function AudienceHighlight() {
 	const [index, setIndex] = useState(0);
-	const [leaving, setLeaving] = useState(false);
+	// leaving: the old phrase fades out; entering: the next one is placed, invisible; shown: it fades in.
+	const [phase, setPhase] = useState<"shown" | "leaving" | "entering">("shown");
 	const [widths, setWidths] = useState<number[]>([]);
 	const measures = useRef<(HTMLSpanElement | null)[]>([]);
 	// The audience rotates for sighted visitors; screen readers get one stable phrase.
@@ -365,20 +366,27 @@ function AudienceHighlight() {
 		if (reducedMotion) return;
 
 		let swap: number | undefined;
+		let reveal: number | undefined;
 
 		const timer = window.setInterval(() => {
-			setLeaving(true);
+			setPhase("leaving");
 			swap = window.setTimeout(() => {
 				setIndex((current) => (current + 1) % AUDIENCES.length);
-				setLeaving(false);
+				setPhase("entering");
+				// A short beat so the hidden state is painted before transitioning to shown.
+				reveal = window.setTimeout(() => setPhase("shown"), 40);
 			}, AUDIENCE_FADE_MS);
 		}, AUDIENCE_HOLD_MS);
 
 		return () => {
 			window.clearInterval(timer);
 			window.clearTimeout(swap);
+			window.clearTimeout(reveal);
 		};
 	}, [reducedMotion]);
+
+	// The slot starts easing to the next phrase's width while the old one fades, so the new one lands in place.
+	const slot = widths[phase === "leaving" ? (index + 1) % AUDIENCES.length : index];
 
 	// The phrase always starts its own line, so swapping options never changes the headline's height.
 	return (
@@ -388,12 +396,10 @@ function AudienceHighlight() {
 				you&nbsp;and <br className="landing-narrow-break" />
 				<span
 					className="landing-highlight landing-audience"
-					data-leaving={leaving ? "true" : undefined}
-					style={widths[index] ? { width: widths[index] } : undefined}
+					data-phase={phase}
+					style={slot ? { width: slot } : undefined}
 				>
-					<span key={index} className="landing-audience-text">
-						{AUDIENCES[index]}.
-					</span>
+					<span className="landing-audience-text">{AUDIENCES[index]}.</span>
 					{AUDIENCES.map((audience, option) => (
 						<span
 							key={audience}

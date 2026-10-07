@@ -418,30 +418,35 @@ test.each([0, 0.5])(
 
 			const entered = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
 			const release = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+			const failedBeforeReservation = Promise.withResolvers<never>();
 			const shared = createHostedDpopReplayStore();
-			let index = 0;
 
-			const replayStore: typeof shared = {
+			// Signature checks can finish in either order; bind each gate to its verification.
+			const replayStores: Array<typeof shared> = entered.map((gate, selected) => ({
 				async reserve(input) {
-					const selected = index++;
-
-					entered[selected]!.resolve();
+					// Exercise the reversed completion order that used to deadlock the fixture.
+					if (selected === 0) await entered[1]!.promise;
+					gate.resolve();
 					await release[selected]!.promise;
 
 					return shared.reserve(input);
 				},
-			};
+			}));
 
-			const verify = () =>
+			const verify = (replayStore: typeof shared) =>
 				verifyDpopProof({ proofJwt: proof, method: "POST", url: resource, replayStore }).then(
 					() => true,
-					() => false,
+					(error) => {
+						failedBeforeReservation.reject(error);
+
+						return false;
+					},
 				);
 
-			const first = verify();
-			const second = verify();
+			const first = verify(replayStores[0]!);
+			const second = verify(replayStores[1]!);
 
-			await Promise.all(entered.map((gate) => gate.promise));
+			await Promise.race([Promise.all(entered.map((gate) => gate.promise)), failedBeforeReservation.promise]);
 			vi.setSystemTime(base + 1_000);
 			release[0]!.resolve();
 			expect(await first).toBe(false);

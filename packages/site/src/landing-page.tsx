@@ -44,7 +44,9 @@ const SCENE_NARROW_WIDTH = 362;
 
 const AUDIENCES = ["your friends", "your cofounder", "your team", "your clients", "your group chat"];
 
-const AUDIENCE_INTERVAL_MS = 2600;
+const AUDIENCE_HOLD_MS = 2800;
+
+const AUDIENCE_FADE_MS = 200;
 
 const STEP_INTERVAL_MS = 5000;
 
@@ -337,19 +339,45 @@ export function LandingPage() {
 
 function AudienceHighlight() {
 	const [index, setIndex] = useState(0);
-
+	const [leaving, setLeaving] = useState(false);
+	const [widths, setWidths] = useState<number[]>([]);
+	const measures = useRef<(HTMLSpanElement | null)[]>([]);
 	// The audience rotates for sighted visitors; screen readers get one stable phrase.
 	const reducedMotion = useReducedMotion();
 
+	// Every phrase's rendered width, re-measured when the headline resizes, so the slot can ease between them.
+	useEffect(() => {
+		const headline = measures.current[0]?.closest("h1");
+
+		if (!headline) return;
+
+		const observer = new ResizeObserver(() =>
+			setWidths(measures.current.map((element) => element?.getBoundingClientRect().width ?? 0)),
+		);
+
+		observer.observe(headline);
+
+		return () => observer.disconnect();
+	}, []);
+
+	// The old phrase fades out first; the slot then eases to the next phrase's width while it fades in.
 	useEffect(() => {
 		if (reducedMotion) return;
 
-		const timer = window.setInterval(
-			() => setIndex((current) => (current + 1) % AUDIENCES.length),
-			AUDIENCE_INTERVAL_MS,
-		);
+		let swap: number | undefined;
 
-		return () => window.clearInterval(timer);
+		const timer = window.setInterval(() => {
+			setLeaving(true);
+			swap = window.setTimeout(() => {
+				setIndex((current) => (current + 1) % AUDIENCES.length);
+				setLeaving(false);
+			}, AUDIENCE_FADE_MS);
+		}, AUDIENCE_HOLD_MS);
+
+		return () => {
+			window.clearInterval(timer);
+			window.clearTimeout(swap);
+		};
 	}, [reducedMotion]);
 
 	// The phrase always starts its own line, so swapping options never changes the headline's height.
@@ -358,8 +386,25 @@ function AudienceHighlight() {
 			<span className="sr-only">you and your friends.</span>
 			<span aria-hidden="true">
 				you&nbsp;and <br className="landing-narrow-break" />
-				<span key={index} className="landing-highlight landing-audience">
-					{AUDIENCES[index]}.
+				<span
+					className="landing-highlight landing-audience"
+					data-leaving={leaving ? "true" : undefined}
+					style={widths[index] ? { width: widths[index] } : undefined}
+				>
+					<span key={index} className="landing-audience-text">
+						{AUDIENCES[index]}.
+					</span>
+					{AUDIENCES.map((audience, option) => (
+						<span
+							key={audience}
+							ref={(element) => {
+								measures.current[option] = element;
+							}}
+							className="landing-audience-measure"
+						>
+							{audience}.
+						</span>
+					))}
 				</span>
 			</span>
 		</>

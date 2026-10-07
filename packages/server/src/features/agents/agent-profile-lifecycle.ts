@@ -43,6 +43,7 @@ async function retireProfiles(agentIds: string[], unbindPersistent: boolean): Pr
 	if (agentIds.length === 0) return;
 
 	const binding = inArray(schema.agentProfile.agentAuthId, agentIds);
+	await db.delete(schema.mcpManagedRuntime).where(inArray(schema.mcpManagedRuntime.runtimeId, agentIds));
 	await db.delete(schema.agentProfile).where(and(eq(schema.agentProfile.kind, "ephemeral"), binding));
 
 	if (unbindPersistent) {

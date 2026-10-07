@@ -33,3 +33,19 @@ test.each([
 ])("unsafe or incompatible resource %s fails before mounting", (resource) => {
 	expect(() => readHostedMcpConfig({ ...env, YELLO_MCP_RESOURCE_URL: resource })).toThrow();
 });
+
+test("managed routing requires an explicit private destination and separate gateway factor", () => {
+	expect(() => readHostedMcpConfig({ ...env, YELLO_MCP_GATEWAY_URL: "http://mcp.railway.internal:8080" })).toThrow();
+	const managed = { ...env, YELLO_MCP_LOCAL_GATEWAY_KEY: "synthetic-managed-key-at-least-32-characters" };
+	expect(
+		readHostedMcpConfig({ ...managed, YELLO_MCP_GATEWAY_URL: "http://mcp.railway.internal:8080" })?.gatewayUrl,
+	).toBe("http://mcp.railway.internal:8080");
+
+	for (const url of [
+		"http://attacker.test",
+		"http://user:pass@mcp.railway.internal",
+		"http://mcp.railway.internal/mcp",
+		"http://mcp.railway.internal?token=secret",
+	])
+		expect(() => readHostedMcpConfig({ ...managed, YELLO_MCP_GATEWAY_URL: url })).toThrow();
+});

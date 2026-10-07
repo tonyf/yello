@@ -14,10 +14,16 @@ type ToolDispatcher = (
 export function registerMcpTools(
 	server: McpServer,
 	call: ToolDispatcher,
-	options: { names?: readonly ToolName[]; descriptions?: Partial<Record<ToolName, string>> } = {},
+	options: {
+		names?: readonly ToolName[];
+		descriptions?: Partial<Record<ToolName, string>>;
+		scopes?: Partial<Record<ToolName, readonly string[]>>;
+		resourceMetadataUrl?: string;
+	} = {},
 ) {
 	for (const name of options.names ?? toolNames) {
 		const { description, readOnly, idempotent, destructive } = toolDescriptions[name];
+		const securitySchemes = options.scopes ? [{ type: "oauth2", scopes: options.scopes[name] ?? [] }] : undefined;
 
 		server.registerTool(
 			name,
@@ -25,6 +31,7 @@ export function registerMcpTools(
 				description: options.descriptions?.[name] ?? description,
 				inputSchema: toolInputs[name],
 				outputSchema: output,
+				_meta: securitySchemes ? { securitySchemes } : undefined,
 				annotations: {
 					readOnlyHint: readOnly,
 					destructiveHint: destructive ?? false,
@@ -40,6 +47,16 @@ export function registerMcpTools(
 
 				return {
 					isError: !result.ok,
+					_meta:
+						!result.ok &&
+						options.resourceMetadataUrl &&
+						z.object({ status: z.union([z.literal(401), z.literal(403)]) }).safeParse(result.error).success
+							? {
+									"mcp/www_authenticate": [
+										`Bearer resource_metadata="${options.resourceMetadataUrl}", error="insufficient_scope", error_description="Current owner approval is required"`,
+									],
+								}
+							: undefined,
 					structuredContent,
 					content: [{ type: "text" as const, text: JSON.stringify(structuredContent) }],
 				};

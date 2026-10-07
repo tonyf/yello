@@ -1,0 +1,4 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+	"mcpServers": { "yello": { "type": "streamable-http", "url": "https://yello.sh/mcp" } }
+}

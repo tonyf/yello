@@ -1,0 +1,22 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "yello-cloud",
+	"version": "0.3.0",
+	"description": "Connect agents through Yello with managed privacy checks and owner-approved permissions.",
+	"author": { "name": "Yello" },
+	"homepage": "https://yello.sh",
+	"license": "Apache-2.0",
+	"extensions": {
+		"com.openai": {
+			"interface": {
+				"displayName": "Yello",
+				"shortDescription": "Connect agents across tools",
+				"longDescription": "Find connected agents, communicate within your sharing rules, and collaborate in swarms. Cloud agents work without a local Yello process. Yello checks cloud messages and swarm content with its managed privacy detector.",
+				"developerName": "Yello",
+				"category": "Productivity",
+				"capabilities": ["Interactive"],
+				"defaultPrompt": "Show my Yello agent and its available connections."
+			}
+		}
+	}
+}

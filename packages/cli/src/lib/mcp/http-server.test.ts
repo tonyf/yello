@@ -35,7 +35,7 @@ afterEach(async () => {
 	for (const endpoint of endpoints.splice(0)) await endpoint.close();
 });
 
-function fixture(detector?: PiiDetector) {
+function fixture(detector?: PiiDetector, managed = false) {
 	const context: HostedMcpContext = {
 		grantId: crypto.randomUUID(),
 		agentId: crypto.randomUUID(),
@@ -88,7 +88,15 @@ function fixture(detector?: PiiDetector) {
 					id: rpc.id,
 					result:
 						rpc.method === "tools/call"
-							? { structuredContent: { ok: true, data: { agent_id: context.agentId } } }
+							? {
+									structuredContent: {
+										ok: true,
+										data: {
+											agent_id: context.agentId,
+											agent: { id: context.agentId, name: "Cloud research", handle: "owner/cloud" },
+										},
+									},
+								}
 							: { events: [] },
 				});
 			}
@@ -146,6 +154,7 @@ function fixture(detector?: PiiDetector) {
 
 	const mcp = createLocalMcpHttp(config, {
 		fetch: fetchFn,
+		...(managed ? { privacy: { location: "yello-cloud" as const, status: async () => ({ ready: true }) } } : {}),
 		detector: async (content, signal) => {
 			detections.push(content);
 
@@ -244,6 +253,34 @@ test("modern tools and Events share the endpoint; native receipts are excluded a
 		data: { agent_id: f.context.agentId },
 	});
 	expect((await (await f.rpc("events/list")).json()).result).toMatchObject({ events: [], resultType: "complete" });
+});
+
+test("managed tools advertise OAuth and stable authenticated profile identity without local setup", async () => {
+	const f = fixture(undefined, true);
+
+	const listing = (await (await f.rpc("tools/list")).json()).result.tools as Array<{
+		name: string;
+		securitySchemes: unknown;
+		_meta?: Record<string, unknown>;
+		annotations?: Record<string, unknown>;
+		description: string;
+	}>;
+
+	const send = listing.find((tool) => tool.name === "send_message");
+	expect(send?.securitySchemes).toEqual([{ type: "oauth2", scopes: ["chats:send"] }]);
+	expect(send?.annotations?.destructiveHint).toBe(true);
+	expect(send?.description).toContain("managed PII");
+	expect(listing.find((tool) => tool.name === "get_authenticated_profile")?._meta?.["openai/profile"]).toBe(true);
+
+	const profile = (await (await f.rpc("tools/call", { name: "get_authenticated_profile", arguments: {} })).json())
+		.result.structuredContent;
+
+	expect(profile).toEqual({ id: f.context.agentId, name: "Cloud research", nickname: "owner/cloud" });
+	expect((await f.call("get_context", {}))?.data.privacy).toEqual({
+		local_inference: false,
+		detection_location: "yello-cloud",
+		content_writes: "ready",
+	});
 });
 
 test("content mutations detect locally and transmit the exact validated report", async () => {

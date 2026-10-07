@@ -47,8 +47,10 @@ const config = {
 
 beforeEach(() => vi.clearAllMocks());
 
-test("disabled production composition mounts no hosted route", async () => {
-	expect((await hostedRuntimeRoutes.request("https://api.test/mcp")).status).toBe(404);
+test("disabled production composition fails closed with a structured error", async () => {
+	const response = await hostedRuntimeRoutes.request("https://api.test/mcp");
+	expect(response.status).toBe(503);
+	expect(await response.json()).toEqual({ error: "hosted_mcp_disabled" });
 	expect(mocks.startWorker).not.toHaveBeenCalled();
 });
 

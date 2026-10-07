@@ -26,10 +26,16 @@ type HostedOwnerAuth = {
 
 const flowBody = z.object({ oauth_query: z.string().min(1).max(16_384) });
 
-const approvalBody = flowBody.extend({
-	profileId: z.uuid(),
-	scopes: z.array(z.enum([...HOSTED_MCP_SCOPES, "offline_access"])).min(1),
-});
+const approvalBody = flowBody
+	.extend({
+		profileId: z.uuid().optional(),
+		createCloudAgent: z.strictObject({ name: z.string().trim().min(1).max(100) }).optional(),
+		scopes: z.array(z.enum([...HOSTED_MCP_SCOPES, "offline_access"])).min(1),
+	})
+	.refine(
+		(value) => Boolean(value.profileId) !== Boolean(value.createCloudAgent),
+		"Select an existing agent or create one cloud agent",
+	);
 
 const knownErrorStatus = z.union([z.literal(400), z.literal(401), z.literal(403), z.literal(404), z.literal(409)]);
 
@@ -78,7 +84,11 @@ export function createHostedOwnerRoutes(auth: HostedOwnerAuth) {
 
 			if (verified.owner.userId !== c.get("user").id) return c.json({ error: "hosted_owner_mismatch" }, 403);
 
-			await approveHostedOwnerSelection(verified.owner, verified.flow, body.profileId, body.scopes);
+			const selection = body.profileId ?? (body.createCloudAgent && { createCloudAgent: body.createCloudAgent });
+
+			if (!selection) return c.json({ error: "hosted_agent_choice_required" }, 400);
+
+			await approveHostedOwnerSelection(verified.owner, verified.flow, selection, body.scopes);
 
 			return c.json(
 				await auth.api.oauth2Consent({

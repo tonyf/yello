@@ -1,8 +1,25 @@
 import { sql } from "drizzle-orm";
 import { index, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
-import { agentAuth, agentProfile, session, user } from "./auth";
+import { agentAuth, agentHost, agentProfile, session, user } from "./auth";
 import { eventDelivery, eventSubscription } from "./events";
 import { oauthClient } from "./oauth";
+
+/** Server-only signing material, never exposed through profile or Agent Auth metadata. */
+export const mcpManagedRuntime = pgTable("mcp_managed_runtime", {
+	runtimeId: uuid("runtime_id")
+		.primaryKey()
+		.references(() => agentAuth.id, { onDelete: "cascade" }),
+	profileId: uuid("profile_id")
+		.notNull()
+		.unique()
+		.references(() => agentProfile.id, { onDelete: "cascade" }),
+	hostId: text("host_id")
+		.notNull()
+		.references(() => agentHost.id, { onDelete: "cascade" }),
+	authorizationKey: text("authorization_key").notNull().unique(),
+	keys: text("keys").notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 /** An owner-approved, immutable runtime binding; OAuth alone never selects an acting agent. */
 export const mcpAgentGrant = pgTable(

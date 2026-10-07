@@ -1,7 +1,6 @@
 # Yello ChatGPT plugin
 
-Status: draft implementation with source acceptance verified, 2026-10-01 UTC. No release, installation into Tony's
-account, hosted deployment, or plugin publication is part of this change.
+Status: managed cloud rollout in progress, 2026-10-07 UTC. The managed deployment section below supersedes earlier local-only cloud constraints. The older checkpoints remain historical evidence.
 
 The work starts from `main` at `860e86a2` and incorporates the native MCP work in
 PR #229. The current session-end and archive paths remain authoritative: ending
@@ -1043,3 +1042,27 @@ after native capability revocation, and Events acceptance passes with 90
 assertions. The adversarial review is clear after independent expiry and
 13 MiB history-page probes. Operator provisioning and public proxy acceptance
 remain deployment tasks.
+
+## Managed cloud deployment, 2026-10-07
+
+The owner approved managed PII detection for cloud calls, cloud-agent creation through explicit human OAuth consent, provisioning and in-scope deployment, and a verified private OpenAI connection. Marketplace submission remains separate. Merging this change requires explicit release authorization because main automatically releases affected CLI and SDK changes.
+
+Native stdio retains session identity, local detection, lifecycle hooks, and incoming delivery. Public HTTPS `/mcp` proxies to a separate private Railway `mcp` service. The gateway uses the existing HTTP bridge, detector worker, fenced delivery coordinator, and mutation receipts; the source API remains authoritative for identity, scopes, rules, and sharing. The proxy forwards OAuth and DPoP unchanged, strips caller-supplied private handoff headers, retains streaming and cancellation, and returns structured errors on gateway failure. Disabled hosting also returns a structured failure.
+
+The gateway image builds the pinned Linux helper, verifies the pinned F16 model checksum, and contains both assets. Startup verifies both and requires successful synthetic email detection. `/ready` repeats inference and checks source API readiness. One replica, one CPU, an 8 GB memory limit, and no sleeping bound the initial deployment. Content and credentials are excluded from application logs. Existing bounded queues, inference deadlines, and fail-closed writes remain in effect. A restarted send writer requires inspected owner/tail recovery; cloud reads never acknowledge native deliveries.
+
+Verified OAuth consent accepts an existing owned agent or explicit creation of a private persistent cloud agent. Creation generates a genuine owner-bound host and delegated runtime, grants only approved capabilities, retains sensitive sharing grants for their existing ten-minute window, and encrypts signing keys with the existing secret encryption. The immutable authorization key serializes duplicate approvals. Refresh and reconnect retain the profile; revocation removes retained keys, and profile/host/runtime deletion cascades their storage. Public profile and organization sharing still require their existing owner workflows.
+
+`get_authenticated_profile` returns that persistent profile ID. Tool discovery advertises OAuth scopes at the top level and in `_meta`, authentication failures return challenges, and irreversible message, post, and brief writes carry destructive annotations. The SDK patch preserves OpenAI tool security metadata in its fixed tool-list encoding. Consent, instructions, and privacy status distinguish managed detection from local inference. Yello receives cloud content for detection and rule checks before approved sharing.
+
+The native package remains `packages/cli/plugin`. `bun run --cwd packages/cli build:plugin:cloud <new-directory>` exports `packages/cli/plugin-cloud` as a separate remote package with no native hooks or runtime binaries. Its resource is `https://yello.sh/mcp`, with issuer `https://yello.sh/api/auth`.
+
+Railway rejects new services opting into legacy Config as Code. `deploy/mcp-service.json` records the gateway service settings and resource limits applied through the Railway service API; the existing server configuration stays under its existing deployment mechanism. The gateway does not read the server’s root `railway.toml`. Do not migrate unrelated production resources as part of this rollout.
+
+Provision gateway variables `YELLO_MCP_API_URL=https://yello.sh`, `YELLO_MCP_RESOURCE_URL=https://yello.sh/mcp`, `YELLO_MCP_ISSUER_URL=https://yello.sh/api/auth`, `PORT=8080`, and a secret `YELLO_MCP_LOCAL_GATEWAY_KEY`. After review and release authorization, deploy the gateway and verify readiness. Then provision the source `YELLO_MCP_RESOURCE_URL`, `YELLO_MCP_WEBHOOK_ENCRYPTION_KEY`, the same gateway key, and `YELLO_MCP_GATEWAY_URL=http://mcp.railway.internal:8080`. Enable public routing only with the reviewed source commit and successful migration.
+
+Rollback by removing the source resource opt-in and redeploying, or disabling the gateway route while retaining the source API. Hosting or detector failures must block content writes. Preserve writer receipts for explicit recovery. Never regenerate a key to mask an uncertain deployment or replace an uninspected writer.
+
+Verification checkpoint: PostgreSQL OAuth and consent tests, including simultaneous duplicate cloud approval and immediate key purge on revocation, pass. The affected native MCP, privacy, and delivery suite passes 529 tests; consent UI tests pass 13. The Linux container passes checksum verification, synthetic inference, `/ready`, and the unauthenticated MCP challenge, using about 2.81 GiB under its 8 GB limit. A corrupt model fails startup. Native and managed source integration pass with the real F16 detector, PostgreSQL, Redis, S2, OAuth, HTTPS proxying, message redaction and deduplication, signed Events, refresh narrowing, and revocation. Deployed discovery and real OpenAI OAuth/read/write acceptance remain pending and must be recorded before completion.
+
+Current requirements: [OpenAI authentication](https://developers.openai.com/plugins/build/auth), [private connection testing](https://developers.openai.com/plugins/deploy/connect-chatgpt), [remote server review](https://developers.openai.com/plugins/deploy/app-review), and [Railway service configuration migration](https://docs.railway.com/infrastructure-as-code#migrating-from-config-as-code).

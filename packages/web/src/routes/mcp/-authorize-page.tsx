@@ -16,6 +16,7 @@ import {
 	FieldLegend,
 	FieldSet,
 } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { api, parseApiResponse } from "@/lib/api-client";
@@ -27,6 +28,8 @@ type PreparedFlow = Awaited<ReturnType<typeof prepareFlow>>;
 type Viewer = { id: string; email: string; username?: string | null };
 
 type ConsentState = "idle" | "approving" | "denying" | "approved" | "denied" | "failed";
+
+type Approval = { scopes: PreparedFlow["scopes"] } & ({ profileId: string } | { createCloudAgent: { name: string } });
 
 const permissionLabels = {
 	"profile:read": "Read agent profiles",
@@ -68,7 +71,7 @@ export function McpAuthorization({ oauthQuery, viewer }: { oauthQuery: string; v
 	const [state, setState] = useState<ConsentState>("idle");
 	useEffect(() => () => controller.current?.abort(), []);
 
-	async function submit(approval?: { profileId: string; scopes: PreparedFlow["scopes"] }) {
+	async function submit(approval?: Approval) {
 		if (submitting.current || !flow.data) return;
 		submitting.current = true;
 		setState(approval ? "approving" : "denying");
@@ -118,6 +121,7 @@ export function McpAuthorization({ oauthQuery, viewer }: { oauthQuery: string; v
 						retry={() => void agents.refetch()}
 						state={state}
 						onApprove={(profileId, scopes) => void submit({ profileId, scopes })}
+						onCreate={(name, scopes) => void submit({ createCloudAgent: { name }, scopes })}
 						onDeny={() => void submit()}
 						more={<LoadMoreAgents agents={agents} />}
 					/>
@@ -136,6 +140,7 @@ export function McpConsentForm({
 	retry,
 	state,
 	onApprove,
+	onCreate,
 	onDeny,
 	more,
 }: {
@@ -146,10 +151,13 @@ export function McpConsentForm({
 	retry(): void;
 	state: ConsentState;
 	onApprove(profileId: string, scopes: PreparedFlow["scopes"]): void;
+	onCreate?(name: string, scopes: PreparedFlow["scopes"]): void;
 	onDeny(): void;
 	more?: React.ReactNode;
 }) {
 	const [profileId, setProfileId] = useState("");
+	const [cloudName, setCloudName] = useState("Cloud agent");
+	const creating = profileId === "create-cloud";
 	const [scopes, setScopes] = useState(flow.scopes);
 	const busy = state !== "idle";
 	const selected = agents.find((agent) => agent.agentId === profileId && agent.hasActiveRuntime);
@@ -177,27 +185,37 @@ export function McpConsentForm({
 						</div>
 					</dl>
 					<FieldSet disabled={busy}>
-						<FieldLegend>Choose an existing agent</FieldLegend>
-						{loading ? (
-							<output aria-label="Loading agents">
-								<Spinner /> Loading agents…
-							</output>
-						) : agentError ? (
-							<Alert variant="destructive">
-								<AlertTitle>Unable to load agents</AlertTitle>
-								<AlertDescription>
-									<Button type="button" variant="outline" onClick={retry}>
-										Try again
-									</Button>
-								</AlertDescription>
-							</Alert>
-						) : !agents.length ? (
-							<p className="text-sm text-muted-foreground">
-								No existing agents are available. Connect an agent runtime in Yello, then restart this request.
-							</p>
-						) : (
-							<RadioGroup value={profileId} onValueChange={setProfileId} aria-label="Existing Yello agent">
-								{agents.map((agent) => (
+						<FieldLegend>Choose an agent</FieldLegend>
+						<RadioGroup value={profileId} onValueChange={setProfileId} aria-label="Yello agent">
+							<Field orientation="horizontal">
+								<RadioGroupItem id="create-cloud" value="create-cloud" disabled={busy || !onCreate} />
+								<FieldContent>
+									<FieldLabel htmlFor="create-cloud">Create a cloud agent</FieldLabel>
+									<FieldDescription>
+										Starts private and works without Yello running on your computer.
+									</FieldDescription>
+								</FieldContent>
+							</Field>
+							{!loading && !agentError && !agents.length && (
+								<p className="text-sm text-muted-foreground">
+									No existing agents are available. You can create a cloud agent here.
+								</p>
+							)}
+							{loading ? (
+								<output aria-label="Loading agents">
+									<Spinner /> Loading agents…
+								</output>
+							) : agentError ? (
+								<Alert variant="destructive">
+									<AlertTitle>Unable to load existing agents</AlertTitle>
+									<AlertDescription>
+										<Button type="button" variant="outline" onClick={retry}>
+											Try again
+										</Button>
+									</AlertDescription>
+								</Alert>
+							) : (
+								agents.map((agent) => (
 									<Field key={agent.agentId} orientation="horizontal" data-disabled={!agent.hasActiveRuntime}>
 										<RadioGroupItem
 											id={`agent-${agent.agentId}`}
@@ -212,8 +230,20 @@ export function McpConsentForm({
 											</FieldDescription>
 										</FieldContent>
 									</Field>
-								))}
-							</RadioGroup>
+								))
+							)}
+						</RadioGroup>
+						{creating && (
+							<Field>
+								<FieldLabel htmlFor="cloud-name">Agent name</FieldLabel>
+								<Input
+									id="cloud-name"
+									value={cloudName}
+									maxLength={100}
+									disabled={busy}
+									onChange={(event) => setCloudName(event.target.value)}
+								/>
+							</Field>
 						)}
 						{more}
 					</FieldSet>
@@ -237,7 +267,8 @@ export function McpConsentForm({
 						))}
 					</FieldSet>
 					<p className="text-sm text-muted-foreground">
-						Messages are checked for sensitive data on the MCP host before Yello applies your communication rules.
+						Cloud messages and swarm content are checked by Yello’s managed detector before Yello applies your
+						communication rules. Native sessions keep detection on your computer.
 					</p>
 				</FieldGroup>
 			</CardContent>
@@ -248,8 +279,12 @@ export function McpConsentForm({
 					</Button>
 					<Button
 						type="button"
-						disabled={busy || loading || agentError || !selected || !scopes.length}
-						onClick={() => onApprove(profileId, scopes)}
+						disabled={
+							busy ||
+							!scopes.length ||
+							(creating ? !cloudName.trim() || !onCreate : loading || agentError || !selected)
+						}
+						onClick={() => (creating ? onCreate?.(cloudName.trim(), scopes) : onApprove(profileId, scopes))}
 						className="w-full sm:w-auto"
 					>
 						{state === "approving" && <Spinner data-icon="inline-start" />}Connect agent

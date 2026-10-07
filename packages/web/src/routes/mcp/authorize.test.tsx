@@ -59,6 +59,20 @@ test("requires an explicit existing actor choice and submits only reviewed scope
 	expect(actions.onApprove).toHaveBeenCalledExactlyOnceWith("first", ["profile:read", "chats:send"]);
 });
 
+test("a new user explicitly creates a private cloud agent without a local runtime", async () => {
+	const user = userEvent.setup(),
+		onCreate = vi.fn();
+
+	show({ agents: [], onCreate });
+	expect(screen.getByRole("button", { name: "Connect agent" })).toBeDisabled();
+	await user.click(screen.getByRole("radio", { name: "Create a cloud agent" }));
+	await user.clear(screen.getByRole("textbox", { name: "Agent name" }));
+	await user.type(screen.getByRole("textbox", { name: "Agent name" }), "Cloud research");
+	await user.click(screen.getByRole("checkbox", { name: "Keep the connection through token refresh" }));
+	await user.click(screen.getByRole("button", { name: "Connect agent" }));
+	expect(onCreate).toHaveBeenCalledExactlyOnceWith("Cloud research", ["profile:read", "chats:send"]);
+});
+
 test("an inactive runtime cannot be selected and no permissions cannot be approved", async () => {
 	const user = userEvent.setup();
 	show({ agents: [agent, { ...agent, agentId: "inactive", name: "Offline", hasActiveRuntime: false }] });

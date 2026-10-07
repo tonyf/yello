@@ -29,6 +29,27 @@ export function readHostedMcpConfig(env: Record<string, string | undefined>) {
 	const issuer = new URL("/api/auth", authUrl).href;
 	const localGatewayKey = z.string().min(32).max(4096).optional().parse(env.YELLO_MCP_LOCAL_GATEWAY_KEY);
 
+	const gatewayUrl = env.YELLO_MCP_GATEWAY_URL
+		? z
+				.url()
+				.refine((raw) => {
+					const url = new URL(raw);
+
+					return (
+						url.protocol === "http:" &&
+						(url.hostname.endsWith(".railway.internal") || url.hostname === "127.0.0.1") &&
+						!url.username &&
+						!url.password &&
+						!url.search &&
+						!url.hash &&
+						url.pathname === "/"
+					);
+				}, "Managed MCP requires an explicit private gateway origin")
+				.parse(env.YELLO_MCP_GATEWAY_URL)
+		: undefined;
+
+	if (gatewayUrl && !localGatewayKey) throw new Error("Managed MCP requires the gateway key");
+
 	const config = {
 		resource,
 		issuer,
@@ -39,9 +60,13 @@ export function readHostedMcpConfig(env: Record<string, string | undefined>) {
 		events: { encryptionKey: z.string().min(32).max(4096).parse(env.YELLO_MCP_WEBHOOK_ENCRYPTION_KEY) },
 	};
 
-	if (localGatewayKey) return { ...config, localGatewayKey };
+	const managed: typeof config & { gatewayUrl?: string } = config;
 
-	return config;
+	if (gatewayUrl) managed.gatewayUrl = gatewayUrl;
+
+	if (localGatewayKey) return { ...managed, localGatewayKey };
+
+	return managed;
 }
 
 export const hostedMcpConfig = readHostedMcpConfig(process.env);

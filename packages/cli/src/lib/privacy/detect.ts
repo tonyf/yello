@@ -76,7 +76,7 @@ export class LocalPiiDetector {
 			.finally(() => {
 				this.pending--;
 
-				if (!this.pending) {
+				if (!this.pending && this.idleMs > 0) {
 					this.idle = setTimeout(() => {
 						void this.close();
 					}, this.idleMs);

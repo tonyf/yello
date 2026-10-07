@@ -1,0 +1,27 @@
+{
+	"service": "mcp",
+	"instance": {
+		"dockerfilePath": "Dockerfile.mcp",
+		"region": "us-west2",
+		"numReplicas": 1,
+		"sleepApplication": false,
+		"healthcheckPath": "/ready",
+		"healthcheckTimeout": 300,
+		"restartPolicyType": "ON_FAILURE",
+		"restartPolicyMaxRetries": 10,
+		"overlapSeconds": 0,
+		"drainingSeconds": 10,
+		"watchPatterns": [
+			"Dockerfile.mcp",
+			"deploy/mcp-service.json",
+			"package.json",
+			"bun.lock",
+			"patches/**",
+			"packages/cli/**",
+			"packages/privacy/**",
+			"packages/server/src/protocol/**",
+			"packages/server/src/features/mcp/tool-server.ts"
+		]
+	},
+	"limits": { "memoryGB": 8, "vCPUs": 1 }
+}

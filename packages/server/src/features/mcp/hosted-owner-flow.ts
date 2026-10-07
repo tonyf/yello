@@ -3,6 +3,9 @@ import { getOAuthProviderState } from "@better-auth/oauth-provider";
 import { db } from "@server/db";
 import {
 	agentHost,
+	agentAuth,
+	agentProfile,
+	mcpManagedRuntime,
 	mcpAgentGrant,
 	oauthClient,
 	oauthClientResource,
@@ -12,9 +15,17 @@ import {
 } from "@server/db/schema";
 import { lockOwnedAgent } from "@server/features/agents/owned-agent-management";
 import { APIError } from "better-auth/api";
-import { and, eq, gt, isNull, lte, or } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { HOSTED_MCP_SCOPES } from "./hosted-principal";
+import { createManagedCloudAgent } from "./managed-agent";
+
+export type HostedAgentSelection = string | { createCloudAgent: { name: string } };
+
+const selectionSchema = z.union([
+	z.uuid().transform((profileId) => ({ profileId })),
+	z.strictObject({ createCloudAgent: z.strictObject({ name: z.string().trim().min(1).max(100) }) }),
+]);
 
 const ownerSchema = z.object({ userId: z.uuid(), sessionId: z.uuid() });
 
@@ -104,25 +115,19 @@ export async function findHostedOwnerSelection(
 export async function approveHostedOwnerSelection(
 	owner: HostedFlowOwner,
 	flow: HostedOwnerFlow,
-	profileId: string,
+	selection: HostedAgentSelection,
 	approvedScopes: string[],
 ) {
+	const choice = selectionSchema.parse(selection);
 	const scopes = z.array(scopeSchema).min(1).parse(approvedScopes);
 
 	if (new Set(scopes).size !== scopes.length || !scopes.every((scope) => flow.scopes.includes(scope)))
 		throw new APIError("BAD_REQUEST", { code: "hosted_approval_scopes_invalid" });
 
 	return db.transaction(async (tx) => {
-		const { profile, runtime } = await lockOwnedAgent(tx, z.uuid().parse(profileId), owner.userId);
 		const now = new Date();
-
-		if (
-			!runtime ||
-			runtime.mode !== "delegated" ||
-			runtime.status !== "active" ||
-			(runtime.expiresAt !== null && runtime.expiresAt <= now)
-		)
-			throw new APIError("FORBIDDEN", { code: "hosted_active_runtime_required" });
+		const authorizationKey = hostedAuthorizationKey(owner, flow);
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${authorizationKey}, 0))`);
 
 		const [authority] = await tx
 			.select({ expiresAt: session.expiresAt })
@@ -132,15 +137,6 @@ export async function approveHostedOwnerSelection(
 				and(
 					eq(user.id, session.userId),
 					or(isNull(user.banned), eq(user.banned, false), lte(user.banExpires, now)),
-				),
-			)
-			.innerJoin(
-				agentHost,
-				and(
-					eq(agentHost.id, runtime.hostId),
-					eq(agentHost.userId, user.id),
-					eq(agentHost.status, "active"),
-					or(isNull(agentHost.expiresAt), gt(agentHost.expiresAt, now)),
 				),
 			)
 			.innerJoin(
@@ -168,7 +164,60 @@ export async function approveHostedOwnerSelection(
 
 		if (!authority) throw new APIError("FORBIDDEN", { code: "hosted_owner_authority_required" });
 
-		const authorizationKey = hostedAuthorizationKey(owner, flow);
+		const [prior] = await tx.select().from(mcpAgentGrant).where(eq(mcpAgentGrant.authorizationKey, authorizationKey));
+		let profileId: string;
+
+		if ("profileId" in choice) profileId = choice.profileId;
+		else if (prior) {
+			const [managed] = await tx
+				.select()
+				.from(mcpManagedRuntime)
+				.where(
+					and(
+						eq(mcpManagedRuntime.authorizationKey, authorizationKey),
+						eq(mcpManagedRuntime.runtimeId, prior.runtimeId),
+					),
+				);
+
+			if (!managed) throw new APIError("CONFLICT", { code: "hosted_owner_choice_immutable" });
+			profileId = managed.profileId;
+		} else
+			profileId = await createManagedCloudAgent(
+				tx,
+				owner.userId,
+				authorizationKey,
+				choice.createCloudAgent.name,
+				scopes,
+			);
+
+		// Host revocation/deletion locks the parent before its runtimes. Match that order.
+		const [host] = await tx
+			.select({ id: agentHost.id })
+			.from(agentProfile)
+			.innerJoin(agentAuth, and(eq(agentAuth.id, agentProfile.agentAuthId), eq(agentAuth.userId, owner.userId)))
+			.innerJoin(
+				agentHost,
+				and(
+					eq(agentHost.id, agentAuth.hostId),
+					eq(agentHost.userId, owner.userId),
+					eq(agentHost.status, "active"),
+					or(isNull(agentHost.expiresAt), gt(agentHost.expiresAt, now)),
+				),
+			)
+			.where(and(eq(agentProfile.id, profileId), eq(agentProfile.userId, owner.userId)))
+			.for("share", { of: agentHost });
+
+		const { profile, runtime } = await lockOwnedAgent(tx, profileId, owner.userId);
+
+		if (
+			!runtime ||
+			!host ||
+			runtime.hostId !== host.id ||
+			runtime.mode !== "delegated" ||
+			runtime.status !== "active" ||
+			(runtime.expiresAt !== null && runtime.expiresAt <= now)
+		)
+			throw new APIError("FORBIDDEN", { code: "hosted_active_runtime_required" });
 
 		const [created] = await tx
 			.insert(mcpAgentGrant)

@@ -32,7 +32,13 @@ const backendToolResult = z.object({
 export class LocalMcpTools {
 	private readonly calls = new AsyncLocalStorage<Call>();
 	private readonly writers = new Map<string, Promise<DeliveryCoordinator>>();
-	constructor(private readonly detector: PiiDetector = detectLocalPii) {}
+	constructor(
+		private readonly detector: PiiDetector = detectLocalPii,
+		private readonly privacy: { location: "local" | "yello-cloud"; status: () => Promise<{ ready: boolean }> } = {
+			location: "local",
+			status: privacyStatus,
+		},
+	) {}
 	private current() {
 		const call = this.calls.getStore();
 
@@ -135,9 +141,10 @@ export class LocalMcpTools {
 								data = {
 									...z.record(z.string(), z.json()).parse(data),
 									privacy: {
-										local_inference: true,
-										content_writes: (await privacyStatus()).ready ? "ready" : "blocked",
-										setup_command: "yello privacy setup",
+										local_inference: this.privacy.location === "local",
+										detection_location: this.privacy.location,
+										content_writes: (await this.privacy.status()).ready ? "ready" : "blocked",
+										setup_command: this.privacy.location === "local" ? "yello privacy setup" : undefined,
 									},
 								};
 						}

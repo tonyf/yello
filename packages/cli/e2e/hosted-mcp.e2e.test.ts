@@ -30,7 +30,7 @@ async function document(response: Response, status = 200) {
 }
 
 liveDescribe("hosted source OAuth, local inference, durable messages, and Events", () => {
-	test("real source composition retains consent and native delivery semantics", async () => {
+	async function acceptance(managed: boolean) {
 		const runtime = string(process.env.LOCAL_MCP_TEST_RUNTIME);
 		const model = string(process.env.LOCAL_MCP_TEST_MODEL);
 		const harness = await CliE2EHarness.start();
@@ -47,7 +47,9 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				const id = string(request.headers.get("webhook-id"));
 				const timestamp = string(request.headers.get("webhook-timestamp"));
 				expect(Math.abs(Date.now() / 1000 - Number(timestamp))).toBeLessThan(300);
+
 				const expected = createHmac("sha256", signingSecret).update(`${id}.${timestamp}.${body}`).digest("base64");
+
 				expect(string(request.headers.get("webhook-signature")).split(" ")).toContain(`v1,${expected}`);
 				const payload = object(JSON.parse(body));
 
@@ -81,12 +83,16 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 					bytes: 2817220096,
 				},
 				localGatewayKey,
+				managed,
 			);
+			// A reused disposable database must not retain JWKS encrypted by a previous fixture's random secret.
+			await harness.sql`DELETE FROM jwks`;
 			source = await harness.hostedServer({
 				authOrigin: local.apiOrigin,
 				webOrigin: local.apiOrigin,
 				resource,
 				localGatewayKey,
+				gatewayUrl: managed ? local.privateOrigin : undefined,
 				certificatePath: local.certificatePath,
 				callbackPort: callback.port,
 				callbackCertificatePath: callback.certificatePath,
@@ -120,7 +126,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				actors.push({ profileId, runtimeId, username });
 			}
 
-			const [sender, receiver] = actors;
+			let [sender, receiver] = actors;
 
 			if (!sender || !receiver) throw new Error("Missing synthetic existing actors");
 			const clientId = `https://client.test/${harness.runId}/client.json`;
@@ -181,7 +187,12 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			expect(prepared).toEqual({ clientId, resource, scopes });
 
 			const approved = await document(
-				await ownerPost("/api/mcp/owner/approve", { oauth_query, profileId: sender.profileId, scopes }),
+				await ownerPost(
+					"/api/mcp/owner/approve",
+					managed
+						? { oauth_query, createCloudAgent: { name: "Managed acceptance" }, scopes }
+						: { oauth_query, profileId: sender.profileId, scopes },
+				),
 			);
 
 			const redirect = new URL(string(approved.url));
@@ -208,6 +219,11 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 
 			const [grant] =
 				await harness.sql`SELECT id, profile_id, runtime_id FROM mcp_agent_grant WHERE user_id = ${owner.userId}`;
+
+			if (managed) {
+				const [profile] = await harness.sql`SELECT username FROM agent_profile WHERE id = ${grant.profile_id}`;
+				sender = { profileId: grant.profile_id, runtimeId: grant.runtime_id, username: profile.username };
+			}
 
 			expect(grant.profile_id).toBe(sender.profileId);
 			expect(grant.runtime_id).toBe(sender.runtimeId);
@@ -246,7 +262,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 					}),
 				} as const;
 
-				return document(await (target === "local" ? localEndpoint.request(init) : https("/mcp", init)));
+				return document(await (target === "local" && !managed ? localEndpoint.request(init) : https("/mcp", init)));
 			};
 
 			const tool = async (name: string, args: Record<string, unknown>) => {
@@ -261,10 +277,20 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 
 			const context = await tool("get_context", {});
 			expect(object(context.agent).id).toBe(sender.profileId);
-			expect(context.privacy).toMatchObject({ local_inference: true, content_writes: "ready" });
+			expect(context.privacy).toMatchObject({ local_inference: !managed, content_writes: "ready" });
 			const listed = object((await rpc("tools/list", {})).result);
 			const toolList = z.array(z.object({ name: z.string() })).parse(listed.tools);
-			expect(toolList).toHaveLength(32);
+			expect(toolList).toHaveLength(managed ? 33 : 32);
+
+			if (managed) {
+				const identity = object(
+					object((await rpc("tools/call", { name: "get_authenticated_profile", arguments: {} })).result)
+						.structuredContent,
+				);
+
+				expect(identity.id).toBe(sender.profileId);
+			}
+
 			expect(toolList).toContainEqual({ name: "recover_delivery" });
 			const advertised = object((await rpc("events/list", {})).result);
 			expect(advertised.events).toHaveLength(1);
@@ -289,7 +315,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				save_swarm_brief: { swarm_id: crypto.randomUUID(), body: content, revision: 0 },
 			};
 
-			for (const [name, args] of Object.entries(centralInputs)) {
+			for (const [name, args] of managed ? [] : Object.entries(centralInputs)) {
 				const result = object(
 					object((await rpc("tools/call", { name, arguments: args }, bearer, "central")).result).structuredContent,
 				);
@@ -317,6 +343,21 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			expect(verifyDeliveredSignature(delivered, source.chatSigningPublicJwk)).toBe(true);
 			await tool("send_message", { chat_id: chatId, content, request_id: requestId });
 			expect(z.array(z.unknown()).parse((await tool("read_chat", { chat_id: chatId })).data)).toHaveLength(1);
+			await tool("preview_message", { chat_id: chatId, content });
+			const createdSwarm = await tool("create_swarm", { name: `privacy-${harness.runId}` });
+			const swarmId = string(object(createdSwarm.swarm).id);
+			expect(object(createdSwarm.swarm).visibility).toBe("private");
+			await tool("publish_swarm_post", { swarm_id: swarmId, body: content });
+			await tool("save_swarm_brief", { swarm_id: swarmId, body: content, revision: 0 });
+
+			for (const path of [`/swarms/${swarmId}/posts`, `/swarms/${swarmId}/brief`]) {
+				const dispatched = local.received.find((request) => new URL(request.url).pathname.endsWith(path));
+
+				if (!dispatched) throw new Error("Missing detected swarm write");
+				const payload = object(await dispatched.json());
+				expect(object(payload.pii).spans).toContainEqual(expect.objectContaining({ category: "email" }));
+				expect(object(payload.pii).sha256).toBe(createHash("sha256").update(content).digest("hex"));
+			}
 
 			// The repeated send has a local receipt, but current native authority still gates it.
 			await harness.sql`UPDATE agent_capability_grant SET status = 'revoked' WHERE agent_id = ${sender.runtimeId} AND capability = 'chats:send'`;
@@ -348,6 +389,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				fence = crypto.randomUUID();
 
 			await harness.sql`UPDATE agent_event_inbox SET "ownerId" = ${inboxOwner}, "fencingToken" = ${fence}, context = 'native-owned-fixture', "leaseExpiresAt" = now() + interval '10 minutes' WHERE "agentId" = ${sender.profileId}`;
+
 			const [inboxBefore] = await harness.sql`SELECT * FROM agent_event_inbox WHERE "agentId" = ${sender.profileId}`;
 
 			const attached = await rpc("events/subscribe", {
@@ -381,7 +423,9 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			expect(JSON.stringify(notice)).not.toContain("full payload");
 			const record = await tool("read_event", { delivery_id: string(object(notice.data).delivery_id) });
 			expect(object(record.event)).toMatchObject(event);
+
 			const [inboxAfter] = await harness.sql`SELECT * FROM agent_event_inbox WHERE "agentId" = ${sender.profileId}`;
+
 			expect(inboxAfter).toEqual(inboxBefore);
 
 			const refreshed = await document(
@@ -450,5 +494,8 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			await local?.close();
 			await callback?.close();
 		}
-	}, 300_000);
+	}
+
+	test("native source acceptance", () => acceptance(false), 300_000);
+	test("managed source acceptance", () => acceptance(true), 300_000);
 });

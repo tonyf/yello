@@ -96,7 +96,7 @@ export function createLocalMcpHttp(
 					descriptions: {
 						...hostedToolDescriptions,
 						send_message: managed
-							? "Send after managed PII detection and server sharing checks. Preserve the original chat, content, and request ID on uncertainty. A writer restart requires inspected recovery."
+							? "Send after managed PII detection and server sharing checks. Preserve the original chat, content, and request ID on uncertainty. If the writer requires recovery, inspect the exact owner and tail before continuing."
 							: "Send through the owner-selected agent's native fenced writer after local PII inference. Preserve the original chat and request ID on uncertainty. Existing writers require inspected recovery.",
 						preview_message: managed
 							? "Check a draft with Yello's managed PII detector and communication rules without sending it."

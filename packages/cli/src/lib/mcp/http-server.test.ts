@@ -118,6 +118,7 @@ function fixture(detector?: PiiDetector, managed = false) {
 				if (rejectClaim) return Response.json({ error: "claim_rejected" }, { status: 403 });
 				const claim = await request.json();
 				expect(claim.expectedPosition).toBe(tail);
+				expect(claim.expectedOwnerId).toBe(owner?.ownerId ?? null);
 				owner = {
 					ownerId: claim.ownerId,
 					context: claim.context,
@@ -404,28 +405,35 @@ test("a rejected writer claim remains definitive and exposes no fencing credenti
 	expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(0);
 });
 
-test("cached writers use current tokens and dedupe the original send ID", async () => {
-	const f = fixture();
-	const request_id = crypto.randomUUID();
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "first", request_id }, "token-a")).toMatchObject({
-		ok: true,
-	});
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "second" }, "token-b")).toMatchObject({
-		ok: true,
-	});
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "first", request_id }, "token-b")).toMatchObject({
-		ok: true,
-	});
-	const appended = f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"));
-	expect(appended).toHaveLength(2);
-	expect(appended.map((request) => request.headers.get("authorization"))).toEqual([
-		"YelloLocalExchange token-a",
-		"YelloLocalExchange token-b",
-	]);
-});
+test.each([false, true])(
+	"cached writers use current tokens and dedupe the original send ID (managed=%s)",
+	async (managed) => {
+		const f = fixture(undefined, managed);
+		const request_id = crypto.randomUUID();
+		expect(
+			await f.call("send_message", { chat_id: f.chatId, content: "first", request_id }, "token-a"),
+		).toMatchObject({
+			ok: true,
+		});
+		expect(await f.call("send_message", { chat_id: f.chatId, content: "second" }, "token-b")).toMatchObject({
+			ok: true,
+		});
+		expect(
+			await f.call("send_message", { chat_id: f.chatId, content: "first", request_id }, "token-b"),
+		).toMatchObject({
+			ok: true,
+		});
+		const appended = f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"));
+		expect(appended).toHaveLength(2);
+		expect(appended.map((request) => request.headers.get("authorization"))).toEqual([
+			"YelloLocalExchange token-a",
+			"YelloLocalExchange token-b",
+		]);
+	},
+);
 
-test("a narrowed token cannot receive a cached send receipt", async () => {
-	const f = fixture();
+test.each([false, true])("a narrowed token cannot receive a cached send receipt (managed=%s)", async (managed) => {
+	const f = fixture(undefined, managed);
 	const input = { chat_id: f.chatId, content: "first", request_id: crypto.randomUUID() };
 	expect(await f.call("send_message", input, "token-a")).toMatchObject({ ok: true });
 	f.context.scopes = f.context.scopes.filter((scope) => scope !== "chats:send");
@@ -618,30 +626,97 @@ test("stalled local input is cancelled at the handshake deadline", async () => {
 	}
 });
 
-test("lost append responses retain the receipt and freeze sends until inspected recovery", async () => {
-	const f = fixture();
-	f.lose();
-	const request_id = crypto.randomUUID();
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "private", request_id })).toMatchObject({
-		ok: false,
-		error: {
-			code: "mutation_outcome_unknown",
-			details: { cause: { code: "delivery_outcome_unknown", details: { chat_id: f.chatId, request_id } } },
-		},
-	});
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "private", request_id })).toMatchObject({
-		ok: false,
-		error: { code: "writer_requires_inspection" },
-	});
-	expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(1);
-	const { owner, tail } = f.inspection();
-	expect(
-		await f.call("recover_delivery", {
-			chat_id: f.chatId,
-			reviewed_owner: owner?.ownerId ?? "unowned",
-			reviewed_tail: tail,
-		}),
-	).toMatchObject({ ok: true });
+test.each([false, true])(
+	"lost append responses retain the receipt and freeze sends until inspected recovery (managed=%s)",
+	async (managed) => {
+		const f = fixture(undefined, managed);
+		f.lose();
+		const request_id = crypto.randomUUID();
+		expect(await f.call("send_message", { chat_id: f.chatId, content: "private", request_id })).toMatchObject({
+			ok: false,
+			error: {
+				code: "mutation_outcome_unknown",
+				details: { cause: { code: "delivery_outcome_unknown", details: { chat_id: f.chatId, request_id } } },
+			},
+		});
+		expect(await f.call("send_message", { chat_id: f.chatId, content: "private", request_id })).toMatchObject({
+			ok: false,
+			error: { code: "writer_requires_inspection" },
+		});
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(1);
+		const { owner, tail } = f.inspection();
+		expect(
+			await f.call("recover_delivery", {
+				chat_id: f.chatId,
+				reviewed_owner: owner?.ownerId ?? "unowned",
+				reviewed_tail: tail,
+			}),
+		).toMatchObject({ ok: true });
+	},
+);
+
+test("managed idle eviction retains the uncertain receipt and requires exact inspected recovery over HTTP", async () => {
+	let now = Date.now();
+	const clock = spyOn(Date, "now").mockImplementation(() => now);
+
+	try {
+		const f = fixture(undefined, true);
+		f.lose();
+		const input = { chat_id: f.chatId, content: "synthetic private draft", request_id: crypto.randomUUID() };
+		const receipt = await f.call("send_message", input);
+		expect(receipt).toMatchObject({
+			ok: false,
+			error: {
+				code: "mutation_outcome_unknown",
+				details: {
+					cause: {
+						code: "delivery_outcome_unknown",
+						details: { chat_id: f.chatId, request_id: input.request_id },
+					},
+					effects: [
+						{ kind: "claim_writer", state: "committed", requested: { chat_id: f.chatId } },
+						{
+							kind: "send_message",
+							state: "dispatched",
+							requested: { chat_id: f.chatId, request_id: input.request_id },
+						},
+					],
+				},
+			},
+		});
+		const inspected = f.inspection();
+		now += 16 * 60_000;
+		expect(await f.call("send_message", input)).toMatchObject({
+			ok: false,
+			error: { code: "startup_review_required", details: { chat_id: f.chatId, request_id: input.request_id } },
+		});
+		expect(
+			await f.call("recover_delivery", {
+				chat_id: f.chatId,
+				reviewed_owner: inspected.owner?.ownerId ?? "unowned",
+				reviewed_tail: "0",
+			}),
+		).toMatchObject({ ok: false, error: { code: "startup_review_required" } });
+		expect(f.inspection()).toEqual(inspected);
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/delivery/owner"))).toHaveLength(1);
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(1);
+		expect(
+			await f.call("recover_delivery", {
+				chat_id: f.chatId,
+				reviewed_owner: inspected.owner?.ownerId ?? "unowned",
+				reviewed_tail: inspected.tail,
+			}),
+		).toMatchObject({ ok: true });
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/delivery/owner"))).toHaveLength(2);
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(1);
+		expect(receipt.error.details.effects[1]).toMatchObject({
+			kind: "send_message",
+			state: "dispatched",
+			requested: { chat_id: f.chatId, request_id: input.request_id },
+		});
+	} finally {
+		clock.mockRestore();
+	}
 });
 
 test("scopes only narrow within an exchange and credential destinations require HTTPS", async () => {

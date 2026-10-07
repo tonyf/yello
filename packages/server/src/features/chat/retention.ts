@@ -3,7 +3,7 @@ import { type S2Basin } from "@s2-dev/streamstore";
 import { db } from "@server/db";
 import { chatRetention } from "@server/db/schema";
 import { withDeadline } from "@server/infra/abort";
-import { logger } from "@server/infra/logger";
+import { logger, serializeError } from "@server/infra/logger";
 import { getS2Basin, isMissingS2Stream } from "@server/infra/s2";
 import { DirectionalLayout } from "@server/protocol/directional";
 import { and, asc, eq, lte, sql } from "drizzle-orm";
@@ -111,7 +111,7 @@ export async function processChatRetentions(signal = new AbortController().signa
 				.update(chatRetention)
 				.set({ attempts, leaseToken: null, nextCheckAt: new Date(Date.now() + delay) })
 				.where(leased);
-			logger.warn("Chat retention update will retry", { chatId: job.chatId, attempts, error: String(error) });
+			logger.warn("Chat retention update will retry", { chatId: job.chatId, attempts, ...serializeError(error) });
 		}
 	}
 

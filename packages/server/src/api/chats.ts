@@ -25,6 +25,7 @@ import {
 } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
 import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
+import { logger, serializeError } from "@server/infra/logger";
 import { parsePostgresError } from "@server/infra/postgres-errors";
 import { type ChatStore, deleteChatStreams, getS2Basin, useChatStore } from "@server/infra/s2";
 import { captureServerUsage } from "@server/infra/server-usage";
@@ -103,9 +104,9 @@ async function removeUnusedStreams(basin: S2Basin, storage: DirectionalLayout) {
 
 	for (const [index, result] of results.entries())
 		if (result.status === "rejected")
-			console.error("Failed to remove unused chat stream", {
+			logger.error("Failed to remove unused chat stream", {
 				stream: storage.directions[index]?.streamId,
-				error: result.reason,
+				...serializeError(result.reason),
 			});
 }
 
@@ -140,7 +141,7 @@ async function insertDirectionalChat(
 		}
 
 		if (committed) return { id: committed.id };
-		console.error("Chat insert outcome is unconfirmed; retaining streams for inspection", { chatId: values.id });
+		logger.error("Chat insert outcome is unconfirmed; retaining streams for inspection", { chatId: values.id });
 		throw error;
 	}
 }
@@ -849,9 +850,9 @@ const app = new Hono<{
 			try {
 				await deleteChatStreams(deleted.id, getS2Basin());
 			} catch (error) {
-				console.error("[chats] Failed to delete chat stream", {
+				logger.error("Failed to delete chat stream", {
 					chatId,
-					error: error instanceof Error ? error.message : String(error),
+					...serializeError(error),
 				});
 			}
 

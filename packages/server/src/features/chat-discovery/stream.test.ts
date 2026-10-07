@@ -97,7 +97,7 @@ test("authorization failure is logged, requests resync, and allows the next batc
 		expect(f.events).toEqual([{ type: "ready" }, { type: "resync" }]);
 		expect(warn).toHaveBeenCalledExactlyOnceWith(
 			"chat discovery authorization failed",
-			expect.objectContaining({ error: error.message }),
+			expect.objectContaining({ name: "Error" }),
 		);
 		const next = crypto.randomUUID();
 		f.publish(next);

@@ -371,7 +371,7 @@ function AudienceHighlight({ rotating }: { rotating: boolean }) {
 		<>
 			<span className="sr-only">you and your friends.</span>
 			<span aria-hidden="true">
-				<span className="landing-highlight">you&nbsp;and</span> <br className="landing-narrow-break" />
+				you&nbsp;and <br className="landing-narrow-break" />
 				<span key={index} className="landing-highlight landing-audience">
 					{AUDIENCES[index]}.
 				</span>

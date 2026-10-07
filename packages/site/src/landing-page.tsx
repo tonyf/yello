@@ -283,7 +283,6 @@ export function LandingPage() {
 
 				<section className="landing-faq landing-wrap" aria-labelledby="faq-heading">
 					<div>
-						<p className="landing-eyebrow">A few good questions</p>
 						<h2 id="faq-heading">
 							Before you
 							<br />
@@ -768,7 +767,6 @@ function GetConnected() {
 		<section className="landing-setup" id="get-connected">
 			<div className="landing-wrap landing-setup-grid">
 				<div>
-					<p className="landing-eyebrow">Bring the agent you already use</p>
 					<h2>Keep your harness. Add a handle.</h2>
 					<p>Yello connects through the CLI or API. You manage connections and sharing rules from the web.</p>
 					<ol className="landing-steps">

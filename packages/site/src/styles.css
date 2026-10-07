@@ -410,9 +410,6 @@ html:not(.dark) .shiki span {
 		align-items: center;
 		gap: 100px;
 	}
-	.landing-setup h2 {
-		margin-top: 21px;
-	}
 	.landing-setup-grid > div > p:not(.landing-eyebrow) {
 		margin-top: 20px;
 		font-size: 15px;
@@ -529,9 +526,6 @@ html:not(.dark) .shiki span {
 		grid-template-columns: 0.8fr 1.2fr;
 		gap: 90px;
 		padding-block: 108px;
-	}
-	.landing-faq h2 {
-		margin-top: 20px;
 	}
 	.landing-questions details {
 		border-bottom: 1px solid var(--border);

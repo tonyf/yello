@@ -54,6 +54,7 @@ function fixture(detector?: PiiDetector, managed = false) {
 
 	let tail = "0",
 		revoked = false,
+		revalidationStatus: 401 | 403 | undefined,
 		loseAppend = false,
 		rejectClaim = false;
 
@@ -66,6 +67,10 @@ function fixture(detector?: PiiDetector, managed = false) {
 			expect(request.headers.get(HOSTED_MCP_GATEWAY_KEY_HEADER)).toBe(config.gatewayKey);
 
 			if (revoked) return Response.json({ error: "revoked" }, { status: 403 });
+
+			if (revalidationStatus && received.length > 1)
+				return Response.json({ error: "consent_required" }, { status: revalidationStatus });
+
 			const path = new URL(request.url).pathname;
 
 			if (path.endsWith("/context"))
@@ -217,6 +222,9 @@ function fixture(detector?: PiiDetector, managed = false) {
 		revoke: () => {
 			revoked = true;
 		},
+		rejectRevalidation: (status: 401 | 403) => {
+			revalidationStatus = status;
+		},
 		lose: () => {
 			loseAppend = true;
 		},
@@ -269,7 +277,14 @@ test("managed tools advertise OAuth and stable authenticated profile identity wi
 	const send = listing.find((tool) => tool.name === "send_message");
 	expect(send?.securitySchemes).toEqual([{ type: "oauth2", scopes: ["chats:send"] }]);
 	expect(send?.annotations?.destructiveHint).toBe(true);
+
+	for (const name of ["set_context", "set_visibility", "recover_delivery", "set_swarm_visibility"])
+		expect(listing.find((tool) => tool.name === name)?.annotations?.destructiveHint).toBe(true);
+
 	expect(send?.description).toContain("managed PII");
+	expect(listing.find((tool) => tool.name === "recover_delivery")?.securitySchemes).toEqual([
+		{ type: "oauth2", scopes: ["chats:read", "chats:send"] },
+	]);
 	expect(listing.find((tool) => tool.name === "get_authenticated_profile")?._meta?.["openai/profile"]).toBe(true);
 
 	const profile = (await (await f.rpc("tools/call", { name: "get_authenticated_profile", arguments: {} })).json())
@@ -281,6 +296,18 @@ test("managed tools advertise OAuth and stable authenticated profile identity wi
 		detection_location: "yello-cloud",
 		content_writes: "ready",
 	});
+});
+
+test.each([401, 403] as const)("managed profile returns an OAuth challenge on revalidation %s", async (status) => {
+	const f = fixture(undefined, true);
+	f.rejectRevalidation(status);
+	const response = await f.rpc("tools/call", { name: "get_authenticated_profile", arguments: {} });
+	expect(response.status).toBe(200);
+	const result = (await response.json()).result;
+	expect(result.isError).toBe(true);
+	expect(result._meta["mcp/www_authenticate"]).toEqual([
+		`Bearer resource_metadata="${getOAuthProtectedResourceMetadataUrl(new URL(config.resource))}", error="${status === 401 ? "invalid_token" : "insufficient_scope"}"`,
+	]);
 });
 
 test("content mutations detect locally and transmit the exact validated report", async () => {

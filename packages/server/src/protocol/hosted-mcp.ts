@@ -55,6 +55,7 @@ export const hostedToolScopes: Partial<Record<ToolName, readonly (typeof HOSTED_
 	list_connections: ["connections:list"],
 	list_chats: ["chats:list"],
 	read_chat: ["chats:read"],
+	recover_delivery: ["chats:read", "chats:send"],
 	send_message: ["chats:send"],
 	preview_message: ["chats:send"],
 	propose_connection: ["connections:request"],

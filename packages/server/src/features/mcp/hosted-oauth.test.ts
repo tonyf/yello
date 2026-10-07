@@ -328,7 +328,7 @@ function ownerApp(agent: AuthType["agent"] = null, agentSession: AuthType["agent
 		.route("/owner", createHostedOwnerRoutes(auth));
 }
 
-async function beginFlow(includeScope = true) {
+async function beginFlow(includeScope = true, requestedScopes = scopes) {
 	const verifier = randomBytes(32).toString("base64url");
 
 	const query = new URLSearchParams({
@@ -338,7 +338,7 @@ async function beginFlow(includeScope = true) {
 		code_challenge: createHash("sha256").update(verifier).digest("base64url"),
 		code_challenge_method: "S256",
 		resource,
-		scope: scopes.join(" "),
+		scope: requestedScopes.join(" "),
 		state: crypto.randomUUID(),
 	});
 
@@ -1032,6 +1032,81 @@ test("repeated cloud approval is idempotent and cannot retarget an existing acto
 		(await ownerRequest("approve", { oauth_query: flow.oauth_query, profileId: fixture.profiles[0]?.id, scopes }))
 			.status,
 	).toBe(409);
+});
+
+test("new cloud consent grants only approved capabilities and renews sharing without extending duplicate approvals", async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	const initialScopes = [...scopes, "profile:publish"];
+	await db
+		.update(s.oauthClient)
+		.set({ scopes: [...initialScopes, "chats:send", "profile:share"] })
+		.where(eq(s.oauthClient.clientId, fixture.clientId));
+	const initial = await beginFlow(true, initialScopes);
+	expect(
+		(
+			await ownerRequest("approve", {
+				oauth_query: initial.oauth_query,
+				createCloudAgent: { name: "Cloud research" },
+				scopes: initialScopes,
+			})
+		).status,
+	).toBe(200);
+	const [managed] = await db.select().from(s.mcpManagedRuntime);
+	const runtimeId = z.string().parse(managed?.runtimeId);
+	const profileId = z.string().parse(managed?.profileId);
+	const expired = new Date(Date.now() - 60_000);
+	await db
+		.update(s.agentCapabilityGrant)
+		.set({ expiresAt: expired })
+		.where(eq(s.agentCapabilityGrant.agentId, runtimeId));
+	const requested = [...initialScopes, "chats:send", "profile:share"];
+	const approved = [...initialScopes, "chats:send"];
+	const reconnect = await beginFlow(true, requested);
+	await approve(reconnect, profileId, approved);
+
+	const grants = (await db.select().from(s.agentCapabilityGrant)).filter(
+		(grant) => grant.agentId === runtimeId && grant.status === "active",
+	);
+
+	expect(grants.map((grant) => grant.capability).sort()).toEqual(["chats:send", "profile:publish", "profile:read"]);
+	const publish = grants.find((grant) => grant.capability === "profile:publish");
+	expect(publish?.expiresAt?.getTime()).toBeGreaterThan(Date.now());
+
+	const [consent] = (await db.select().from(s.mcpAgentGrant)).filter(
+		(grant) => grant.profileId === profileId && grant.approvedScopes.includes("chats:send"),
+	);
+
+	const principal = await resolveHostedAgentPrincipal(
+		{
+			sub: fixture.owner.id,
+			client_id: fixture.clientId,
+			sid: fixture.session.id,
+			mcp_grant: z.string().parse(consent?.id),
+			scope: approved.join(" "),
+		},
+		resource,
+	);
+
+	expect(principal?.auth.agentSession.agent.capabilityGrants.map((grant) => grant.capability).sort()).toEqual([
+		"chats:send",
+		"profile:publish",
+		"profile:read",
+	]);
+	const snapshot = JSON.stringify(await db.select().from(s.agentCapabilityGrant));
+	await approve(reconnect, profileId, approved);
+	expect(JSON.stringify(await db.select().from(s.agentCapabilityGrant))).toBe(snapshot);
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(1);
+});
+
+test("consent for a native profile cannot create runtime capability grants", async () => {
+	const approved = [...scopes, "chats:send"];
+	await db.update(s.oauthClient).set({ scopes: approved }).where(eq(s.oauthClient.clientId, fixture.clientId));
+	const flow = await beginFlow(true, approved);
+	await approve(flow, z.string().parse(fixture.profiles[0]?.id), approved);
+	expect((await db.select().from(s.agentCapabilityGrant)).map((grant) => grant.capability)).toEqual([
+		"profile:read",
+		"profile:read",
+	]);
 });
 
 test("invalid or denied cloud consent cannot provision identity or signing material", async () => {

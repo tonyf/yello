@@ -4,11 +4,29 @@ import { ToolArguments, toolDescriptions, toolInputs, toolNames, type ToolName }
 
 const output = z.object({ ok: z.boolean(), data: z.json().optional(), error: z.json().optional() });
 
+type McpToolError = z.infer<typeof output>["error"];
+
 type ToolDispatcher = (
 	name: ToolName,
 	input: ToolArguments,
 	context: ServerContext,
 ) => Promise<{ ok: boolean; data?: unknown; error?: unknown }>;
+
+export function mcpAuthenticationMeta(
+	error: McpToolError,
+	resourceMetadataUrl: string | undefined,
+	scopes: readonly string[] = [],
+) {
+	const parsed = z.object({ status: z.union([z.literal(401), z.literal(403)]) }).safeParse(error);
+
+	if (!resourceMetadataUrl || !parsed.success) return undefined;
+
+	return {
+		"mcp/www_authenticate": [
+			`Bearer resource_metadata="${resourceMetadataUrl}", error="${parsed.data.status === 401 ? "invalid_token" : "insufficient_scope"}"${parsed.data.status === 403 && scopes.length ? `, scope="${scopes.join(" ")}"` : ""}`,
+		],
+	};
+}
 
 /** Native and hosted adapters supply identity and effects; wire schemas and result encoding stay shared. */
 export function registerMcpTools(
@@ -47,16 +65,9 @@ export function registerMcpTools(
 
 				return {
 					isError: !result.ok,
-					_meta:
-						!result.ok &&
-						options.resourceMetadataUrl &&
-						z.object({ status: z.union([z.literal(401), z.literal(403)]) }).safeParse(result.error).success
-							? {
-									"mcp/www_authenticate": [
-										`Bearer resource_metadata="${options.resourceMetadataUrl}", error="insufficient_scope", error_description="Current owner approval is required"`,
-									],
-								}
-							: undefined,
+					_meta: !result.ok
+						? mcpAuthenticationMeta(structuredContent.error, options.resourceMetadataUrl, options.scopes?.[name])
+						: undefined,
 					structuredContent,
 					content: [{ type: "text" as const, text: JSON.stringify(structuredContent) }],
 				};

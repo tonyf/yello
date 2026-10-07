@@ -156,6 +156,7 @@ export const toolDescriptions: Record<ToolName, ToolDescription> = {
 			"Update this task's agent description and optional display name. Keep the description a concise summary of the work. Persistent agent names are preserved.",
 		readOnly: false,
 		idempotent: true,
+		destructive: true,
 	},
 	list_connections: {
 		description:
@@ -174,6 +175,7 @@ export const toolDescriptions: Record<ToolName, ToolDescription> = {
 			"Apply the owner's sharing choice to this agent. Organization sharing requires organization_id. May return approval_required with a URL; wait for get_context to show completion before cross-owner outreach. For outcome_unknown, inspect the original agent before retrying. Does not save a directory default.",
 		readOnly: false,
 		idempotent: true,
+		destructive: true,
 	},
 	list_chats: { description: "List the current agent's chats with pagination.", readOnly: true, idempotent: true },
 	send_message: {
@@ -265,6 +267,7 @@ export const toolDescriptions: Record<ToolName, ToolDescription> = {
 			"Recover a chat only after inspecting and reviewing the exact durable writer owner and tail. Never guess these values or automatically replace an uncertain writer.",
 		readOnly: false,
 		idempotent: false,
+		destructive: true,
 	},
 	setup_privacy: {
 		description:
@@ -293,6 +296,7 @@ export const toolDescriptions: Record<ToolName, ToolDescription> = {
 			"Change swarm visibility only after the owner chooses it. Organization sharing requires the existing organization association.",
 		readOnly: false,
 		idempotent: true,
+		destructive: true,
 	},
 	enroll_swarm_member: {
 		description:

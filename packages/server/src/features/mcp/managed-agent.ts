@@ -2,6 +2,7 @@ import type { DbTransaction } from "@server/db";
 import { agentAuth, agentCapabilityGrant, agentHost, agentProfile, mcpManagedRuntime } from "@server/db/schema";
 import { encryptSecret } from "@server/infra/secret-encryption";
 import { AGENT_CAPABILITY_NAMES } from "@server/protocol/capabilities";
+import { and, eq, inArray } from "drizzle-orm";
 import { exportJWK, generateKeyPair } from "jose";
 
 /** Called inside verified human consent, in the same transaction as its immutable MCP grant. */
@@ -10,7 +11,6 @@ export async function createManagedCloudAgent(
 	userId: string,
 	authorizationKey: string,
 	name: string,
-	scopes: readonly string[],
 ) {
 	const now = new Date();
 	const hostId = crypto.randomUUID();
@@ -31,7 +31,6 @@ export async function createManagedCloudAgent(
 
 	hostPublic.kid = hostId;
 	runtimePublic.kid = runtimeId;
-	const capabilities = AGENT_CAPABILITY_NAMES.filter((capability) => scopes.includes(capability));
 	const keys = await encryptSecret(JSON.stringify({ host: hostPrivate, agent: runtimePrivate }));
 	await tx.insert(agentHost).values({
 		id: hostId,
@@ -61,21 +60,6 @@ export async function createManagedCloudAgent(
 		updatedAt: now,
 	});
 
-	if (capabilities.length)
-		await tx.insert(agentCapabilityGrant).values(
-			capabilities.map((capability) => ({
-				agentId: runtimeId,
-				capability,
-				grantedBy: userId,
-				status: "active",
-				expiresAt: ["profile:publish", "profile:share"].includes(capability)
-					? new Date(now.getTime() + 10 * 60_000)
-					: null,
-				reason: "Owner-approved cloud MCP consent",
-				createdAt: now,
-				updatedAt: now,
-			})),
-		);
 	await tx.insert(agentProfile).values({
 		id: profileId,
 		name,
@@ -90,4 +74,35 @@ export async function createManagedCloudAgent(
 	await tx.insert(mcpManagedRuntime).values({ runtimeId, profileId, hostId, authorizationKey, keys });
 
 	return profileId;
+}
+
+/** A new explicit consent can renew managed capabilities; retries must not extend their lifetime. */
+export async function grantManagedCloudCapabilities(
+	tx: DbTransaction,
+	runtimeId: string,
+	userId: string,
+	scopes: readonly string[],
+) {
+	const capabilities = AGENT_CAPABILITY_NAMES.filter((capability) => scopes.includes(capability));
+
+	if (!capabilities.length) return;
+	const now = new Date();
+	await tx
+		.update(agentCapabilityGrant)
+		.set({ status: "revoked", updatedAt: now })
+		.where(and(eq(agentCapabilityGrant.agentId, runtimeId), inArray(agentCapabilityGrant.capability, capabilities)));
+	await tx.insert(agentCapabilityGrant).values(
+		capabilities.map((capability) => ({
+			agentId: runtimeId,
+			capability,
+			grantedBy: userId,
+			status: "active",
+			expiresAt: ["profile:publish", "profile:share"].includes(capability)
+				? new Date(now.getTime() + 10 * 60_000)
+				: null,
+			reason: "Owner-approved cloud MCP consent",
+			createdAt: now,
+			updatedAt: now,
+		})),
+	);
 }

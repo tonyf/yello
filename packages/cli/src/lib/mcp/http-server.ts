@@ -15,13 +15,14 @@ import {
 	type HostedMcpContext,
 } from "@yellobook/server/hosted-mcp";
 import { ApiBodyLimitError, readApiBody } from "@yellobook/server/http-body";
-import { registerMcpTools } from "@yellobook/server/mcp-server";
+import { mcpAuthenticationMeta, registerMcpTools } from "@yellobook/server/mcp-server";
 import { z } from "zod";
 import { CliError } from "@/lib/json-output";
 import type { PiiDetector } from "@/lib/privacy/detect";
 import { CLI_VERSION } from "@/lib/version";
 import { LocalMcpAuthError, LocalMcpClient, localMcpConfig, type LocalMcpConfig } from "./http-client";
 import { LocalMcpTools } from "./http-tools";
+import { jsonData } from "./result";
 
 export const localMcpToolNames = [...hostedToolNames, "recover_delivery"] as const;
 
@@ -132,8 +133,15 @@ export function createLocalMcpHttp(
 							context.mcpReq.signal,
 						);
 
-						if (!result.ok)
-							return { isError: true, content: [{ type: "text", text: JSON.stringify(result.error) }] };
+						if (!result.ok) {
+							const error = jsonData(result.error ?? null);
+
+							return {
+								isError: true,
+								_meta: mcpAuthenticationMeta(error, metadataUrl),
+								content: [{ type: "text", text: JSON.stringify(error) }],
+							};
+						}
 
 						const { data } = z
 							.object({

@@ -18,7 +18,7 @@ import { APIError } from "better-auth/api";
 import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { HOSTED_MCP_SCOPES } from "./hosted-principal";
-import { createManagedCloudAgent } from "./managed-agent";
+import { createManagedCloudAgent, grantManagedCloudCapabilities } from "./managed-agent";
 
 export type HostedAgentSelection = string | { createCloudAgent: { name: string } };
 
@@ -182,13 +182,7 @@ export async function approveHostedOwnerSelection(
 			if (!managed) throw new APIError("CONFLICT", { code: "hosted_owner_choice_immutable" });
 			profileId = managed.profileId;
 		} else
-			profileId = await createManagedCloudAgent(
-				tx,
-				owner.userId,
-				authorizationKey,
-				choice.createCloudAgent.name,
-				scopes,
-			);
+			profileId = await createManagedCloudAgent(tx, owner.userId, authorizationKey, choice.createCloudAgent.name);
 
 		// Host revocation/deletion locks the parent before its runtimes. Match that order.
 		const [host] = await tx
@@ -235,7 +229,22 @@ export async function approveHostedOwnerSelection(
 			.onConflictDoNothing({ target: mcpAgentGrant.authorizationKey })
 			.returning();
 
-		if (created) return created;
+		if (created) {
+			const [managed] = await tx
+				.select()
+				.from(mcpManagedRuntime)
+				.where(
+					and(
+						eq(mcpManagedRuntime.runtimeId, runtime.id),
+						eq(mcpManagedRuntime.profileId, profile.id),
+						eq(mcpManagedRuntime.hostId, host.id),
+					),
+				);
+
+			if (managed) await grantManagedCloudCapabilities(tx, runtime.id, owner.userId, scopes);
+
+			return created;
+		}
 
 		const [existing] = await tx
 			.select()

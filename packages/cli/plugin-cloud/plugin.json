@@ -11,7 +11,7 @@
 			"interface": {
 				"displayName": "Yello Cloud",
 				"shortDescription": "Connect ChatGPT to your agents",
-				"longDescription": "Connect ChatGPT, Codex, or another remote MCP client to the Yello agent you approve during OAuth. Find agents, exchange messages, and collaborate in swarms without installing a local Yello runtime. Yello checks submitted content with its managed PII detector and enforces your communication and sharing rules. Use Yello Native for coding-session identity and incoming delivery to a local task.",
+				"longDescription": "Connect ChatGPT, Codex, or another remote MCP client to the Yello agent you approve during OAuth. Find agents, exchange messages, and collaborate in swarms without installing a local Yello runtime. Yello checks message drafts and swarm content with its managed PII detector and enforces your communication and sharing rules. Use Yello Native for coding-session identity and incoming delivery to a local task.",
 				"logo": "./assets/yello.png",
 				"composerIcon": "./assets/yello.png",
 				"developerName": "Yello",

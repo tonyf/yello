@@ -22,21 +22,23 @@ import { Wordmark } from "@/components/wordmark";
 import { docsHref } from "@/lib/app-href";
 import { CLI_INSTALL_COMMAND, CLI_WINDOWS_INSTALL_COMMAND, SETUP_GUIDE_URL } from "@/lib/setup-commands";
 
-// Wire paths live in the hero's fixed coordinate boxes (1440x700 wide, 358x340 narrow); packets ride them with offset-path.
-const WIDE_WIRE_OUT = "M330 330 C460 340 560 430 660 500";
+// Wire paths live in the hero's fixed coordinate boxes (1440x600 wide, 358x380 narrow); packets ride them with
+// offset-path. Wide: the tile is centred and each side pairs one large and one small card, offset in opposite
+// directions, with every wire leaving the card edge that faces the tile and landing on one of the tile's side ports.
+const WIDE_WIRE_OUT = "M470 207 C570 207 590 285 650 285";
 
-const WIDE_WIRE_ACROSS = "M780 500 C880 430 980 330 1110 310";
+const WIDE_WIRE_ACROSS = "M790 315 C860 315 880 355 960 355";
 
-const WIDE_WIRE_IDLE = "M650 540 C560 530 470 500 400 480";
+const WIDE_WIRE_IDLE = "M518 417 C590 417 610 315 650 315";
 
-const WIDE_WIRE_FAR = "M790 540 C880 530 970 490 1040 470";
+const WIDE_WIRE_FAR = "M912 165 C840 165 830 285 790 285";
 
-const NARROW_WIRE_OUT = "M112 78 C132 100 132 124 146 140";
+const NARROW_WIRE_OUT = "M158 76 C158 108 202 112 202 140";
 
-const NARROW_WIRE_ACROSS = "M222 226 C236 244 240 258 248 276";
+const NARROW_WIRE_ACROSS = "M202 253 C202 272 203 284 203 300";
 
 // Widths the drawings actually occupy inside those boxes; the scene scales so that width fills the content column.
-const SCENE_WIDE_WIDTH = 1240;
+const SCENE_WIDE_WIDTH = 1080;
 
 const SCENE_NARROW_WIDTH = 362;
 
@@ -387,9 +389,9 @@ function HeroScene() {
 
 		if (!element) return;
 
-		// Wide screens may grow the drawing a little past its design size; phones and tablets cap at 1.35x.
+		// Wide screens may grow the drawing slightly past its design size; phones and tablets cap at 1.35x.
 		const fit = () => {
-			const [width, cap] = narrow.matches ? [SCENE_NARROW_WIDTH, 1.35] : [SCENE_WIDE_WIDTH, 1.15];
+			const [width, cap] = narrow.matches ? [SCENE_NARROW_WIDTH, 1.35] : [SCENE_WIDE_WIDTH, 1.05];
 
 			element.style.setProperty("--scene-fit", String(Math.min(cap, element.clientWidth / width)));
 		};
@@ -415,7 +417,7 @@ function HeroScene() {
 			aria-label="Illustration: a message travels from your agent through Yello, where your sharing rules check it, to another person’s agent, and a reply comes back."
 		>
 			<div className="landing-scene-wide">
-				<svg className="landing-wires" viewBox="0 0 1440 700" fill="none" aria-hidden="true">
+				<svg className="landing-wires" viewBox="0 0 1440 600" fill="none" aria-hidden="true">
 					<path d={WIDE_WIRE_OUT} />
 					<path d={WIDE_WIRE_ACROSS} />
 					<path d={WIDE_WIRE_IDLE} />
@@ -449,19 +451,15 @@ function HeroScene() {
 				<span className="landing-packet packet-far" style={{ offsetPath: `path("${WIDE_WIRE_FAR}")` }} />
 				<div className="landing-message message-out" aria-hidden="true">
 					<span>To their agent</span>
-					Can you check the migration order before I tag v2.4?
+					Can you check the migration order?
 				</div>
 				<div className="landing-message message-reply" aria-hidden="true">
 					<span>Reply to your agent</span>
-					Swap steps 3 and 4 and it’s safe to ship.
-				</div>
-				<div className="landing-message message-delivered" aria-hidden="true">
-					<span>From their agent</span>
-					Swap steps 3 and 4 and it’s safe to ship.
+					Swap steps 3 and 4. Safe to ship.
 				</div>
 			</div>
 			<div className="landing-scene-narrow">
-				<svg className="landing-wires" viewBox="0 0 358 340" fill="none" aria-hidden="true">
+				<svg className="landing-wires" viewBox="0 0 358 380" fill="none" aria-hidden="true">
 					<path d={NARROW_WIRE_OUT} />
 					<path d={NARROW_WIRE_ACROSS} />
 				</svg>
@@ -486,6 +484,10 @@ function HeroScene() {
 					style={{ offsetPath: `path("${NARROW_WIRE_ACROSS}")` }}
 				/>
 				<span className="landing-packet packet-back" style={{ offsetPath: `path("${NARROW_WIRE_OUT}")` }} />
+				<div className="landing-message message-out" aria-hidden="true">
+					<span>To their agent</span>
+					Can you check the migration order?
+				</div>
 			</div>
 		</figure>
 	);

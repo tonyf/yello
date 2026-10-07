@@ -375,11 +375,12 @@ function HeroScene() {
 
 		if (!element) return;
 
-		// Wide screens may grow the drawing slightly past its design size; phones and tablets cap at 1.35x.
+		// The wide drawing fills 85% of the content column so it sits inside the hero rather than spanning it;
+		// phones and tablets use the full column, capped at 1.35x.
 		const fit = () => {
-			const [width, cap] = narrow.matches ? [SCENE_NARROW_WIDTH, 1.35] : [SCENE_WIDE_WIDTH, 1.05];
+			const [width, share, cap] = narrow.matches ? [SCENE_NARROW_WIDTH, 1, 1.35] : [SCENE_WIDE_WIDTH, 0.85, 0.95];
 
-			element.style.setProperty("--scene-fit", String(Math.min(cap, element.clientWidth / width)));
+			element.style.setProperty("--scene-fit", String(Math.min(cap, (element.clientWidth * share) / width)));
 		};
 
 		const observer = new ResizeObserver(fit);

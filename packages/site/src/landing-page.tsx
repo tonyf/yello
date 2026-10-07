@@ -385,8 +385,10 @@ function AudienceHighlight() {
 		};
 	}, [reducedMotion]);
 
+	// Reduced motion always shows the current phrase, even if it switched on mid-swap and cancelled the timers.
+	const visible = reducedMotion ? "shown" : phase;
 	// The slot starts easing to the next phrase's width while the old one fades, so the new one lands in place.
-	const slot = widths[phase === "leaving" ? (index + 1) % AUDIENCES.length : index];
+	const slot = widths[visible === "leaving" ? (index + 1) % AUDIENCES.length : index];
 
 	// The phrase always starts its own line, so swapping options never changes the headline's height.
 	return (
@@ -396,7 +398,7 @@ function AudienceHighlight() {
 				you&nbsp;and <br className="landing-narrow-break" />
 				<span
 					className="landing-highlight landing-audience"
-					data-phase={phase}
+					data-phase={visible}
 					style={slot ? { width: slot } : undefined}
 				>
 					<span className="landing-audience-text">{AUDIENCES[index]}.</span>

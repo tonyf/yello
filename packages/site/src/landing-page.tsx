@@ -25,20 +25,20 @@ import { CLI_INSTALL_COMMAND, CLI_WINDOWS_INSTALL_COMMAND, SETUP_GUIDE_URL } fro
 // Wire paths live in the hero's fixed coordinate boxes (1440x600 wide, 358x380 narrow); packets ride them with
 // offset-path. Wide: the tile is centred and each side pairs one large and one small card, offset in opposite
 // directions, with every wire leaving the card edge that faces the tile and landing on one of the tile's side ports.
-const WIDE_WIRE_OUT = "M470 207 C570 207 590 285 650 285";
+const WIDE_WIRE_OUT = "M430 177 C540 177 590 285 650 285";
 
-const WIDE_WIRE_ACROSS = "M790 315 C860 315 880 355 960 355";
+const WIDE_WIRE_ACROSS = "M790 315 C880 315 900 383 1000 383";
 
-const WIDE_WIRE_IDLE = "M518 417 C590 417 610 315 650 315";
+const WIDE_WIRE_IDLE = "M488 439 C580 439 610 315 650 315";
 
-const WIDE_WIRE_FAR = "M912 165 C840 165 830 285 790 285";
+const WIDE_WIRE_FAR = "M952 137 C860 137 830 285 790 285";
 
 const NARROW_WIRE_OUT = "M158 76 C158 108 202 112 202 140";
 
 const NARROW_WIRE_ACROSS = "M202 253 C202 272 203 284 203 300";
 
 // Widths the drawings actually occupy inside those boxes; the scene scales so that width fills the content column.
-const SCENE_WIDE_WIDTH = 1080;
+const SCENE_WIDE_WIDTH = 1160;
 
 const SCENE_NARROW_WIDTH = 362;
 

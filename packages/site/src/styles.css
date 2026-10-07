@@ -876,7 +876,7 @@ html.dark .yello-landing {
 		--scene-h: 2;
 		--scene-scale: min(var(--scene-fit), var(--scene-h));
 		position: relative;
-		height: calc(370px * var(--scene-scale));
+		height: calc(420px * var(--scene-scale));
 		margin-top: 40px;
 		pointer-events: none;
 	}
@@ -890,9 +890,9 @@ html.dark .yello-landing {
 		transform-origin: top center;
 		text-align: left;
 	}
-	/* The wide drawing spans x 180-1260 and y 120-490 of its 1440x600 box. */
+	/* The wide drawing spans x 140-1300 and y 100-490 of its 1440x600 box, plus room below for the setup card. */
 	.landing-scene-wide {
-		top: calc(-120px * var(--scene-scale));
+		top: calc(-100px * var(--scene-scale));
 		width: 1440px;
 		height: 600px;
 	}
@@ -1048,13 +1048,13 @@ html.dark .yello-landing {
 			height: 76px;
 		}
 		.agent-you {
-			left: 190px;
-			top: 162px;
+			left: 150px;
+			top: 132px;
 			rotate: 3deg;
 		}
 		.agent-friend {
-			left: 960px;
-			top: 312px;
+			left: 1000px;
+			top: 340px;
 			rotate: -2deg;
 		}
 		.agent-far {
@@ -1064,13 +1064,13 @@ html.dark .yello-landing {
 			opacity: 0.8;
 		}
 		.agent-far-left {
-			left: 300px;
-			top: 388px;
+			left: 270px;
+			top: 410px;
 			rotate: -2deg;
 		}
 		.agent-far-right {
-			left: 890px;
-			top: 138px;
+			left: 930px;
+			top: 110px;
 			rotate: 3deg;
 		}
 	}
@@ -1124,12 +1124,12 @@ html.dark .yello-landing {
 		color: var(--landing-held-foreground);
 	}
 	.message-out {
-		left: 474px;
-		top: 250px;
+		left: 470px;
+		top: 236px;
 	}
 	.message-reply {
-		left: 796px;
-		top: 362px;
+		left: 816px;
+		top: 372px;
 	}
 	.landing-scene-narrow {
 		.landing-tile {
@@ -1260,7 +1260,7 @@ html.dark .yello-landing {
 		position: relative;
 		z-index: 2;
 		max-width: 820px;
-		margin-top: -24px;
+		margin-top: 8px;
 		display: flex;
 		flex-direction: column;
 		gap: 16px;

@@ -55,6 +55,7 @@ function fixture(detector?: PiiDetector, managed = false) {
 	let tail = "0",
 		revoked = false,
 		revalidationStatus: 401 | 403 | undefined,
+		rpcFailure: string | undefined,
 		loseAppend = false,
 		rejectClaim = false;
 
@@ -86,6 +87,8 @@ function fixture(detector?: PiiDetector, managed = false) {
 			});
 
 			if (path.endsWith("/rpc")) {
+				if (rpcFailure) return Response.json({ error: rpcFailure }, { status: 403 });
+
 				const rpc = await request.json();
 
 				return Response.json({
@@ -225,6 +228,9 @@ function fixture(detector?: PiiDetector, managed = false) {
 		rejectRevalidation: (status: 401 | 403) => {
 			revalidationStatus = status;
 		},
+		rejectRpc: (code: string) => {
+			rpcFailure = code;
+		},
 		lose: () => {
 			loseAppend = true;
 		},
@@ -309,6 +315,23 @@ test.each([401, 403] as const)("managed profile returns an OAuth challenge on re
 		`Bearer resource_metadata="${getOAuthProtectedResourceMetadataUrl(new URL(config.resource))}", error="${status === 401 ? "invalid_token" : "insufficient_scope"}"`,
 	]);
 });
+
+test.each(["hosted_agent_grant_required", "Requires capability profile:read", "permission_denied"])(
+	"managed profile preserves and classifies backend RPC rejection %s",
+	async (code) => {
+		const f = fixture(undefined, true);
+		f.rejectRpc(code);
+
+		const result = (await (await f.rpc("tools/call", { name: "get_authenticated_profile", arguments: {} })).json())
+			.result;
+
+		expect(result.isError).toBe(true);
+		expect(JSON.parse(result.content[0].text)).toMatchObject({ code, status: 403 });
+
+		if (code === "permission_denied") expect(result._meta?.["mcp/www_authenticate"]).toBeUndefined();
+		else expect(result._meta["mcp/www_authenticate"][0]).toContain('error="insufficient_scope"');
+	},
+);
 
 test("content mutations detect locally and transmit the exact validated report", async () => {
 	const f = fixture();

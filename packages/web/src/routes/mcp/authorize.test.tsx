@@ -10,6 +10,7 @@ afterEach(() => vi.unstubAllGlobals());
 const flow = {
 	clientId: "https://client.test/client.json",
 	resource: "https://local.test/mcp",
+	managed: true,
 	scopes: ["profile:read", "chats:send", "offline_access"] as const,
 };
 
@@ -25,6 +26,13 @@ const agent: OwnerScopeAgent = {
 	organizationId: null,
 	hasActiveRuntime: true,
 };
+
+test("local routing hides cloud creation and describes its detector requirement", () => {
+	show({ flow: { ...flow, managed: false, scopes: [...flow.scopes] }, agents: [] });
+	expect(screen.queryByLabelText("Create a cloud agent")).not.toBeInTheDocument();
+	expect(screen.getByText("Content writes require the selected agent’s verified local detector.")).toBeInTheDocument();
+	expect(screen.getByRole("button", { name: "Connect agent" })).toBeDisabled();
+});
 
 function show(props: Partial<React.ComponentProps<typeof McpConsentForm>> = {}) {
 	const onApprove = vi.fn(),

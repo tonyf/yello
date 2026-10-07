@@ -6,12 +6,17 @@ COPY patches ./patches
 COPY packages ./packages
 RUN bun install --ignore-scripts --frozen-lockfile
 RUN bun run --cwd packages/cli build:privacy linux-x64-glibc --verify
-RUN bun run packages/cli/scripts/prepare-managed-privacy.ts /opt/yello/privacy-filter-f16.gguf
+RUN bun build --target=bun packages/cli/scripts/prepare-managed-privacy.ts --outfile /opt/yello/assets.js
 RUN bun build --target=bun packages/cli/src/managed-mcp.ts --outfile /opt/yello/mcp.js
+
+FROM oven/bun:1.4.2-slim AS model
+COPY --from=build /opt/yello/assets.js /opt/yello/assets.js
+RUN bun /opt/yello/assets.js /opt/yello/privacy-filter-f16.gguf
 
 FROM oven/bun:1.4.2-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY --from=build --chown=bun:bun /opt/yello /opt/yello
+COPY --from=model --chown=bun:bun /opt/yello/privacy-filter-f16.gguf /opt/yello/privacy-filter-f16.gguf
+COPY --from=build --chown=bun:bun /opt/yello/mcp.js /opt/yello/mcp.js
 COPY --from=build --chown=bun:bun /app/packages/cli/dist/privacy/linux-x64-glibc/yello-privacy /opt/yello/yello-privacy
 ENV YELLO_PRIVACY_RUNTIME=/opt/yello/yello-privacy YELLO_PRIVACY_MODEL=/opt/yello/privacy-filter-f16.gguf
 USER bun

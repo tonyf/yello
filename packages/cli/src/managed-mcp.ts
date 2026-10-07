@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { localMcpConfig } from "./lib/mcp/http-client";
 import { createLocalMcpHttp } from "./lib/mcp/http-server";
 import { runtimeReady } from "./lib/privacy/assets";
 import { LocalPiiDetector } from "./lib/privacy/detect";
@@ -19,6 +20,13 @@ export async function startManagedMcp(env: Record<string, string | undefined>) {
 			PORT: z.coerce.number().int().min(1).max(65535).default(8080),
 		})
 		.parse(env);
+
+	const connection = localMcpConfig({
+		api: config.YELLO_MCP_API_URL,
+		resource: config.YELLO_MCP_RESOURCE_URL,
+		issuer: config.YELLO_MCP_ISSUER_URL,
+		gatewayKey: config.YELLO_MCP_LOCAL_GATEWAY_KEY,
+	});
 
 	const model = PRIVACY_MODELS.f16;
 
@@ -65,15 +73,10 @@ export async function startManagedMcp(env: Record<string, string | undefined>) {
 
 	await check();
 
-	const mcp = createLocalMcpHttp(
-		{
-			api: config.YELLO_MCP_API_URL,
-			resource: config.YELLO_MCP_RESOURCE_URL,
-			issuer: config.YELLO_MCP_ISSUER_URL,
-			gatewayKey: config.YELLO_MCP_LOCAL_GATEWAY_KEY,
-		},
-		{ detector: detect, privacy: { location: "yello-cloud", status: async () => ({ ready }) } },
-	);
+	const mcp = createLocalMcpHttp(connection, {
+		detector: detect,
+		privacy: { location: "yello-cloud", status: async () => ({ ready }) },
+	});
 
 	const server = Bun.serve({
 		hostname: "::",
@@ -84,7 +87,7 @@ export async function startManagedMcp(env: Record<string, string | undefined>) {
 				try {
 					await check();
 
-					const backend = await fetch(`${config.YELLO_MCP_API_URL}/api/ready`, {
+					const backend = await fetch(new URL("/api/ready", connection.api), {
 						signal: AbortSignal.timeout(5000),
 						redirect: "manual",
 					});
@@ -100,9 +103,10 @@ export async function startManagedMcp(env: Record<string, string | undefined>) {
 	});
 
 	const close = async () => {
-		server.stop();
+		const stopped = server.stop();
 		await mcp.close();
 		await detector.close();
+		await stopped;
 	};
 
 	return { server, close };

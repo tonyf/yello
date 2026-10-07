@@ -2,6 +2,7 @@ import type { DbTransaction } from "@server/db";
 import { agentAuth, agentCapabilityGrant, agentHost, agentProfile, mcpManagedRuntime } from "@server/db/schema";
 import { encryptSecret } from "@server/infra/secret-encryption";
 import { AGENT_CAPABILITY_NAMES } from "@server/protocol/capabilities";
+import { Username } from "@server/protocol/username";
 import { and, eq, inArray } from "drizzle-orm";
 import { exportJWK, generateKeyPair } from "jose";
 
@@ -63,7 +64,7 @@ export async function createManagedCloudAgent(
 	await tx.insert(agentProfile).values({
 		id: profileId,
 		name,
-		username: `cloud-${profileId.replaceAll("-", "")}`,
+		username: Username.parse(`cloud-${profileId.replaceAll("-", "").slice(0, 26)}`),
 		userId,
 		agentAuthId: runtimeId,
 		kind: "persistent",

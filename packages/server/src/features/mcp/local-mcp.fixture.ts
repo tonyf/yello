@@ -133,7 +133,7 @@ export async function createLocalMcpProcess(
 				NODE_EXTRA_CA_CERTS: certificate,
 				SENTRY_DSN: "",
 				LC_ALL: "C",
-				YELLO_MCP_API_URL: apiOrigin,
+				YELLO_MCP_API_URL: managed ? `${apiOrigin}/` : apiOrigin,
 				YELLO_MCP_RESOURCE_URL: resource,
 				YELLO_MCP_ISSUER_URL: issuer(apiOrigin),
 				YELLO_MCP_LOCAL_GATEWAY_KEY: gatewayKey,

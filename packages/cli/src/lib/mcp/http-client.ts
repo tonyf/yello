@@ -225,8 +225,17 @@ export class LocalMcpClient {
 			}),
 		});
 
-		if (!response.ok)
-			throw new CliError("The MCP backend rejected this request.", "hosted_api_error", response.status);
+		if (!response.ok) {
+			const detail = z
+				.object({ code: z.string().max(128).optional(), error: z.string().max(128).optional() })
+				.safeParse(await this.read(response).catch(() => null)).data;
+
+			throw new CliError(
+				"The MCP backend rejected this request.",
+				detail?.code ?? detail?.error ?? "hosted_api_error",
+				response.status,
+			);
+		}
 
 		const result = z
 			.object({

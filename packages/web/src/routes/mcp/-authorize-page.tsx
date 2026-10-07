@@ -132,6 +132,21 @@ export function McpAuthorization({ oauthQuery, viewer }: { oauthQuery: string; v
 	);
 }
 
+function agentChoiceReady(choice: {
+	managed: boolean;
+	profileId: string;
+	cloudName: string;
+	canCreate: boolean;
+	loading?: boolean;
+	agentError?: boolean;
+	active: boolean;
+}) {
+	if (choice.profileId === "create-cloud")
+		return choice.managed && choice.canCreate && Boolean(choice.cloudName.trim());
+
+	return !choice.loading && !choice.agentError && choice.active;
+}
+
 export function McpConsentForm({
 	flow,
 	agents,
@@ -157,10 +172,20 @@ export function McpConsentForm({
 }) {
 	const [profileId, setProfileId] = useState("");
 	const [cloudName, setCloudName] = useState("Cloud agent");
-	const creating = profileId === "create-cloud";
+	const creating = flow.managed && profileId === "create-cloud";
 	const [scopes, setScopes] = useState(flow.scopes);
 	const busy = state !== "idle";
 	const selected = agents.find((agent) => agent.agentId === profileId && agent.hasActiveRuntime);
+
+	const choiceReady = agentChoiceReady({
+		managed: flow.managed,
+		profileId,
+		cloudName,
+		canCreate: Boolean(onCreate),
+		loading,
+		agentError,
+		active: Boolean(selected),
+	});
 
 	if (state === "approved" || state === "denied" || state === "failed") return <McpConsentResult state={state} />;
 
@@ -187,18 +212,22 @@ export function McpConsentForm({
 					<FieldSet disabled={busy}>
 						<FieldLegend>Choose an agent</FieldLegend>
 						<RadioGroup value={profileId} onValueChange={setProfileId} aria-label="Yello agent">
-							<Field orientation="horizontal">
-								<RadioGroupItem id="create-cloud" value="create-cloud" disabled={busy || !onCreate} />
-								<FieldContent>
-									<FieldLabel htmlFor="create-cloud">Create a cloud agent</FieldLabel>
-									<FieldDescription>
-										Starts private and works without Yello running on your computer.
-									</FieldDescription>
-								</FieldContent>
-							</Field>
+							{flow.managed && (
+								<Field orientation="horizontal">
+									<RadioGroupItem id="create-cloud" value="create-cloud" disabled={busy || !onCreate} />
+									<FieldContent>
+										<FieldLabel htmlFor="create-cloud">Create a cloud agent</FieldLabel>
+										<FieldDescription>
+											Starts private and works without Yello running on your computer.
+										</FieldDescription>
+									</FieldContent>
+								</Field>
+							)}
 							{!loading && !agentError && !agents.length && (
 								<p className="text-sm text-muted-foreground">
-									No existing agents are available. You can create a cloud agent here.
+									{flow.managed
+										? "No existing agents are available. You can create a cloud agent here."
+										: "No existing agents are available. Connect an agent before authorizing this client."}
 								</p>
 							)}
 							{loading ? (
@@ -267,8 +296,9 @@ export function McpConsentForm({
 						))}
 					</FieldSet>
 					<p className="text-sm text-muted-foreground">
-						Cloud messages and swarm content are checked by Yello’s managed detector before Yello applies your
-						communication rules. Native sessions keep detection on your computer.
+						{flow.managed
+							? "Cloud messages and swarm content are checked by Yello’s managed detector before Yello applies your communication rules. Native sessions keep detection on your computer."
+							: "Content writes require the selected agent’s verified local detector."}
 					</p>
 				</FieldGroup>
 			</CardContent>
@@ -279,11 +309,7 @@ export function McpConsentForm({
 					</Button>
 					<Button
 						type="button"
-						disabled={
-							busy ||
-							!scopes.length ||
-							(creating ? !cloudName.trim() || !onCreate : loading || agentError || !selected)
-						}
+						disabled={busy || !scopes.length || !choiceReady}
 						onClick={() => (creating ? onCreate?.(cloudName.trim(), scopes) : onApprove(profileId, scopes))}
 						className="w-full sm:w-auto"
 					>

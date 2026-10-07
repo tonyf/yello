@@ -45,6 +45,7 @@ import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import type { AuthType } from "@server/features/auth/middleware";
 import { decryptSecret } from "@server/infra/secret-encryption";
+import { Username } from "@server/protocol/username";
 import { guardHostedOAuthCreation } from "./hosted-consent-adapter";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
 import { createHostedOAuthPlugins, HOSTED_OAUTH_DISABLED_PATHS } from "./hosted-oauth";
@@ -316,7 +317,7 @@ async function seed() {
 	return { owner, session, cookie, clientId, profiles };
 }
 
-function ownerApp(agent: AuthType["agent"] = null, agentSession: AuthType["agentSession"] = null) {
+function ownerApp(agent: AuthType["agent"] = null, agentSession: AuthType["agentSession"] = null, managed = true) {
 	return new Hono<{ Variables: AuthType }>()
 		.use("*", async (c, next) => {
 			c.set("user", fixture.owner);
@@ -325,7 +326,7 @@ function ownerApp(agent: AuthType["agent"] = null, agentSession: AuthType["agent
 			c.set("activeOrganizationId", null);
 			await next();
 		})
-		.route("/owner", createHostedOwnerRoutes(auth));
+		.route("/owner", createHostedOwnerRoutes(auth, { managed }));
 }
 
 async function beginFlow(includeScope = true, requestedScopes = scopes) {
@@ -409,7 +410,7 @@ test("owner selection survives real consent, code exchange, refresh and stored a
 	const prepared = await ownerRequest("prepare", { oauth_query: flow.oauth_query });
 
 	expect(prepared.status).toBe(200);
-	expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes });
+	expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes, managed: true });
 	const profile = fixture.profiles[0];
 
 	if (!profile) throw new Error("Missing actor fixture");
@@ -453,7 +454,7 @@ test("real provider signatures survive router entry, login, legal, and onboardin
 		expect(oauth_query).toBe(flow.oauth_query);
 		const prepared = await ownerRequest("prepare", { oauth_query });
 		expect(prepared.status).toBe(200);
-		expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes });
+		expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes, managed: true });
 	}
 });
 
@@ -995,6 +996,7 @@ test("a cloud-only owner creates one private persistent identity through real co
 		kind: "persistent",
 		organizationId: null,
 	});
+	expect(Username.parse(profile?.username)).toBe(profile?.username);
 	const keys = JSON.parse(await decryptSecret(z.string().parse(managed?.keys)));
 	expect(keys.host.kty).toBe("OKP");
 	expect(keys.agent.d).toBeTruthy();
@@ -1117,6 +1119,42 @@ test("invalid or denied cloud consent cannot provision identity or signing mater
 	expect((await ownerRequest("deny", { oauth_query: flow.oauth_query })).status).toBe(200);
 	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(0);
 	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test("cloud creation is unavailable without managed routing while existing native selection works", async () => {
+	const flow = await beginFlow();
+	const app = ownerApp(null, null, false);
+	const prepared = await ownerRequest("prepare", { oauth_query: flow.oauth_query }, app);
+	expect(prepared.status).toBe(200);
+	expect(await prepared.json()).toMatchObject({ managed: false });
+
+	const response = await ownerRequest(
+		"approve",
+		{
+			oauth_query: flow.oauth_query,
+			createCloudAgent: { name: "Unavailable cloud" },
+			scopes,
+		},
+		app,
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toEqual({ error: "hosted_cloud_unavailable" });
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(0);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+	expect(
+		(
+			await ownerRequest(
+				"approve",
+				{
+					oauth_query: flow.oauth_query,
+					profileId: fixture.profiles[0]?.id,
+					scopes,
+				},
+				app,
+			)
+		).status,
+	).toBe(200);
 });
 
 test("cloud revocation removes signing material and invalidates issued principals", async () => {

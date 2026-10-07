@@ -1,5 +1,6 @@
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { AGENT_CAPABILITY_NAMES } from "../../protocol/capabilities";
 import { ToolArguments, toolDescriptions, toolInputs, toolNames, type ToolName } from "../../protocol/mcp-tools";
 
 const output = z.object({ ok: z.boolean(), data: z.json().optional(), error: z.json().optional() });
@@ -17,13 +18,24 @@ export function mcpAuthenticationMeta(
 	resourceMetadataUrl: string | undefined,
 	scopes: readonly string[] = [],
 ) {
-	const parsed = z.object({ status: z.union([z.literal(401), z.literal(403)]) }).safeParse(error);
+	const parsed = z
+		.object({ status: z.union([z.literal(401), z.literal(403)]), code: z.string().optional() })
+		.safeParse(error);
 
 	if (!resourceMetadataUrl || !parsed.success) return undefined;
+	const capability = AGENT_CAPABILITY_NAMES.find((name) => parsed.data.code === `Requires capability ${name}`);
+
+	if (
+		parsed.data.status === 403 &&
+		!capability &&
+		!["hosted_agent_grant_required", "hosted_request_scope_required"].includes(parsed.data.code ?? "")
+	)
+		return undefined;
+	const requiredScopes = capability ? [capability] : scopes;
 
 	return {
 		"mcp/www_authenticate": [
-			`Bearer resource_metadata="${resourceMetadataUrl}", error="${parsed.data.status === 401 ? "invalid_token" : "insufficient_scope"}"${parsed.data.status === 403 && scopes.length ? `, scope="${scopes.join(" ")}"` : ""}`,
+			`Bearer resource_metadata="${resourceMetadataUrl}", error="${parsed.data.status === 401 ? "invalid_token" : "insufficient_scope"}"${parsed.data.status === 403 && requiredScopes.length ? `, scope="${requiredScopes.join(" ")}"` : ""}`,
 		],
 	};
 }

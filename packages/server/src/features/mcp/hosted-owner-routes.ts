@@ -40,7 +40,7 @@ const approvalBody = flowBody
 const knownErrorStatus = z.union([z.literal(400), z.literal(401), z.literal(403), z.literal(404), z.literal(409)]);
 
 /** Mount after normal authentication; hosted agent contexts fail the existing owner guard. */
-export function createHostedOwnerRoutes(auth: HostedOwnerAuth) {
+export function createHostedOwnerRoutes(auth: HostedOwnerAuth, options = { managed: false }) {
 	return new Hono<{ Variables: AuthenticatedAuthType }>()
 		.onError((error, c) => {
 			if (error instanceof OwnedAgentError)
@@ -70,6 +70,7 @@ export function createHostedOwnerRoutes(auth: HostedOwnerAuth) {
 				clientId: verified.flow.clientId,
 				resource: verified.flow.resource,
 				scopes: verified.flow.scopes,
+				managed: options.managed,
 			});
 		})
 		.post("/approve", validator("json", approvalBody), async (c) => {
@@ -85,6 +86,8 @@ export function createHostedOwnerRoutes(auth: HostedOwnerAuth) {
 			if (verified.owner.userId !== c.get("user").id) return c.json({ error: "hosted_owner_mismatch" }, 403);
 
 			const selection = body.profileId ?? (body.createCloudAgent && { createCloudAgent: body.createCloudAgent });
+
+			if (body.createCloudAgent && !options.managed) return c.json({ error: "hosted_cloud_unavailable" }, 403);
 
 			if (!selection) return c.json({ error: "hosted_agent_choice_required" }, 400);
 

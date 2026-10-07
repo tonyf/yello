@@ -98,6 +98,9 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				callbackCertificatePath: callback.certificatePath,
 			});
 			const https = createHostedHttpsClient(local.apiOrigin, local.certificatePath);
+
+			if (managed) expect(await (await fetch(`${local.privateOrigin}/ready`)).json()).toEqual({ ready: true });
+
 			const apiOrigin = local.apiOrigin;
 			const issuer = `${local.apiOrigin}/api/auth`;
 			const scopes = [...HOSTED_MCP_SCOPES, "offline_access"];
@@ -184,7 +187,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				});
 
 			const prepared = await document(await ownerPost("/api/mcp/owner/prepare", { oauth_query }));
-			expect(prepared).toEqual({ clientId, resource, scopes });
+			expect(prepared).toEqual({ clientId, resource, scopes, managed });
 
 			const approved = await document(
 				await ownerPost(

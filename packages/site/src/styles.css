@@ -843,11 +843,20 @@ html.dark .yello-landing {
 		line-height: 1;
 		letter-spacing: -0.06em;
 	}
+	/* The original marker: a slightly tilted bar behind the base of the words (a thin rule in dark mode). */
 	.landing-highlight {
-		background: linear-gradient(transparent 72%, var(--primary) 72%);
-		box-decoration-break: clone;
-		-webkit-box-decoration-break: clone;
-		padding-inline: 2px;
+		position: relative;
+		isolation: isolate;
+		white-space: nowrap;
+	}
+	.landing-highlight::after {
+		content: "";
+		position: absolute;
+		inset: auto -0.06em 0.06em;
+		z-index: -1;
+		height: 0.2em;
+		background: var(--primary);
+		rotate: -1.4deg;
 	}
 	.landing-audience {
 		display: inline-block;
@@ -2543,6 +2552,10 @@ html.dark .yello-landing {
 			font-size: 21px;
 		}
 	}
+}
+html.dark .yello-landing .landing-highlight::after {
+	bottom: -0.05em;
+	height: max(3px, 0.045em);
 }
 html.dark .yello-landing {
 	--landing-dot: #3b3b3b;

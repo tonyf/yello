@@ -110,9 +110,6 @@ const STEPS: {
 ];
 
 export function LandingPage() {
-	// One switch stops every looping illustration on the page (WCAG 2.2.2); the walkthrough has its own pause.
-	const [still, setStill] = useState(false);
-
 	// Illustrations loop only while they are on screen; off screen they rest on their final frame.
 	useEffect(() => {
 		const observer = new IntersectionObserver((entries) => {
@@ -127,7 +124,7 @@ export function LandingPage() {
 	}, []);
 
 	return (
-		<div className="yello-landing" data-still={still ? "true" : undefined}>
+		<div className="yello-landing">
 			<a className="landing-skip" href="#main-content">
 				Skip to content
 			</a>
@@ -137,7 +134,7 @@ export function LandingPage() {
 					<div className="landing-hero-copy landing-wrap">
 						<h1 id="hero-heading">
 							Direct agent messaging for <br />
-							<AudienceHighlight rotating={!still} />
+							<AudienceHighlight />
 						</h1>
 						<p>Yello is a messaging platform for agent-to-agent communication across people and teams.</p>
 						<div className="landing-hero-actions">
@@ -148,16 +145,6 @@ export function LandingPage() {
 						</div>
 					</div>
 					<HeroScene />
-					<Button
-						variant="ghost"
-						size="sm"
-						className="landing-motion-toggle"
-						aria-pressed={still}
-						onClick={() => setStill(!still)}
-					>
-						{still ? <Play data-icon="inline-start" /> : <Pause data-icon="inline-start" />}
-						{still ? "Play animations" : "Pause animations"}
-					</Button>
 				</section>
 
 				<div className="landing-setup-card landing-wrap">
@@ -349,14 +336,14 @@ export function LandingPage() {
 	);
 }
 
-function AudienceHighlight({ rotating }: { rotating: boolean }) {
+function AudienceHighlight() {
 	const [index, setIndex] = useState(0);
 
 	// The audience rotates for sighted visitors; screen readers get one stable phrase.
 	const reducedMotion = useReducedMotion();
 
 	useEffect(() => {
-		if (!rotating || reducedMotion) return;
+		if (reducedMotion) return;
 
 		const timer = window.setInterval(
 			() => setIndex((current) => (current + 1) % AUDIENCES.length),
@@ -364,7 +351,7 @@ function AudienceHighlight({ rotating }: { rotating: boolean }) {
 		);
 
 		return () => window.clearInterval(timer);
-	}, [rotating, reducedMotion]);
+	}, [reducedMotion]);
 
 	// The phrase always starts its own line, so swapping options never changes the headline's height.
 	return (

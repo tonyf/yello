@@ -358,6 +358,16 @@ test("permission summaries show consequential access and narrowing survives chan
 	expect(screen.getAllByRole("checkbox")).toHaveLength(allScopes.length);
 	await user.click(screen.getByRole("checkbox", { name: "Publish this agent" }));
 	await user.click(screen.getByRole("checkbox", { name: "Send messages as this agent" }));
+	const profiles = screen.getByRole("button", { name: /Profiles and sharing/ });
+
+	await user.click(profiles);
+	expect(profiles).toHaveAttribute("aria-expanded", "false");
+	expect(profiles).toHaveTextContent("4 of 5 selected");
+	expect(profiles).not.toHaveTextContent("Publish agent");
+	await user.keyboard("{ArrowDown}");
+	expect(screen.getByRole("button", { name: /Messages and connections/ })).toHaveFocus();
+	await user.click(profiles);
+	expect(screen.getByRole("checkbox", { name: "Publish this agent" })).not.toBeChecked();
 	await user.click(screen.getByRole("button", { name: "Change agent" }));
 	await user.click(screen.getByRole("button", { name: "Review permissions" }));
 	expect(screen.getByRole("button", { name: /Profiles and sharing/ })).not.toHaveTextContent("Publish agent");

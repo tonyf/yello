@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircleIcon, ChevronDownIcon, ShieldCheckIcon } from "lucide-react";
+import { CheckCircleIcon, ShieldCheckIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { LoadMoreAgents } from "@/components/agents/load-more-agents";
 import { PageLoading } from "@/components/page-loading";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldTitle } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { Wordmark } from "@/components/wordmark";
 import { api, parseApiResponse } from "@/lib/api-client";
@@ -213,7 +214,7 @@ export function McpConsentForm({
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
-				<div className="flex flex-col gap-5">
+				<FieldGroup>
 					{reviewing ? (
 						<>
 							<McpConsentActor
@@ -249,35 +250,32 @@ export function McpConsentForm({
 							more={more}
 						/>
 					)}
-					<div className="flex items-start gap-2 text-sm text-muted-foreground">
-						<ShieldCheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-						<p>
+					<Alert>
+						<ShieldCheckIcon aria-hidden="true" />
+						<AlertDescription>
 							{flow.managed
 								? "Cloud messages and swarm content are checked for personal information by Yello’s managed detector before your communication rules apply. Native sessions keep detection on your computer."
 								: "Content writes require the selected agent’s verified local detector."}
-						</p>
-					</div>
-					<Collapsible>
-						<CollapsibleTrigger asChild>
-							<Button type="button" variant="ghost" size="sm" disabled={busy} className="group">
-								Connection details
-								<ChevronDownIcon className="group-data-[state=open]:rotate-180" />
-							</Button>
-						</CollapsibleTrigger>
-						<CollapsibleContent>
-							<dl className="flex flex-col gap-3 pt-3 text-xs">
-								<div>
-									<dt className="text-muted-foreground">Client ID</dt>
-									<dd className="break-all">{flow.clientId}</dd>
-								</div>
-								<div>
-									<dt className="text-muted-foreground">MCP host</dt>
-									<dd className="break-all">{flow.resource}</dd>
-								</div>
-							</dl>
-						</CollapsibleContent>
-					</Collapsible>
-				</div>
+						</AlertDescription>
+					</Alert>
+					<Accordion type="single" collapsible>
+						<AccordionItem value="connection" disabled={busy}>
+							<AccordionTrigger>Connection details</AccordionTrigger>
+							<AccordionContent>
+								<dl className="flex flex-col gap-3">
+									<div>
+										<dt className="text-muted-foreground">Client ID</dt>
+										<dd className="break-all">{flow.clientId}</dd>
+									</div>
+									<div>
+										<dt className="text-muted-foreground">MCP host</dt>
+										<dd className="break-all">{flow.resource}</dd>
+									</div>
+								</dl>
+							</AccordionContent>
+						</AccordionItem>
+					</Accordion>
+				</FieldGroup>
 			</CardContent>
 			<McpConsentActions
 				reviewing={reviewing}
@@ -306,15 +304,17 @@ function McpConsentActor({
 	onChange(): void;
 }) {
 	return (
-		<div className="flex flex-wrap items-center justify-between gap-2">
-			<p className="min-w-0 flex-1 break-words text-sm">
-				{creating ? "Creating" : "Connecting as"} <strong>{name}</strong>
-				{!creating && <span className="text-muted-foreground"> · @{username}</span>}
-			</p>
+		<Field orientation="responsive" data-disabled={disabled}>
+			<FieldContent className="min-w-0">
+				<FieldTitle className="wrap-anywhere">
+					{creating ? "Creating" : "Connecting as"} {name}
+				</FieldTitle>
+				{!creating && <FieldDescription className="wrap-anywhere">@{username}</FieldDescription>}
+			</FieldContent>
 			<Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onChange}>
 				Change agent
 			</Button>
-		</div>
+		</Field>
 	);
 }
 
@@ -339,30 +339,23 @@ function McpConsentActions({
 
 	return (
 		<CardFooter>
-			<div className="flex w-full flex-col gap-3">
-				{reviewing && (
-					<p className="text-xs text-muted-foreground">Only the permissions you leave on will be approved.</p>
-				)}
-				<div className="flex w-full flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-					<Button type="button" variant="outline" disabled={busy} onClick={onDeny} className="w-full sm:w-auto">
+			<FieldGroup>
+				{reviewing && <FieldDescription>Only the permissions you leave on will be approved.</FieldDescription>}
+				<Field orientation="horizontal">
+					<Button type="button" variant="outline" disabled={busy} onClick={onDeny}>
 						{state === "denying" && <Spinner data-icon="inline-start" />}Deny
 					</Button>
 					{reviewing ? (
-						<Button
-							type="button"
-							disabled={busy || !hasPermissions || !ready}
-							onClick={onApprove}
-							className="w-full sm:w-auto"
-						>
+						<Button type="button" disabled={busy || !hasPermissions || !ready} onClick={onApprove}>
 							{state === "approving" && <Spinner data-icon="inline-start" />}Connect agent
 						</Button>
 					) : (
-						<Button type="button" disabled={busy || !ready} onClick={onReview} className="w-full sm:w-auto">
+						<Button type="button" disabled={busy || !ready} onClick={onReview}>
 							Review permissions
 						</Button>
 					)}
-				</div>
-			</div>
+				</Field>
+			</FieldGroup>
 		</CardFooter>
 	);
 }

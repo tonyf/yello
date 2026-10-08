@@ -141,3 +141,11 @@ Lint exceptions are limited to explicit registry files and upstream implementati
 The implementation passed frozen-lockfile installation, web typecheck, lint, formatting, all 620 tests across 88 files in the shared working tree, and the production package build. The isolated commit also passed all 610 tests across 88 files, excluding concurrent billing edits. Tests cover auth, onboarding, CLI continuation, profile editing, avatar handling, dialogs, and reauthentication.
 
 In-app browser checks verified root-token propagation to controls, dialogs, menus, and toasts; Escape dismissal and trigger focus; light controls and signup at 375 px width. Desktop auth and landing were also inspected. Temporary fixtures were removed. Authenticated settings were covered by component tests rather than live account mutations. No release or deployment was performed.
+
+## MCP consent addition, 2026-10-07
+
+The consent page uses standard Accordion, Badge, Field, Alert, Card, Button, and Combobox compositions. Permission groups no longer reshape ghost buttons into headers. The actor recap uses responsive Fields, whose titles and descriptions can show the full identity without overriding Item truncation.
+
+`ui/accordion.tsx` was installed from the configured Radix Luma registry. Its shared implementation retains the preset and corrects three integration issues: use Radix's `data-state` attributes, restore the standard theme focus border/ring, and leave content at its natural height after responsive reflow. Focus and natural sizing follow the [standard shadcn implementation](https://github.com/shadcn-ui/ui/blob/main/apps/v4/registry/new-york-v4/ui/accordion.tsx); [Radix documents the state attributes](https://www.radix-ui.com/primitives/docs/components/accordion). No consent caller overrides the Accordion, Button, or Checkbox appearance.
+
+Rendered checks cover expanded and collapsed groups, keyboard focus/navigation, resizing an open panel, 100-character names, and 32-character handles at 320 px. Synthetic preview data is separate from real OAuth or tool acceptance evidence.

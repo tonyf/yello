@@ -1,8 +1,15 @@
-import { ChevronDownIcon } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import {
+	Field,
+	FieldContent,
+	FieldDescription,
+	FieldGroup,
+	FieldLabel,
+	FieldLegend,
+	FieldSet,
+} from "@/components/ui/field";
 import type { PreparedFlow } from "./-authorize-page";
 
 type Scope = PreparedFlow["scopes"][number];
@@ -78,10 +85,8 @@ export function McpConsentPermissions({
 	return (
 		<FieldSet disabled={disabled}>
 			<FieldLegend>Permissions</FieldLegend>
-			<p className="text-sm text-muted-foreground">
-				Review each group to turn off permissions you don’t want to allow.
-			</p>
-			<div className="flex flex-col gap-2">
+			<FieldDescription>Review each group to turn off permissions you don’t want to allow.</FieldDescription>
+			<Accordion type="multiple">
 				{Object.entries(groups).map(([group, title]) => {
 					const scopes = requested.filter((scope) => permissions[scope].group === group);
 					const approved = scopes.filter((scope) => selected.includes(scope));
@@ -89,33 +94,25 @@ export function McpConsentPermissions({
 					if (!scopes.length) return null;
 
 					return (
-						<Collapsible key={group}>
-							<CollapsibleTrigger asChild>
-								<Button
-									type="button"
-									variant="ghost"
-									disabled={disabled}
-									className="group h-auto w-full justify-between text-left whitespace-normal"
-								>
-									<span className="flex min-w-0 flex-col gap-1">
-										<span>
-											{title}{" "}
-											<span className="text-xs font-normal text-muted-foreground">
-												{approved.length} of {scopes.length} selected
-											</span>
-										</span>
-										<span className="text-xs font-normal text-muted-foreground">
-											{approved.map((scope) => permissions[scope].summary).join(" · ") ||
-												"No permissions selected"}
-										</span>
+						<AccordionItem key={group} value={group} disabled={disabled}>
+							<AccordionTrigger>
+								<FieldContent>
+									<span className="flex flex-wrap items-center gap-2">
+										<span>{title}</span>
+										<Badge variant="secondary">
+											{approved.length} of {scopes.length} selected
+										</Badge>
 									</span>
-									<ChevronDownIcon className="shrink-0 group-data-[state=open]:rotate-180" />
-								</Button>
-							</CollapsibleTrigger>
-							<CollapsibleContent>
-								<div className="flex flex-col gap-3 pt-2 pb-3">
+									<FieldDescription>
+										{approved.map((scope) => permissions[scope].summary).join(" · ") ||
+											"No permissions selected"}
+									</FieldDescription>
+								</FieldContent>
+							</AccordionTrigger>
+							<AccordionContent>
+								<FieldGroup data-slot="checkbox-group">
 									{scopes.map((scope) => (
-										<Field key={scope} orientation="horizontal">
+										<Field key={scope} orientation="horizontal" data-disabled={disabled}>
 											<Checkbox
 												id={`scope-${scope}`}
 												checked={selected.includes(scope)}
@@ -131,12 +128,12 @@ export function McpConsentPermissions({
 											<FieldLabel htmlFor={`scope-${scope}`}>{permissions[scope].label}</FieldLabel>
 										</Field>
 									))}
-								</div>
-							</CollapsibleContent>
-						</Collapsible>
+								</FieldGroup>
+							</AccordionContent>
+						</AccordionItem>
 					);
 				})}
-			</div>
+			</Accordion>
 		</FieldSet>
 	);
 }

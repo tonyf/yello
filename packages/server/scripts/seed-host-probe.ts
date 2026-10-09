@@ -1,10 +1,10 @@
 import { S2, S2Error } from "@s2-dev/streamstore";
 import { db, dbPool } from "@server/db";
-import { account, user } from "@server/db/schema";
-import { hashPassword } from "better-auth/crypto";
+import { user } from "@server/db/schema";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { ensureHostProbeActor } from "./host-probe-actor";
+import { ensureHostProbeCredential } from "./host-probe-credential";
 
 // This fixture must never run against the production environment or public resource.
 if (process.env.RAILWAY_ENVIRONMENT_NAME !== "mcp-host-probe")
@@ -73,19 +73,7 @@ try {
 		const [owner] = await tx.select().from(user).where(eq(user.id, id));
 
 		if (owner?.email !== email) throw new Error("Synthetic owner identity conflicts with existing data");
-		await tx
-			.insert(account)
-			.values({
-				issuer: "local:credential",
-				accountId: id,
-				providerId: "credential",
-				userId: id,
-				password: await hashPassword(password),
-				createdAt: now,
-				updatedAt: now,
-			})
-			.onConflictDoNothing();
-
+		await ensureHostProbeCredential(tx, id, password);
 		await ensureHostProbeActor(tx, id, resource.href);
 	});
 	console.info("Dedicated synthetic host-probe owner and private consent actor are ready");

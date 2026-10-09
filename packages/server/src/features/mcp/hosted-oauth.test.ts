@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { roundTripMcpOAuthQuery } from "../../../../web/src/lib/mcp-oauth-query.fixture";
 import { ensureHostProbeActor } from "../../../scripts/host-probe-actor";
+import { ensureHostProbeCredential } from "../../../scripts/host-probe-credential";
 
 vi.mock("@server/db", async () => {
 	const databaseUrl = process.env.HOSTED_OAUTH_TEST_DATABASE_URL;
@@ -966,6 +967,44 @@ test("missing origin cannot approve a cookie-authenticated owner choice", async 
 
 	expect(response.status).toBe(403);
 	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test("probe credential retries apply the configured password without changing account identity", async () => {
+	const password = "rotated-synthetic-probe-password-123";
+	const [before] = await db.select().from(s.account).where(eq(s.account.userId, fixture.owner.id));
+	await db.transaction((tx) => ensureHostProbeCredential(tx, fixture.owner.id, password));
+	await db.transaction((tx) => ensureHostProbeCredential(tx, fixture.owner.id, password));
+	const [after] = await db.select().from(s.account).where(eq(s.account.userId, fixture.owner.id));
+	expect(after?.id).toBe(before?.id);
+	expect(await db.select().from(s.account)).toHaveLength(1);
+
+	for (const [candidate, status] of [
+		["synthetic-only-password-123", 401],
+		[password, 200],
+	] as const) {
+		const response = await auth.handler(
+			new Request(`${issuer}/sign-in/email`, {
+				method: "POST",
+				headers: { "content-type": "application/json", origin: "https://auth.test" },
+				body: JSON.stringify({ email: fixture.owner.email, password: candidate }),
+			}),
+		);
+
+		expect(response.status).toBe(status);
+	}
+});
+
+test("probe credential seeding rejects a foreign account binding without modifying its password", async () => {
+	const originalOwner = fixture.owner.id;
+	const other = await seed();
+	await db.update(s.account).set({ userId: other.owner.id }).where(eq(s.account.accountId, originalOwner));
+	const [before] = await db.select().from(s.account).where(eq(s.account.accountId, originalOwner));
+	await expect(
+		db.transaction((tx) => ensureHostProbeCredential(tx, originalOwner, "synthetic-probe-password-123")),
+	).rejects.toThrow("Synthetic credential belongs to another actor");
+	const [after] = await db.select().from(s.account).where(eq(s.account.accountId, originalOwner));
+	expect(after?.password).toBe(before?.password);
+	expect(after?.userId).toBe(other.owner.id);
 });
 
 test("the isolated probe actor survives concurrent seed retries without granting capabilities before OAuth consent", async () => {

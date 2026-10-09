@@ -46,6 +46,44 @@ submission and publication remain outside this task.
 
 No host-probe or feature acceptance has passed yet.
 
+## Live probe (2026-10-09 22:57 UTC)
+
+- Deployed source: `f118c88dda4b7b67dc96245fe7428b82b0a7d8d3`.
+  Railway deployment `117b188c-040a-4627-98da-a2de1bc94b85` succeeded.
+  Source artifact manifest SHA-256:
+  `177cb16a752f4c5e0c785efde650e9679a2a3e7f3658947dbdf87b548397d766`.
+- Public routing targets the service's actual `PORT=8080`. The initially
+  configured domain port `3000` returned 502 despite healthy private readiness;
+  correcting the target port restored the HTTPS route.
+- HTTPS `/api/ready`, resource metadata, both issuer discovery paths, and JWKS
+  return 200. Unauthenticated `/mcp` returns 401 JSON with the protected-resource
+  metadata challenge. Resource and issuer use the isolated hostname consistently.
+- Created private [Yello Cloud Probe 0.1.0](https://chatgpt.com/plugins/plugins_6ac9711f538481918de5988df777254f),
+  release `pluginrel_6ac9711ff8488191964597a52365ae3b`.
+  Archive SHA-256: `4f0c43ffc918051c4923d3818941b9ca572b3d53f6e2b18f161e6520f8d8a892`.
+  It retains the Yello icon and has no native hooks or credentials.
+- Real OpenAI OAuth, conversation correlation, subscription, and callback receipts
+  remain pending. Creating the plugin and passing protocol checks do not close the
+  host gate or implement the final per-chat feature.
+- All five current-commit GitHub checks pass: hosted source OAuth/Events, pinned
+  detector privacy, quality/build, change detection, and native CLI E2E.
+- OpenAI's web Personal directory labels the archive-based probe (and existing
+  Yello Cloud package) as desktop-only. The web Work picker therefore does not
+  expose that package. Following the documented Add custom MCP server workflow
+  for the same isolated resource; cloud package availability remains a separate
+  host observation to resolve. No shared-agent fallback has been introduced.
+- The owner approved the private custom-MCP connection with only `profile:read`,
+  `events:subscribe`, `yello:events`, and `offline_access`. OpenAI began the real
+  authorization redirect, and the synthetic owner signed in successfully. Consent
+  is pending; no OAuth or tool acceptance is claimed yet.
+- The GPT-6.1 Sol adversarial review found a fixture gap: the fresh owner had no
+  agent and no gateway, so consent could not create or select one. The guarded
+  seed now provisions one private persistent delegated probe actor using the
+  existing encrypted-key machinery. It grants no capabilities before owner
+  consent. Concurrent seed retries preserve identity; a surviving revoked actor
+  requires inspection instead of automatic replacement. Native PostgreSQL OAuth
+  verification passes all 47 cases, including both new fixture checks.
+
 ## Slice 0 checkpoint (2026-10-09)
 
 - Rebased the foundation onto `origin/main` at

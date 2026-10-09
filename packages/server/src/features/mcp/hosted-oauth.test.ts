@@ -9,6 +9,7 @@ import { createLocalJWKSet, generateKeyPair, jwtVerify, SignJWT } from "jose";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { roundTripMcpOAuthQuery } from "../../../../web/src/lib/mcp-oauth-query.fixture";
+import { ensureHostProbeActor } from "../../../scripts/host-probe-actor";
 
 vi.mock("@server/db", async () => {
 	const databaseUrl = process.env.HOSTED_OAUTH_TEST_DATABASE_URL;
@@ -965,6 +966,57 @@ test("missing origin cannot approve a cookie-authenticated owner choice", async 
 
 	expect(response.status).toBe(403);
 	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test("the isolated probe actor survives concurrent seed retries without granting capabilities before OAuth consent", async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	await db.delete(s.agentProfile).where(eq(s.agentProfile.userId, fixture.owner.id));
+	await db.delete(s.agentHost).where(eq(s.agentHost.userId, fixture.owner.id));
+
+	const profiles = await Promise.all(
+		[1, 2].map(() => db.transaction((tx) => ensureHostProbeActor(tx, fixture.owner.id, resource))),
+	);
+
+	expect(profiles[0]).toBe(profiles[1]);
+	const [managed] = await db.select().from(s.mcpManagedRuntime);
+	expect(managed?.profileId).toBe(profiles[0]);
+	expect(await db.select().from(s.agentProfile)).toHaveLength(1);
+	expect(await db.select().from(s.agentCapabilityGrant)).toHaveLength(0);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+
+	const requested = [...scopes, "events:subscribe"];
+	await db.update(s.oauthClient).set({ scopes: requested }).where(eq(s.oauthClient.clientId, fixture.clientId));
+	const flow = await beginFlow(true, requested);
+
+	const response = await ownerRequest(
+		"approve",
+		{ oauth_query: flow.oauth_query, profileId: profiles[0], scopes: requested },
+		ownerApp(null, null, false),
+	);
+
+	expect(response.status).toBe(200);
+	expect((await db.select().from(s.agentCapabilityGrant)).map((grant) => grant.capability).sort()).toEqual([
+		"events:subscribe",
+		"profile:read",
+	]);
+	expect((await db.select().from(s.mcpManagedRuntime))[0]?.keys).toBe(managed?.keys);
+});
+
+test("probe seed refuses to replace a revoked actor", async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	await db.delete(s.agentProfile).where(eq(s.agentProfile.userId, fixture.owner.id));
+	await db.delete(s.agentHost).where(eq(s.agentHost.userId, fixture.owner.id));
+	const profileId = await db.transaction((tx) => ensureHostProbeActor(tx, fixture.owner.id, resource));
+	const [managed] = await db.select().from(s.mcpManagedRuntime);
+	await db
+		.update(s.agentAuth)
+		.set({ status: "revoked" })
+		.where(eq(s.agentAuth.id, z.string().parse(managed?.runtimeId)));
+	await expect(db.transaction((tx) => ensureHostProbeActor(tx, fixture.owner.id, resource))).rejects.toThrow(
+		"Synthetic probe actor changed; inspect before replacing it",
+	);
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(0);
+	expect((await db.select().from(s.agentProfile))[0]?.id).toBe(profileId);
 });
 
 test("a cloud-only owner creates one private persistent identity through real consent and retains it through refresh and reconnect", async () => {

@@ -4,6 +4,7 @@ import { account, user } from "@server/db/schema";
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { ensureHostProbeActor } from "./host-probe-actor";
 
 // This fixture must never run against the production environment or public resource.
 if (process.env.RAILWAY_ENVIRONMENT_NAME !== "mcp-host-probe")
@@ -84,8 +85,10 @@ try {
 				updatedAt: now,
 			})
 			.onConflictDoNothing();
+
+		await ensureHostProbeActor(tx, id, resource.href);
 	});
-	console.info("Dedicated synthetic host-probe owner is ready");
+	console.info("Dedicated synthetic host-probe owner and private consent actor are ready");
 } finally {
 	await dbPool.close({ timeout: 1 });
 }

@@ -228,6 +228,7 @@ export function registerHostedProbe(
 					subscriptionId: target.id,
 				},
 				context.mcpReq.signal,
+				{ assertCurrent: (tx) => lockAuthority(tx, principal) },
 			);
 
 			if (!published.deliveries.length) throw new Error("The synthetic probe was not committed to its inbox");

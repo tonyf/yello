@@ -66,6 +66,7 @@ import * as s from "@server/db/schema";
 import * as billing from "@server/features/communication-rules/billing";
 import * as enforcement from "@server/features/communication-rules/enforcement";
 import * as provider from "@server/features/communication-rules/provider";
+import * as deliveryAttempts from "@server/features/events/delivery-attempts";
 import * as publication from "@server/features/events/publication";
 import { pruneEventPublications } from "@server/features/events/retention";
 import { publishEvent } from "@server/features/events/router";
@@ -538,6 +539,58 @@ test("probe emission reaches the signed webhook through the real publication and
 		endpoint = normal;
 	}
 });
+
+test.each(["revoked", "narrowed"] as const)(
+	"probe refuses an append after OAuth delegation is %s during preparation",
+	async (mode) => {
+		const normal = endpoint;
+		const transport = createHostedToolTransport(service, { ownerId: fixture.userId, encryptionKey });
+		endpoint = {
+			fetch: createHostedResourceHandler(
+				{ issuer, resource, jwksUrl },
+				resolveHostedAgentPrincipal,
+				transport.fetch,
+			),
+			dispatch: transport.fetch,
+			close: transport.close,
+			events: service,
+		};
+
+		const invoke = async (name: string, args: Record<string, unknown> = {}) =>
+			(await rpc("tools/call", { name, arguments: args }, undefined, { "openai/session": "chat-a" })).body.result;
+
+		try {
+			const binding = (await invoke("ensure_probe_chat")).structuredContent.binding_id;
+			await activate(binding);
+			const original = deliveryAttempts.journalDeliveryAttempt;
+			vi.spyOn(deliveryAttempts, "journalDeliveryAttempt").mockImplementation(async (id) => {
+				const attempt = await original(id);
+				await db
+					.update(s.mcpAgentGrant)
+					.set(
+						mode === "revoked"
+							? { revokedAt: new Date() }
+							: { approvedScopes: scopes.filter((scope) => scope !== "yello:events") },
+					)
+					.where(eq(s.mcpAgentGrant.id, fixture.first.grantId));
+
+				return attempt;
+			});
+			expect(
+				(await invoke("emit_probe_event", { binding_id: binding, request_id: crypto.randomUUID() })).isError,
+			).toBe(true);
+			expect((await db.select().from(s.eventDelivery))[0]?.position).toBeNull();
+			expect(await service.enqueue()).toBe(0);
+			expect(received).toHaveLength(1);
+			expect(
+				(await db.select().from(s.agentAuth)).find((runtime) => runtime.id === fixture.first.runtimeId)?.status,
+			).toBe("active");
+		} finally {
+			await endpoint.close();
+			endpoint = normal;
+		}
+	},
+);
 
 test("router reconciliation survives restart, delivers only bounded IDs, and leaves native receipts intact", async () => {
 	const rule = await eventRule();

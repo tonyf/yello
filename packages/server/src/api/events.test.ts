@@ -819,6 +819,23 @@ describe("event subscriptions", () => {
 		expect((await call(`/events/subscriptions/${rule.id}`, { user: owner }, { method: "DELETE" })).status).toBe(200);
 	});
 
+	it("rejects publication when account deletion removes the reservation before attempt journaling", async () => {
+		await subscribe(alpha, { type: "gmail" });
+		const original = attempts.journalDeliveryAttempt;
+		vi.spyOn(attempts, "journalDeliveryAttempt").mockImplementationOnce(async (...args) => {
+			await db.delete(s.user).where(eq(s.user.id, owner));
+
+			return original(...args);
+		});
+		const appends = s2.appends;
+		const response = await publish(gmail("account-deleted-before-journal"));
+
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({ error: "delivery_changed" });
+		expect(s2.appends).toBe(appends);
+		expect(await db.select().from(s.eventDeliveryAttempt)).toHaveLength(0);
+	});
+
 	it.skipIf(!process.env.YELLO_EVENTS_TEST_DATABASE_URL)(
 		"rejects unsubscribe if rebinding commits while it waits for the management lock",
 		async () => {

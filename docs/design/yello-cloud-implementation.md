@@ -63,6 +63,18 @@ No host-probe or feature acceptance has passed yet.
 - Source MCP/config/Events checks: 107 passed, 14 intentionally skipped native
   PostgreSQL cases. Type checking passes. Native PostgreSQL and real host
   acceptance remain pending.
+- Native PostgreSQL MCP/config/Events checks subsequently passed 121 cases
+  (two unrelated conditional cases skipped). Astra's follow-up identified a
+  consent revocation race before publication. The publisher now accepts a scoped
+  transaction guard through capture, routing, reservation, and fenced append.
+  Controlled PostgreSQL tests revoke or narrow only OAuth delegation after
+  attempt journaling and verify that no append or callback occurs. Astra cleared
+  that correction. Broader native event regression checks exposed a reservation
+  deletion race in attempt journaling; the journal now locks its delivery before
+  insertion and reports `delivery_changed` if a cascade won first.
+  All 109 native event PostgreSQL cases and all 57 hosted event PostgreSQL cases
+  pass after that correction; type checking passes. Astra cleared the journal
+  lock order and preservation of committed uncertain-write evidence.
 - Provisioned Railway environment `mcp-host-probe`
   (`88f36260-6ea4-4547-b690-2b9d9b146f44`) with fresh PostgreSQL, Redis, and a private
   pinned S2 Lite `0.42.7` service backed by a volume. No production data or keys
@@ -78,6 +90,15 @@ No host-probe or feature acceptance has passed yet.
   endpoint returned 504. `Dockerfile.probe` uses the official ECR Node image and
   the same `.bun-version` through Bun's official npm distribution. Production's
   Dockerfile and service source are unchanged.
+- The replacement source container built successfully and applied migrations.
+  Its fixture seed could not connect to S2 because the non-root S2 image was
+  unable to write Railway's root-owned volume. Applied Railway's documented
+  `RAILWAY_RUN_UID=0` setting only to the private synthetic stream service; its
+  replacement deployment `be42fb0c-1670-4ad3-b6d7-7f5450d3950b` started successfully.
+  Source redeployment and real HTTPS readiness remain pending.
+- Current PR checks failed before running tests when Docker Hub could not serve
+  PostgreSQL, Redis, and Ubuntu images. Quality/build passed. These infrastructure
+  failures do not count as passing acceptance; fresh checks remain required.
 - Private development plugin package is prepared with the existing Yello icon
   and probe-only instructions. Upload/connection must wait for successful HTTPS
   readiness and discovery. No host acceptance receipt has been recorded.

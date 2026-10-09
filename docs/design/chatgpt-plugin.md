@@ -1,6 +1,6 @@
 # Yello ChatGPT plugin
 
-Status: managed cloud rollout in progress, 2026-10-07 UTC. The managed deployment section below supersedes earlier local-only cloud constraints. The older checkpoints remain historical evidence.
+Status: cloud rollout deferred, 2026-10-09. Production is restored to `main` with hosted MCP disabled. The next implementation scope is [Yello Cloud chat agents and message events](yello-cloud-chat-agents.md), with one persistent agent per cloud chat. The managed deployment section below supersedes earlier local-only cloud constraints; its deployment checkpoints remain historical evidence.
 
 The work starts from `main` at `860e86a2` and incorporates the native MCP work in
 PR #229. The current session-end and archive paths remain authoritative: ending

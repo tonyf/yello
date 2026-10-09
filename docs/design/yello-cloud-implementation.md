@@ -22,7 +22,7 @@ submission and publication remain outside this task.
 - Use standard shadcn components and the shared theme for consent and management.
 - Prove the host contract in an isolated environment before full implementation.
 
-## Verified starting state
+## Verified starting state (2026-10-09, before implementation)
 
 - Repository HEAD: `43592571252591d57d9ad93a16b01d00ae79630c`.
 - PR [299](https://github.com/tonyf/yello/pull/299) is open and draft on
@@ -45,3 +45,39 @@ submission and publication remain outside this task.
    authorization, and verify the authorized rollout.
 
 No host-probe or feature acceptance has passed yet.
+
+## Slice 0 checkpoint (2026-10-09)
+
+- Rebased the foundation onto `origin/main` at
+  `69e9ebcfe20f7035c7d3edb3d914b1801bef4235`; the rebase completed without conflicts.
+- Added three explicitly isolated probe tools: `ensure_probe_chat`,
+  `inspect_probe_chat`, and `emit_probe_event`. The probe requires a dedicated
+  synthetic owner, active OAuth event consent, and the runtime event capability.
+  HMAC digests preserve observations without logging raw host metadata. The tools
+  deliberately retain the existing fixed consent agent; they test host bindings,
+  not final child provisioning.
+- Astra identified that direct SQL delivery reservations were not deliverable.
+  Replaced that path with the existing fenced inbox and publication pipeline.
+  Tests now verify an actual signed callback, deduplication, conflict rejection,
+  and unchanged native acknowledgment state.
+- Source MCP/config/Events checks: 107 passed, 14 intentionally skipped native
+  PostgreSQL cases. Type checking passes. Native PostgreSQL and real host
+  acceptance remain pending.
+- Provisioned Railway environment `mcp-host-probe`
+  (`88f36260-6ea4-4547-b690-2b9d9b146f44`) with fresh PostgreSQL, Redis, and a private
+  pinned S2 Lite `0.42.7` service backed by a volume. No production data or keys
+  were copied. This is a synthetic compatibility fixture, not production storage
+  or detector qualification.
+- Probe HTTPS resource:
+  `https://yello-host-probe-mcp-host-probe.up.railway.app/mcp`.
+  Source service: `dfce2e05-94a3-44cd-b88f-378011d6f241`.
+- New Railway services reject legacy config-file selection. Applied the isolated
+  service settings through the public API: one replica, no sleeping,
+  `/api/ready` health check, and guarded migration/fixture predeployment.
+- The first source build failed before compilation because Docker Hub's token
+  endpoint returned 504. `Dockerfile.probe` uses the official ECR Node image and
+  the same `.bun-version` through Bun's official npm distribution. Production's
+  Dockerfile and service source are unchanged.
+- Private development plugin package is prepared with the existing Yello icon
+  and probe-only instructions. Upload/connection must wait for successful HTTPS
+  readiness and discovery. No host acceptance receipt has been recorded.

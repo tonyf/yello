@@ -303,7 +303,12 @@ async function token(agent = fixture.first, tokenScopes: readonly string[] = sco
 		.sign(keys.privateKey);
 }
 
-async function rpc(method: string, params: Record<string, unknown> = {}, bearer?: string) {
+async function rpc(
+	method: string,
+	params: Record<string, unknown> = {},
+	bearer?: string,
+	meta: Record<string, unknown> = {},
+) {
 	const response = await endpoint.fetch(
 		new Request(resource, {
 			method: "POST",
@@ -327,6 +332,7 @@ async function rpc(method: string, params: Record<string, unknown> = {}, bearer?
 						acting_agent: fixture.second.profileId,
 						threadId: "forged-task",
 						mcp_grant: fixture.second.grantId,
+						...meta,
 					},
 				},
 			}),
@@ -489,6 +495,48 @@ test("foreign event rules and invalid signing secrets never contact a callback",
 			).body.error.code,
 		).toBe(-32602);
 	expect(received).toHaveLength(0);
+});
+
+test("probe emission reaches the signed webhook through the real publication and enqueue pipeline", async () => {
+	const normal = endpoint;
+	const transport = createHostedToolTransport(service, { ownerId: fixture.userId, encryptionKey });
+	endpoint = {
+		fetch: createHostedResourceHandler({ issuer, resource, jwksUrl }, resolveHostedAgentPrincipal, transport.fetch),
+		dispatch: transport.fetch,
+		close: transport.close,
+		events: service,
+	};
+
+	const invoke = async (name: string, args: Record<string, unknown> = {}, chat = "chat-a") =>
+		(await rpc("tools/call", { name, arguments: args }, undefined, { "openai/session": chat })).body.result;
+
+	try {
+		const binding = (await invoke("ensure_probe_chat")).structuredContent.binding_id;
+		const active = await activate(binding);
+		const input = { binding_id: binding, request_id: crypto.randomUUID() };
+		expect((await invoke("emit_probe_event", input)).structuredContent.status).toBe("committed");
+		expect((await invoke("emit_probe_event", input)).structuredContent.status).toBe("committed");
+		expect(await service.enqueue()).toBe(1);
+		expect(await service.enqueue()).toBe(0);
+		expect(await service.deliverOne(activeSignal())).toBe(true);
+		const message = received[1]!;
+		const body = new Webhook(secret).verify(message.body, Object.fromEntries(message.headers));
+		expect(body).toMatchObject({
+			name: HOSTED_EVENT_NAME,
+			data: { subscription_id: binding, agent_id: fixture.first.profileId },
+		});
+		expect(message.headers.get("X-MCP-Subscription-Id")).toBe(active.id);
+		expect(
+			(await invoke("inspect_probe_chat", { expected_binding_id: binding })).structuredContent.matches_expected,
+		).toBe(true);
+		const other = (await invoke("ensure_probe_chat", {}, "chat-b")).structuredContent.binding_id;
+		expect((await invoke("emit_probe_event", { ...input, binding_id: other })).isError).toBe(true);
+		expect(await db.select().from(s.eventDelivery)).toHaveLength(1);
+		expect((await db.select().from(s.agentEventInbox))[0]).toMatchObject({ ackPosition: 1, ownerId: null });
+	} finally {
+		await endpoint.close();
+		endpoint = normal;
+	}
 });
 
 test("router reconciliation survives restart, delivers only bounded IDs, and leaves native receipts intact", async () => {

@@ -49,3 +49,15 @@ test("managed routing requires an explicit private destination and separate gate
 	])
 		expect(() => readHostedMcpConfig({ ...managed, YELLO_MCP_GATEWAY_URL: url })).toThrow();
 });
+
+test("host compatibility probe is explicit and restricted to its isolated environment", () => {
+	const owner = "5990ec2d-314f-4c76-825e-a45b54e767d5";
+	expect(readHostedMcpConfig(env)?.hostProbeOwnerId).toBeUndefined();
+	expect(() => readHostedMcpConfig({ ...env, YELLO_MCP_HOST_PROBE_OWNER_ID: owner })).toThrow();
+	expect(() =>
+		readHostedMcpConfig({ ...env, YELLO_MCP_HOST_PROBE_OWNER_ID: owner, RAILWAY_ENVIRONMENT_NAME: "production" }),
+	).toThrow();
+	expect(
+		readHostedMcpConfig({ ...env, YELLO_MCP_HOST_PROBE_OWNER_ID: owner, RAILWAY_ENVIRONMENT_NAME: "mcp-host-probe" }),
+	).toMatchObject({ hostProbeOwnerId: owner });
+});

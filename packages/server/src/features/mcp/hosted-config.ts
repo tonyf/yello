@@ -27,6 +27,10 @@ export function readHostedMcpConfig(env: Record<string, string | undefined>) {
 	)
 		throw new Error("Hosted MCP requires a /mcp resource, an auth origin or /api/auth URL, and a web origin");
 	const issuer = new URL("/api/auth", authUrl).href;
+	const hostProbeOwnerId = z.uuid().optional().parse(env.YELLO_MCP_HOST_PROBE_OWNER_ID);
+
+	if (hostProbeOwnerId && env.RAILWAY_ENVIRONMENT_NAME !== "mcp-host-probe")
+		throw new Error("Host probes require the isolated mcp-host-probe environment");
 	const localGatewayKey = z.string().min(32).max(4096).optional().parse(env.YELLO_MCP_LOCAL_GATEWAY_KEY);
 
 	const gatewayUrl = env.YELLO_MCP_GATEWAY_URL
@@ -60,7 +64,9 @@ export function readHostedMcpConfig(env: Record<string, string | undefined>) {
 		events: { encryptionKey: z.string().min(32).max(4096).parse(env.YELLO_MCP_WEBHOOK_ENCRYPTION_KEY) },
 	};
 
-	const managed: typeof config & { gatewayUrl?: string } = config;
+	const managed: typeof config & { gatewayUrl?: string; hostProbeOwnerId?: string } = config;
+
+	if (hostProbeOwnerId) managed.hostProbeOwnerId = hostProbeOwnerId;
 
 	if (gatewayUrl) managed.gatewayUrl = gatewayUrl;
 

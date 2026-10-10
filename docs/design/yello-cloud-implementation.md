@@ -1,6 +1,78 @@
 # Yello Cloud implementation record
 
-Updated: 2026-10-09.
+Updated: 2026-10-10 00:35 UTC.
+
+## Current compatibility finding
+
+The private OpenAI connection completed real OAuth, discovered the probe tools
+and event, and created two independently filtered event monitors. Repeated
+foreground calls returned distinct, stable bindings for the two chats. Each
+targeted synthetic event appeared in its subscribing conversation, but each
+event-triggered inspection reported a new session digest and binding. A reopened
+foreground call in chat A returned the original binding with `matches_expected`
+equal to `true`.
+
+| Observation | Chat A | Chat B |
+| --- | --- | --- |
+| Foreground binding | `a1fa5d72-a843-8f87-aab6-0145ed5f3e79` | `fd16d1b4-9226-81f5-a565-4baccc61bbf9` |
+| Synthetic request | `1882c290-a9e1-4b2a-b90f-dc0a8e309e28` | `805f5799-db8c-42c7-b587-206dd9f6256c` |
+| Received delivery | `833bcf58-24e2-44b8-8b54-4b0d5d2f5203` | `03376848-bbd3-4779-bd9d-b77cb19c029f` |
+| Reported event-run binding | `d2b9ad20-3814-80b1-a411-75b2252282b9` | `526bacba-71a9-8c4a-a46e-2693338fde0f` |
+| Event-run `matches_expected` | `false` | `false` |
+
+Namespace, subject, organization, and fixed fixture profile match across these
+observations. The session digest changes. These are observations from rendered
+host responses, not yet independently retained source receipts. Adversarial
+review requires source-level result provenance and confirmation that the host
+task uses the intended in-chat destination. Both remain part of the probe.
+
+The full feature remains gated. The spec requires a supported mechanism to map
+event-triggered tool calls to the original chat's existing agent. Do not provision
+an agent for an event-run session or introduce a shared-agent, transport-ID,
+callback-URL, or model-selected identity fallback. Per-chat provisioning,
+message intake, recoverable send actions, and their management UI remain unbuilt.
+OpenAI's [metadata reference](https://developers.openai.com/plugins/reference)
+and [MCP Events guide](https://developers.openai.com/plugins/build/mcp-events)
+do not describe an event-run-to-origin identity link. General
+[task documentation](https://learn.chatgpt.com/docs/automations) distinguishes
+standalone tasks from tasks returning to an existing chat; that destination must
+be verified before calling this a host contract failure.
+
+## Latest deployment and verification
+
+- Private [Yello Chat Routing Probe](https://chatgpt.com/plugins/plugin_asdk_app_6ac9739de4088191898dcd04538d7320)
+  was created through OpenAI's documented custom-MCP workflow. Owner-approved
+  consent is exactly `profile:read events:subscribe yello:events offline_access`.
+  The primary connection completed OAuth and displayed the probe tools and event.
+- The selected synthetic private profile is
+  `baf22a4b-a508-4cd1-b0f2-ba569284d3a0`. The fixed fixture actor tests host
+  compatibility; it does not implement the desired per-chat agents.
+- Deployed commit: `b7eb504f56b216270173000cdf57e3176f2d0c7f`.
+  Railway deployment `f331690a-929a-4f4a-92e5-deeeb2186555` succeeded at
+  `2026-10-09T23:16:31.262Z`; success was rechecked at 23:47 UTC.
+  Artifact manifest SHA-256:
+  `a9414a228548e0dc1f8681c8d65099e08e2d0fcc2277a10a3daaceb7a5c94a3c`.
+  Fresh HTTPS readiness, resource metadata, issuer discovery, and JWKS return
+  200; unauthenticated MCP returns the expected 401 JSON challenge.
+- Credential seed correction
+  `28e14acb8bc77622be3f275b72d1553a5d6fd996` is pushed. Repeat seed updates the
+  configured password only for the same owner and credential provider; foreign
+  conflicts fail without retargeting an account. All 49 native PostgreSQL OAuth
+  cases pass, including real sign-in accepting the rotated password and rejecting
+  the old one. Server type checking, touched-file lint, and formatting pass.
+  Adversarial review independently passed both new credential cases under
+  PGlite. The GitHub finding was answered and its thread resolved.
+- All five GitHub checks pass on both deployed `b7eb504f` and `28e14acb`: hosted
+  source OAuth/Events, pinned detector privacy, quality/build, change detection,
+  and CLI E2E. No full local server-suite pass is claimed.
+- Rendered A/B transcripts, screenshots, discovery responses, artifact manifests,
+  and test reports are retained locally under `/tmp/yello-host-probe`. No raw
+  metadata, credentials, callback secrets, or real message content enter the
+  committed task record. Neither test called a native acknowledgment tool;
+  independent live callback/ACK audit remains unrecorded.
+
+Historical checkpoints below record the preparation sequence; the sections above
+describe the current verified state and evidence limits.
 
 ## Objective and authority
 
@@ -44,7 +116,8 @@ submission and publication remain outside this task.
 5. Complete adversarial and GitHub review, prepare rollback, obtain release
    authorization, and verify the authorized rollout.
 
-No host-probe or feature acceptance has passed yet.
+The host probe has partial acceptance and an unresolved identity finding. The
+full feature gate and feature acceptance have not passed.
 
 ## Live probe (2026-10-09 22:57 UTC)
 

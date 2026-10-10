@@ -59,6 +59,14 @@ deployment. Recheck all service state before an authorized rollout.
 
 ## OpenAI contract and compatibility gate
 
+**2026-10-09 probe observation:** both tested Work chats received targeted events,
+but their rendered event-triggered inspections reported a different
+`openai/session` from the foreground chat. A reopened foreground call preserved
+its original identity. The full feature remains gated while source receipts and
+host task destination are verified and a supported binding contract is obtained;
+see the [implementation record](yello-cloud-implementation.md). Callback success
+alone does not pass this gate.
+
 The first target is Work chats on ChatGPT web and Work Cloud in the desktop app.
 OpenAI documents MCP 2.0, protocol `2026-07-28`, with webhook callbacks. It describes
 delivery into the subscribed chat. Events support on other host surfaces must be

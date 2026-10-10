@@ -180,11 +180,23 @@ export function registerHostedProbe(
 			const principal = await authority();
 			const observed = hostedProbeCorrelation(await scope(principal), context.mcpReq._meta);
 
-			return result({
+			const inspection = {
 				...observed,
 				probe_agent_id: principal.auth.agent.id,
 				matches_expected: input.expected_binding_id ? input.expected_binding_id === observed.binding_id : null,
-			});
+			};
+
+			// The isolated probe needs source receipts independent of model-rendered summaries.
+			// Only HMAC observations and validated UUIDs enter this log, never request metadata.
+			console.info(
+				JSON.stringify({
+					type: "yello_host_probe_inspection",
+					...inspection,
+					expected_binding_id: input.expected_binding_id ?? null,
+				}),
+			);
+
+			return result(inspection);
 		},
 	);
 

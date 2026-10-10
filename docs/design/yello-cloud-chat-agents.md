@@ -59,11 +59,11 @@ deployment. Recheck all service state before an authorized rollout.
 
 ## OpenAI contract and compatibility gate
 
-**2026-10-09 probe observation:** both tested Work chats received targeted events,
-but their rendered event-triggered inspections reported a different
+**2026-10-10 probe observation:** both tested Work chats received targeted events,
+and independently retained source inspections confirm a different
 `openai/session` from the foreground chat. A reopened foreground call preserved
-its original identity. The full feature remains gated while source receipts and
-host task destination are verified and a supported binding contract is obtained;
+its original identity. The full feature remains gated while the intended host
+task destination is verified and a supported binding contract is obtained;
 see the [implementation record](yello-cloud-implementation.md). Callback success
 alone does not pass this gate.
 

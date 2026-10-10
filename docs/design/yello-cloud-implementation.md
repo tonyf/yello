@@ -1,6 +1,6 @@
 # Yello Cloud implementation record
 
-Updated: 2026-10-10 00:35 UTC.
+Updated: 2026-10-10 01:36 UTC.
 
 ## Current compatibility finding
 
@@ -20,11 +20,21 @@ equal to `true`.
 | Reported event-run binding | `d2b9ad20-3814-80b1-a411-75b2252282b9` | `526bacba-71a9-8c4a-a46e-2693338fde0f` |
 | Event-run `matches_expected` | `false` | `false` |
 
-Namespace, subject, organization, and fixed fixture profile match across these
-observations. The session digest changes. These are observations from rendered
-host responses, not yet independently retained source receipts. Adversarial
-review requires source-level result provenance and confirmation that the host
-task uses the intended in-chat destination. Both remain part of the probe.
+The repeat test on deployed `4b7a3815` independently retained four application-log
+receipts: A foreground at 01:26:11 UTC, B event call at 01:26:31, B foreground at
+01:28:31, and A event call at 01:28:51. Both foreground calls retain their original
+bindings; both event calls retain the different event-run bindings shown above.
+Namespace, subject, organization, and fixed fixture profile match. These source
+receipts confirm the session mismatch independently of model summaries. The
+sanitized observations and their provenance are in
+[yello-cloud-host-probe.json](yello-cloud-host-probe.json).
+
+The repeat host responses report delivery `ef8d8c6d-69a6-4458-ad64-8c1b01818c83`
+for A and `4c2b7349-35f1-47f4-bdd9-22ade5782fcc` for B. Those delivery IDs remain
+host-rendered evidence, distinct from the independently retained tool inspections.
+A read-only host task lookup reports the original A conversation ID and
+`timing_mode: condition_watch`; it exposes no destination-mode field. The intended
+in-chat configuration and supported event-run-to-origin mapping remain unresolved.
 
 The full feature remains gated. The spec requires a supported mechanism to map
 event-triggered tool calls to the original chat's existing agent. Do not provision
@@ -35,8 +45,9 @@ OpenAI's [metadata reference](https://developers.openai.com/plugins/reference)
 and [MCP Events guide](https://developers.openai.com/plugins/build/mcp-events)
 do not describe an event-run-to-origin identity link. General
 [task documentation](https://learn.chatgpt.com/docs/automations) distinguishes
-standalone tasks from tasks returning to an existing chat; that destination must
-be verified before calling this a host contract failure.
+standalone tasks from tasks returning to an existing chat. The tested-path session
+mismatch does not establish general host incompatibility; verify that destination
+and obtain a supported binding contract before implementing the full feature.
 
 ## Latest deployment and verification
 
@@ -47,11 +58,11 @@ be verified before calling this a host contract failure.
 - The selected synthetic private profile is
   `baf22a4b-a508-4cd1-b0f2-ba569284d3a0`. The fixed fixture actor tests host
   compatibility; it does not implement the desired per-chat agents.
-- Deployed commit: `b7eb504f56b216270173000cdf57e3176f2d0c7f`.
-  Railway deployment `f331690a-929a-4f4a-92e5-deeeb2186555` succeeded at
-  `2026-10-09T23:16:31.262Z`; success was rechecked at 23:47 UTC.
+- Deployed commit: `4b7a381578344d57b657af336f9c2ca596f27c80`.
+  Railway deployment `5d4057c1-cb04-4f74-b0db-994491a3ac9a` succeeded at
+  `2026-10-10T00:40:38.898Z`.
   Artifact manifest SHA-256:
-  `a9414a228548e0dc1f8681c8d65099e08e2d0fcc2277a10a3daaceb7a5c94a3c`.
+  `467842762d01454c88806a30cb02a1f51f6ffb37bd62b09572b0dff7f4ebdb2a`.
   Fresh HTTPS readiness, resource metadata, issuer discovery, and JWKS return
   200; unauthenticated MCP returns the expected 401 JSON challenge.
 - Credential seed correction
@@ -62,9 +73,14 @@ be verified before calling this a host contract failure.
   the old one. Server type checking, touched-file lint, and formatting pass.
   Adversarial review independently passed both new credential cases under
   PGlite. The GitHub finding was answered and its thread resolved.
-- All five GitHub checks pass on both deployed `b7eb504f` and `28e14acb`: hosted
+- All five GitHub checks pass on deployed `4b7a3815`: hosted
   source OAuth/Events, pinned detector privacy, quality/build, change detection,
-  and CLI E2E. No full local server-suite pass is claimed.
+  and CLI E2E. Fresh GitHub review completed with no major findings on that commit.
+  No full local server-suite pass is claimed.
+- The bounded source-receipt change passes 48 hosted-tools cases (two conditional
+  skips), server type checking, touched-file lint, formatting, and independent
+  GPT-6.1 Sol adversarial review. Fresh public HTTPS checks on the deployed revision
+  pass readiness, resource metadata, issuer discovery, JWKS, and the 401 challenge.
 - Rendered A/B transcripts, screenshots, discovery responses, artifact manifests,
   and test reports are retained locally under `/tmp/yello-host-probe`. No raw
   metadata, credentials, callback secrets, or real message content enter the

@@ -1,0 +1,99 @@
+{
+	"schema_version": 1,
+	"recorded_at": "2026-10-10T01:35:53Z",
+	"deployed_commit": "4b7a381578344d57b657af336f9c2ca596f27c80",
+	"deployment_id": "5d4057c1-cb04-4f74-b0db-994491a3ac9a",
+	"resource": "https://yello-host-probe-mcp-host-probe.up.railway.app/mcp",
+	"source_provenance": "Railway application logs from inspect_probe_chat after current dedicated-owner authority validation; only source-generated HMACs and validated UUIDs retained.",
+	"context_provenance": "Call contexts correlated with the controlled foreground prompts and host event responses. No raw OpenAI metadata retained.",
+	"observations": [
+		{
+			"timestamp": "2026-10-10T01:26:11.288138893Z",
+			"deployed_commit": "4b7a381578344d57b657af336f9c2ca596f27c80",
+			"inspection": {
+				"expected_binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
+				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+				"binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
+				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+				"matches_expected": true,
+				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+				"session_digest": "46028c0b66c952a881560c29ab8f0ba96f8d6b6bb94be9a2f832f476f0d57b0c",
+				"type": "yello_host_probe_inspection"
+			},
+			"chat": "A",
+			"observed_call_context": "foreground"
+		},
+		{
+			"timestamp": "2026-10-10T01:26:31.165313061Z",
+			"deployed_commit": "4b7a381578344d57b657af336f9c2ca596f27c80",
+			"inspection": {
+				"matches_expected": false,
+				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+				"type": "yello_host_probe_inspection",
+				"session_digest": "e74494ff73c335a080f70ea0890d2ab3b9b1ee359e8ac69cc200c782e6bbde00",
+				"expected_binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+				"binding_id": "526bacba-71a9-8c4a-a46e-2693338fde0f",
+				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed"
+			},
+			"chat": "B",
+			"observed_call_context": "event-triggered"
+		},
+		{
+			"timestamp": "2026-10-10T01:28:31.387212170Z",
+			"deployed_commit": "4b7a381578344d57b657af336f9c2ca596f27c80",
+			"inspection": {
+				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+				"matches_expected": true,
+				"type": "yello_host_probe_inspection",
+				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+				"binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+				"expected_binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+				"session_digest": "f74ed5a6defeb6829eb51445f5215f54500c4d148b4c8833b16dae0f4baa7b66"
+			},
+			"chat": "B",
+			"observed_call_context": "foreground"
+		},
+		{
+			"timestamp": "2026-10-10T01:28:51.231873867Z",
+			"deployed_commit": "4b7a381578344d57b657af336f9c2ca596f27c80",
+			"inspection": {
+				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+				"type": "yello_host_probe_inspection",
+				"session_digest": "0e5c3f477643da7c81023b5e7aafffe3be1e1b8fa2cece25f003b8030a02f325",
+				"matches_expected": false,
+				"expected_binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
+				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+				"binding_id": "d2b9ad20-3814-80b1-a411-75b2252282b9",
+				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0"
+			},
+			"chat": "A",
+			"observed_call_context": "event-triggered"
+		}
+	],
+	"host_reported_receipts": {
+		"provenance": "Rendered OpenAI responses; delivery IDs and task record are not independently retained host tool bodies.",
+		"A": {
+			"request_id": "a55f005a-a70b-4ef8-a239-716a9e772b1e",
+			"delivery_id": "ef8d8c6d-69a6-4458-ad64-8c1b01818c83"
+		},
+		"B": {
+			"request_id": "66800a6c-dea3-41dc-87ce-dea6dd7f6471",
+			"delivery_id": "4c2b7349-35f1-47f4-bdd9-22ade5782fcc"
+		},
+		"task_A": {
+			"id": "6ac97ae879748191ae58bf8a5968900a",
+			"conversation_id": "6ac97630-747c-83e9-b2f1-f9330da3e86c",
+			"timing_mode": "condition_watch",
+			"is_enabled": true,
+			"destination_mode_verified": false
+		}
+	},
+	"conclusion": "Tested foreground and event-triggered calls have different session correlations. The per-chat feature compatibility gate has not passed.",
+	"remaining": "Verify the intended host destination mode and obtain a supported mapping from an event-triggered tool call to the original cloud chat binding; do not infer general OpenAI incompatibility."
+}

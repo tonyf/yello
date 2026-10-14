@@ -1,6 +1,20 @@
 # Yello Cloud implementation record
 
-Updated: 2026-10-10 01:36 UTC.
+Updated: 2026-10-14 03:49 UTC.
+
+## Follow-up: resolve the original binding through event context
+
+The owner requested a supported mapping on October 13. Current official MCP
+Events documentation supports event record IDs plus an authenticated read tool.
+The isolated probe now accepts the incoming delivery ID and resolves its original
+binding from authorized stored callback/subscription/delivery records. It does
+not alias execution sessions or treat correlation as authority. The design and
+limits are in [yello-cloud-event-context.md](yello-cloud-event-context.md).
+
+Native PostgreSQL validation passes all 58 hosted event cases and 48 hosted tools
+cases, with two unrelated tools skips. Server type checking, touched-file lint,
+formatting, and GPT-6.1 Sol adversarial review pass. Real OpenAI validation of this
+new data flow is pending. The full per-chat feature remains unbuilt and gated.
 
 ## Current compatibility finding
 

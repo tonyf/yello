@@ -1,11 +1,18 @@
 import { createHmac } from "node:crypto";
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { db } from "@server/db";
-import { eventSubscription, mcpAgentGrant } from "@server/db/schema";
+import {
+	eventDelivery,
+	eventPublication,
+	eventSubscription,
+	mcpAgentGrant,
+	mcpEventDelivery,
+	mcpEventSubscription,
+} from "@server/db/schema";
 import { ensureInbox } from "@server/features/events/inbox";
 import { publishEvent } from "@server/features/events/router";
 import { withPreparedInboxStreams } from "@server/features/events/stream-registry";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
 import type { HostedAgentPrincipal, RevalidateHostedPrincipal } from "./hosted-principal";
@@ -13,6 +20,14 @@ import type { HostedAgentPrincipal, RevalidateHostedPrincipal } from "./hosted-p
 const correlation = z.string().min(1).max(2048);
 
 const probeType = "yello.cloud.probe";
+
+function probeBindingId(key: string, namespace: string, sessionDigest: string) {
+	const identity = createHmac("sha256", key)
+		.update(JSON.stringify([namespace, sessionDigest]))
+		.digest("hex");
+
+	return `${identity.slice(0, 8)}-${identity.slice(8, 12)}-8${identity.slice(13, 16)}-a${identity.slice(17, 20)}-${identity.slice(20, 32)}`;
+}
 
 /** A correlation key within verified account authority, never an authentication claim. */
 export function hostedProbeCorrelation(
@@ -29,7 +44,6 @@ export function hostedProbeCorrelation(
 
 	const namespace = digest([input.ownerId, input.clientId, input.resource]);
 	const sessionDigest = digest(session);
-	const identity = digest([namespace, sessionDigest]);
 
 	const optional = (name: string) => {
 		const value = correlation.safeParse(meta?.[name]);
@@ -38,7 +52,7 @@ export function hostedProbeCorrelation(
 	};
 
 	return {
-		binding_id: `${identity.slice(0, 8)}-${identity.slice(8, 12)}-8${identity.slice(13, 16)}-a${identity.slice(17, 20)}-${identity.slice(20, 32)}`,
+		binding_id: probeBindingId(input.key, namespace, sessionDigest),
 		namespace,
 		session_digest: sessionDigest,
 		subject_digest: optional("openai/subject"),
@@ -52,6 +66,13 @@ type ProbeResult =
 			event_name?: string;
 			event_arguments?: { subscription_id: string };
 			matches_expected?: boolean | null;
+			event_context?: {
+				delivery_id: string;
+				binding_id: string;
+				session_digest: string;
+				probe_agent_id: string;
+				matches_expected: boolean | null;
+			};
 	  })
 	| { request_id: string; binding_id: string; status: "committed" };
 
@@ -116,6 +137,64 @@ export function registerHostedProbe(
 		};
 	};
 
+	const eventContext = async (principal: HostedAgentPrincipal, namespace: string, deliveryId: string) =>
+		db.transaction(async (tx) => {
+			await lockAuthority(tx, principal);
+
+			const [origin] = await tx
+				.select({
+					bindingId: eventSubscription.id,
+					key: eventSubscription.key,
+					agentId: eventDelivery.agentId,
+					scopeCeiling: mcpEventSubscription.scopeCeiling,
+				})
+				.from(mcpEventDelivery)
+				.innerJoin(mcpEventSubscription, eq(mcpEventSubscription.id, mcpEventDelivery.subscriptionId))
+				.innerJoin(eventDelivery, eq(eventDelivery.id, mcpEventDelivery.deliveryId))
+				.innerJoin(eventSubscription, eq(eventSubscription.id, mcpEventSubscription.ruleId))
+				.innerJoin(eventPublication, eq(eventPublication.id, eventDelivery.publicationId))
+				.where(
+					and(
+						eq(eventDelivery.id, deliveryId),
+						eq(mcpEventSubscription.grantId, principal.grantId),
+						eq(eventDelivery.userId, principal.auth.user.id),
+						eq(eventDelivery.agentId, principal.auth.agent.id),
+						eq(eventSubscription.agentId, principal.auth.agent.id),
+						eq(eventDelivery.subscriptionId, eventSubscription.id),
+						eq(eventDelivery.eventType, probeType),
+						eq(eventSubscription.type, probeType),
+						eq(eventPublication.userId, principal.auth.user.id),
+						eq(eventPublication.eventType, probeType),
+						isNotNull(eventDelivery.position),
+						gt(eventPublication.expiresAt, new Date()),
+						gt(mcpEventSubscription.expiresAt, new Date()),
+						gt(eventDelivery.createdAt, mcpEventSubscription.startedAt),
+						inArray(mcpEventDelivery.status, ["pending", "delivered"]),
+					),
+				)
+				.limit(1);
+
+			const sessionDigest = origin?.key?.slice(namespace.length + 1);
+
+			if (
+				!origin ||
+				!origin.key?.startsWith(`${namespace}:`) ||
+				!sessionDigest ||
+				!/^[a-f0-9]{64}$/.test(sessionDigest) ||
+				probeBindingId(config.encryptionKey, namespace, sessionDigest) !== origin.bindingId ||
+				!origin.scopeCeiling.includes("events:subscribe") ||
+				!origin.scopeCeiling.includes("yello:events")
+			)
+				throw new Error("A current event delivery belonging to this probe connection is required");
+
+			return {
+				delivery_id: deliveryId,
+				binding_id: origin.bindingId,
+				session_digest: sessionDigest,
+				probe_agent_id: origin.agentId,
+			};
+		});
+
 	const result = (value: ProbeResult) => {
 		const structuredContent = z.record(z.string(), z.json()).parse(value);
 
@@ -172,18 +251,28 @@ export function registerHostedProbe(
 		"inspect_probe_chat",
 		{
 			description:
-				"Read hashed host conversation metadata and compare the current chat with a probe event's binding.",
-			inputSchema: z.strictObject({ expected_binding_id: z.uuid().optional() }),
+				"Inspect hashed execution metadata. With an incoming event's delivery_id, also resolve its original binding from authorized stored delivery records. Never supply an agent or invented chat identifier.",
+			inputSchema: z.strictObject({ expected_binding_id: z.uuid().optional(), delivery_id: z.uuid().optional() }),
 			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		},
 		async (input, context) => {
 			const principal = await authority();
 			const observed = hostedProbeCorrelation(await scope(principal), context.mcpReq._meta);
 
+			const origin = input.delivery_id
+				? await eventContext(principal, observed.namespace, input.delivery_id)
+				: undefined;
+
 			const inspection = {
 				...observed,
 				probe_agent_id: principal.auth.agent.id,
 				matches_expected: input.expected_binding_id ? input.expected_binding_id === observed.binding_id : null,
+				...(origin && {
+					event_context: {
+						...origin,
+						matches_expected: input.expected_binding_id ? input.expected_binding_id === origin.binding_id : null,
+					},
+				}),
 			};
 
 			// The isolated probe needs source receipts independent of model-rendered summaries.

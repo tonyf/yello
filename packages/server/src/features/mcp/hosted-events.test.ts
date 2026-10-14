@@ -540,6 +540,111 @@ test("probe emission reaches the signed webhook through the real publication and
 	}
 });
 
+test("probe resolves each event's original binding from stored delivery authority, not the execution session", async () => {
+	const normal = endpoint;
+	const transport = createHostedToolTransport(service, { ownerId: fixture.userId, encryptionKey });
+	endpoint = {
+		fetch: createHostedResourceHandler({ issuer, resource, jwksUrl }, resolveHostedAgentPrincipal, transport.fetch),
+		dispatch: transport.fetch,
+		close: transport.close,
+		events: service,
+	};
+
+	const invoke = async (name: string, args: Record<string, unknown> = {}, chat = "chat-a", bearer?: string) =>
+		(await rpc("tools/call", { name, arguments: args }, bearer, { "openai/session": chat })).body.result;
+
+	try {
+		const bindings = [];
+
+		for (const chat of ["chat-a", "chat-b"]) {
+			const binding = (await invoke("ensure_probe_chat", {}, chat)).structuredContent;
+			await activate(binding.binding_id);
+			await invoke("emit_probe_event", { binding_id: binding.binding_id, request_id: crypto.randomUUID() }, chat);
+			bindings.push(binding);
+		}
+
+		expect(await service.enqueue()).toBe(2);
+
+		const before = await db.select().from(s.agentEventInbox);
+		const deliveries = await db.select().from(s.eventDelivery);
+		const agents = await db.select().from(s.agentProfile);
+
+		// Both events may share one batched host execution. Their context remains per delivery.
+		for (const binding of [...bindings, ...bindings.toReversed()]) {
+			const delivery = deliveries.find((candidate) => candidate.subscriptionId === binding.binding_id)!;
+
+			const inspected = (
+				await invoke(
+					"inspect_probe_chat",
+					{ expected_binding_id: binding.binding_id, delivery_id: delivery.id },
+					"one-event-batch",
+				)
+			).structuredContent;
+
+			expect(inspected.matches_expected).toBe(false);
+			expect(inspected.event_context).toEqual({
+				delivery_id: delivery.id,
+				binding_id: binding.binding_id,
+				session_digest: binding.session_digest,
+				probe_agent_id: fixture.first.profileId,
+				matches_expected: true,
+			});
+		}
+
+		expect(await db.select().from(s.agentEventInbox)).toEqual(before);
+		expect(await db.select().from(s.agentProfile)).toEqual(agents);
+		expect(
+			(await invoke("inspect_probe_chat", { delivery_id: crypto.randomUUID() }, "one-event-batch")).isError,
+		).toBe(true);
+		const delivery = deliveries[0]!;
+		const input = { delivery_id: delivery.id };
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch", await token(fixture.second))).isError).toBe(
+			true,
+		);
+		expect((await invoke("inspect_probe_chat", { ...input, agent_id: fixture.second.profileId })).isError).toBe(true);
+
+		const [callback] = await db
+			.select()
+			.from(s.mcpEventSubscription)
+			.where(eq(s.mcpEventSubscription.ruleId, delivery.subscriptionId));
+
+		if (!callback) throw new Error("Missing probe callback");
+		await db
+			.update(s.mcpEventSubscription)
+			.set({ scopeCeiling: [] })
+			.where(eq(s.mcpEventSubscription.id, callback.id));
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+		await db
+			.update(s.mcpEventSubscription)
+			.set({ scopeCeiling: callback.scopeCeiling, expiresAt: new Date(0) })
+			.where(eq(s.mcpEventSubscription.id, callback.id));
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+		await db
+			.update(s.mcpEventSubscription)
+			.set({ expiresAt: callback.expiresAt })
+			.where(eq(s.mcpEventSubscription.id, callback.id));
+		await db
+			.update(s.eventPublication)
+			.set({ expiresAt: new Date(0) })
+			.where(eq(s.eventPublication.id, delivery.publicationId));
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+		await db
+			.update(s.eventPublication)
+			.set({ expiresAt: new Date(Date.now() + 300_000) })
+			.where(eq(s.eventPublication.id, delivery.publicationId));
+		await db
+			.update(s.mcpEventDelivery)
+			.set({ status: "failed" })
+			.where(eq(s.mcpEventDelivery.deliveryId, delivery.id));
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+		await db.delete(s.mcpEventDelivery).where(eq(s.mcpEventDelivery.deliveryId, delivery.id));
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+	} finally {
+		await endpoint.close();
+		endpoint = normal;
+	}
+});
+
 test.each(["revoked", "narrowed"] as const)(
 	"probe refuses an append after OAuth delegation is %s during preparation",
 	async (mode) => {

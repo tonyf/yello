@@ -87,6 +87,12 @@ policy/unit/claim/action/terminal chain was independently adversarially reviewed
 with no remaining concrete contradictions. These remain implementation contracts;
 the deployed probe only qualifies the event-to-original-binding lookup.
 
+The final GitHub specification review also required attachment filters to match
+their immutable saved monitoring policy and the processing relationship to retain
+the canonical source record/range identity as well as its stream generation.
+Both rules and their acceptance cases are now explicit; source identity was
+already part of the normative processing-unit definition.
+
 The record-based mapping has real host evidence. The full per-chat feature stays
 unbuilt and gated: this probe uses one fixed fixture actor, so distinct runtime
 dispatch, message intake, recoverable writes, consent/management UI and the full

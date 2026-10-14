@@ -482,7 +482,10 @@ to persist structured monitoring intent under the current delegated owner
 connection and established agent binding. The source authorizes it against
 current consent and capability ceilings; neither host text nor a policy record
 creates additional authority. Default reporting is read-only and has no effect
-slots. An effect policy declares a bounded typed set of allowed effects under the
+slots. Persist the typed event and canonical monitoring filter, including whether
+the monitor covers one Yello conversation or all authorized incoming conversations,
+in the immutable policy snapshot. An effect policy declares a bounded typed set
+of allowed effects under the
 saved user instruction, and the source issues opaque stable slot IDs. A slot
 includes its effect kind and constraints; target/content and current sharing
 rules are still checked on preparation/dispatch.
@@ -551,9 +554,14 @@ authorized conversations, including conversations opened after subscription.
 
 The proposed filter shape is `{ binding_id, logical_subscription_id,
 policy_version_id, chat_id? }`, using source-issued setup references. Omitting
-`chat_id` monitors the bound agent's incoming conversations. Authorize the
-logical subscription and policy version against the connection/binding before
-accepting an attachment. Derive transport attachment identity from its current
+`chat_id` monitors the bound agent's incoming conversations only when the saved
+policy snapshot explicitly has that scope. Authorize the logical subscription
+and policy version against the connection/binding and require the attachment's
+event and canonical filter to match the saved snapshot exactly. Reject another
+`chat_id` or omission of a saved `chat_id`; changing monitoring scope requires
+the foreground configuration transition. Current authority may further restrict
+delivery without changing the saved intent. Derive transport attachment identity
+from its current
 authorized grant, resource, event, canonical filters, and callback destination.
 Refresh narrows authority. Callback URLs remain opaque host destinations, even
 when several attachments share a URL; they do not select the acting agent or
@@ -733,12 +741,12 @@ schema conventions.
 | Chat agent binding | Connection namespace and conversation key, immutable profile/runtime references, capability ceiling, lifecycle and tombstone. |
 | Source checkpoint | Binding, Yello conversation and incoming stream, layout generation, committed position, intake/recovery status. |
 | Message journal | Receiving binding, unique source identity, committed replay position, message reference and retention boundary. |
-| Processing policy/configuration | Binding and stable logical monitor, current configuration reference/revision and unique transitions, immutable version, bounded typed approved slot IDs/constraints, consent ceiling, activation boundary and revocation. |
+| Processing policy/configuration | Binding and stable logical monitor, current configuration reference/revision and unique transitions, immutable version, typed event and canonical monitoring filter, bounded typed approved slot IDs/constraints, consent ceiling, activation boundary and revocation. |
 | Logical subscription | Stable connection namespace/binding and policy history, preserved across supported refresh/reconnect independently of grant/callback attachment IDs. |
 | Webhook subscription | Logical subscription and immutable policy version, current grant/connection and binding, typed event/filter, verified callback, encrypted secrets, expiration/replay. |
 | Webhook delivery | Transport attachment, typed source record and stable logical processing-unit reference, captured policy snapshot, exact body/stable transport ID, durable attempt/lease/status and ordered progress. |
 | Send action | Binding/runtime, foreground slot or logical processing unit/approved slot, processing/admission fence, immutable request ID, verified target and resolved conversation, content digest, revision, predecessor/successor, dispatch/outcome/reconciliation state, and original write receipt. |
-| Processing receipt | Stable unit (binding/logical subscription/policy version/source generation), approved slots, claim-attempt identity/receipt, lease/fence, referenced actions and admitted attempt fences, terminal processing outcome. |
+| Processing receipt | Stable unit (binding/logical subscription/policy version/canonical source record or range identity/stream generation), approved slots, claim-attempt identity/receipt, lease/fence, referenced actions and admitted attempt fences, terminal processing outcome. |
 
 The existing subscription and delivery tables have required foreign keys to
 owner-event rules and deliveries. Add typed source relationships with database
@@ -802,7 +810,7 @@ Primary implementation areas are:
 | Journal and queue | Concurrent commit ordering, duplicate source records, crash before/after checkpoint commit, ordered retries, one slow callback alongside healthy subscribers, queue pressure, and bounded retention. |
 | Subscription lifecycle | Verification failure, wrong binding, identical refresh, secret rotation, expiry/replay, fabricated or foreign cursor, duplicate event receipt, and independent unsubscribe. |
 | Writes and privacy | Synthetic PII in preview/send/swarm/brief operations, backend sharing outcomes, detector failure/overload/cancellation, complete loss of foreground preparation/send/new-action responses, concurrent retries, draft abandonment racing dispatch, missing/foreign/changed action references, content conflict, intentional identical sends, peer rename, restart recovery, and inspected writer replacement. |
-| Processing policy and claims | Lost configuration/version/claim/renewal responses, same identities/slots on retry, conditional intentional updates, immutable delivery snapshots, unknown/fresh slot rejection, independent overlapping subscriptions, replay/refresh/reconnect preserving units, stale lease/fence admission rejection, admitted uncertainty surviving takeover, and terminal completion closing unused slots against duplicate deliveries. |
+| Processing policy and claims | Lost configuration/version/claim/renewal responses, same identities/slots on retry, conditional intentional updates, immutable delivery snapshots, rejection of changed/omitted saved chat filters or event types on attachment, distinct source records in one stream generation retaining distinct units, unknown/fresh slot rejection, independent overlapping subscriptions, replay/refresh/reconnect preserving units, stale lease/fence admission rejection, admitted uncertainty surviving takeover, and terminal completion closing unused slots against duplicate deliveries. |
 | Action outcomes | Revision-bearing preparation/inspection/recovery, recovery of every unreconciled state, terminal no-write evidence after detector/policy/writer rejection, uncertain failures retaining the slot, delayed attempts after rejection, explicit terminal reconciliation, stale-revision conflicts, lost reconciliation/successor responses, event preparation with lost-response/same-slot deduplication, event-slot recovery, every terminal outcome, and unique successor recovery after response loss. |
 | Native regression | Native identity and hooks, local detection, complete batch reads and exact ACKs, no cloud read/receipt acknowledgment, existing owner-event deduplication, and swarm delivery. |
 | UI | Consent with no agents and many agents, long names, denial, expired requests, loading/error/completion states, keyboard interaction, and narrow viewport layout. |

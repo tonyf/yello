@@ -228,10 +228,11 @@ server-owned processing reference. Action dispatch and reconciliation require
 the retained action reference.
 
 An explicit read-only foreground recovery operation resolves the established
-chat binding and returns its current prepared/dispatched action and original
-receipt when the preparation response was lost and its ID is unavailable. It
-uses current inspection authority, creates no binding or action, and dispatches
-nothing. `inspect_send_action` must distinguish this mode from inspection by
+chat binding and returns its current unreconciled foreground action—prepared,
+dispatched with an uncertain outcome, or committed—with its immutable action
+reference, status, and original receipt when available. This recovers an action
+when the preparation response was lost and its ID is unavailable. It uses current
+inspection authority, creates no binding or action, and dispatches nothing. `inspect_send_action` must distinguish this mode from inspection by
 retained action ID. Missing, invalid, or conflicting context within the selected
 mode returns an explicit error; an invalid action reference must never fall back
 to foreground recovery or create a binding implicitly.

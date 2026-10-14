@@ -1,6 +1,6 @@
 {
 	"purpose": "Private OpenAI event calls resolve original Yello binding through an authorized incoming delivery record.",
-	"captured_at": "2026-10-14T04:25:00Z",
+	"captured_at": "2026-10-14T04:45:19.596704+00:00",
 	"provenance": "Bounded Railway source application receipts, independently retained from OpenAI-rendered tool output.",
 	"private_plugin_url": "https://chatgpt.com/plugins/plugin_asdk_app_6ac9739de4088191898dcd04538d7320",
 	"deployment_id": "29a74309-92b7-44e3-ae17-4d082bc5a5c2",

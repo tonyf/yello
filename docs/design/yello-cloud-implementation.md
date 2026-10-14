@@ -1,6 +1,6 @@
 # Yello Cloud implementation record
 
-Updated: 2026-10-14 04:25 UTC.
+Updated: 2026-10-14 04:46 UTC.
 
 ## Follow-up: original binding recovered through event context
 

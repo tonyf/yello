@@ -1,6 +1,6 @@
 # Resolve Yello Cloud event context
 
-Updated: 2026-10-14 04:54 UTC. Both private OpenAI event runs recovered their original bindings.
+Updated: 2026-10-14 05:07 UTC. Both private OpenAI event runs recovered their original bindings.
 
 ## Supported data flow
 
@@ -43,14 +43,15 @@ only a comparison; it cannot select the agent.
 - Bind later processing and send actions to the original event context. Revalidate
   their current runtime authority and durable action receipts on every call.
   Context retrieval alone does not approve a message or unrelated profile write.
-- Define explicit foreground, read-only foreground recovery, event, and retained
-  action operation contracts. Foreground recovery finds an existing action when
+- Define explicit foreground, read-only foreground/event action recovery, event,
+  and retained action operation contracts. Foreground recovery finds an existing action when
   its preparation response and ID are lost; it creates no action or binding and
   cannot dispatch. Invalid context must not fall back to another mode. Metadata
   cannot classify an omitted event reference or authenticate execution type.
 - Subscription removal stops fresh processing. An already-dispatched action's
   outcome remains inspectable through retained action authority without an active
-  callback; inspection cannot restore consent or trigger another effect.
+  callback. Reconciliation is an explicit revision-checked metadata mutation,
+  separate from inspection; neither operation restores consent or appends content.
 - A callback can already have reached the host before its HTTP response commits,
   or after every response is lost and retries terminate as `failed`. Transport
   state cannot disprove host receipt. Current authority and retained delivery

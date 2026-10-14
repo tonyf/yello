@@ -1,6 +1,6 @@
 # Yello Cloud implementation record
 
-Updated: 2026-10-14 04:54 UTC.
+Updated: 2026-10-14 05:07 UTC.
 
 ## Follow-up: original binding recovered through event context
 
@@ -61,6 +61,15 @@ read-only foreground recovery from an established binding, distinct from
 reference-based action inspection/dispatch. Invalid action context cannot fall
 back into recovery, and recovery creates no action or binding and dispatches
 nothing. This preserves the existing lost-response acceptance scenario.
+
+Further review exposed two gaps in the proposed send lifecycle: inspection did
+not explicitly return the revision required by successor transitions, and a
+post-dispatch claim rejection needed a definitive no-message-append outcome.
+The spec now has one canonical inspection/result/state table, explicit terminal
+reconciliation and unique successor rules, retained foreground/event-slot
+recovery, and trusted evidence requirements excluding delayed attempts. It
+preserves separate conversation-creation/writer-claim effects. These are design
+refinements; no production send implementation or acceptance is claimed.
 
 The record-based mapping has real host evidence. The full per-chat feature stays
 unbuilt and gated: this probe uses one fixed fixture actor, so distinct runtime

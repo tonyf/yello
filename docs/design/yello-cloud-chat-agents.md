@@ -221,21 +221,24 @@ A retained delivery must still resolve when all webhook responses were lost,
 subject to the same current authority and lifetime checks.
 
 Each agent operation has an explicit foreground, foreground recovery, event,
-or action contract, expressed by a dedicated method or a strict context
-discriminator. Foreground operations resolve an established binding through
+event-action recovery, or action contract, expressed by a dedicated method or a
+strict context discriminator. Foreground operations resolve an established binding through
 conversation correlation. Event operations require an authorized delivery or
 server-owned processing reference. Action dispatch and reconciliation require
 the retained action reference.
 
 An explicit read-only foreground recovery operation resolves the established
-chat binding and returns its current unreconciled foreground action—prepared,
-dispatched with an uncertain outcome, or committed—with its immutable action
-reference, status, and original receipt when available. This recovers an action
-when the preparation response was lost and its ID is unavailable. It uses current
-inspection authority, creates no binding or action, and dispatches nothing. `inspect_send_action` must distinguish this mode from inspection by
-retained action ID. Missing, invalid, or conflicting context within the selected
-mode returns an explicit error; an invalid action reference must never fall back
-to foreground recovery or create a binding implicitly.
+chat binding and returns its current unreconciled foreground action using the
+canonical inspection result defined below. This recovers an action when the
+preparation response was lost and its ID is unavailable. It uses current
+inspection authority, creates no binding or action, and dispatches nothing.
+Event-action recovery instead requires an authorized retained event or
+processing reference and its action slot; it returns an already-existing action
+and creates or dispatches nothing. `inspect_send_action` must distinguish both
+recovery modes from inspection by retained action ID. Missing, invalid, or
+conflicting context within the selected
+mode returns an explicit error; invalid action context must never fall back to
+another mode or create a binding implicitly.
 
 This contract selects an application operation; it does not authenticate the
 host execution as foreground or event-triggered. `ensure_chat_agent` belongs to
@@ -289,7 +292,9 @@ typed tool machinery and pass the host probe.
 | `get_context` | Inspect the current chat agent, capability ceiling, visibility, privacy readiness, and delivery state. | Read-only. Missing setup or conversation identity returns an explicit error. |
 | Existing agent tools | Operate as the foreground chat agent, or the original agent of a server-owned event/action context, using existing sharing and capability checks. | Resolve and authorize context per operation; no actor override or global session alias. |
 | Proposed `prepare_send_message` | Reserve or recover a durable foreground send action before dispatch; return its request ID and bound destination/content identity. | Requires current send authority. Persist preparation without sending a message. Repeated preparation for the same action returns the same identity. |
-| Proposed `inspect_send_action` | Explicit action-ID mode reads a retained action's status and receipt. Explicit foreground-recovery mode recovers the current action from the established chat binding when its preparation response and ID were lost. | Read-only, restricted to the resolved binding and current inspection authority. No implicit mode fallback, new action, resend, writer replacement, or native ACK. |
+| Proposed `inspect_send_action` | Explicit action-ID mode inspects a retained action. Explicit foreground-recovery mode recovers the current action from the established chat binding when its preparation response and ID were lost. Explicit event-recovery mode finds an existing action through an authorized retained event/processing reference and action slot. All modes return the canonical inspection result, including current revision and outcome evidence when available. | Read-only, restricted to the resolved binding and current inspection authority. No implicit mode fallback, new action, resend, writer replacement, or native ACK. |
+| Proposed `reconcile_send_action` | Explicitly record reconciliation of a verified terminal outcome by action reference and inspected revision. | Metadata mutation with current action-management authority and revision checking; no dispatch, restored permission, new processing, or successor creation. |
+| Proposed successor transition | Reconcile a verified terminal prior action if needed and reserve its one successor using the inspected reference/revision, complete next intent, and stable transition identity. | Requires current authority for reconciliation and preparation. Matching retries recover the same successor; conflicts cannot allocate another. No message dispatch. |
 | Proposed `read_message_event` | Accept an incoming delivery reference, resolve its original agent context, and retrieve the exact authorized message or bounded range. Return a server-owned context reference for processing. | Requires current connection and original agent chat-read authority. Enforce subscription, source, retention, and stream generation. Execution session correlation is not required and cannot select the actor. |
 | Proposed cloud processing receipt operations | Claim processing for an event or bounded batch, inspect existing outcomes, and record completion against its message and write receipts. | Separate from native ACKs and webhook delivery status. Revalidate the binding and relevant authority. |
 
@@ -305,6 +310,52 @@ schema permits an omitted `request_id`, and the gateway then allocates a UUID
 that the caller learns from the response. If the message commits but the entire
 response is lost, an identical retry can allocate another UUID and append twice.
 Preserving a returned receipt cannot recover an identity the caller never saw.
+
+### Canonical action state and inspection
+
+Preparation, retained-ID inspection, and explicit foreground recovery return the
+same action identity and inspection fields: immutable action reference, current
+monotonic revision, state, reconciliation status, original write receipt or
+trusted no-append outcome when available, retained preparatory-effect references,
+and the recorded successor reference when one exists. The reference resolves its immutable binding, runtime,
+destination, and content identity under current authority. Prepared or uncertain
+actions may have no outcome receipt. Every authoritative mutation increments the
+revision, including dispatch-attempt/fence changes, outcomes, reconciliation, and
+successor assignment; callers use the inspected revision for conditional transitions.
+Return these fields from one consistent authorized snapshot. Inspection does
+not reconcile an action, create its successor, or authorize a write. Its result must contain the revision needed for the next explicit action.
+
+| State | Required evidence and permitted progress |
+| --- | --- |
+| `prepared` | Record the dispatch claim before handoff → `dispatched`. Atomically prove no claim exists → `abandoned`. |
+| `dispatched` | Trusted completion evidence → `committed` or `rejected_no_write`; otherwise remain uncertain. An inspected retry preserves the original action/request ID and excludes competing or delayed attempts. Timeout does not authorize abandonment, reconciliation, or a successor. |
+| `committed` | Return the exact original write receipt; explicitly reconcile. Never append again through this action. |
+| `rejected_no_write` | Retained evidence proves no message append for this immutable action and no remaining attempt can append. Return its bounded reason/evidence; explicitly reconcile. Never reopen or redispatch this action. |
+| `abandoned` | Return the atomic pre-dispatch abandonment evidence; explicitly reconcile. Never dispatch this action. |
+
+Reconciliation is recorded separately from the outcome state. Only a verified
+terminal outcome (`committed`, `rejected_no_write`, or `abandoned`) can be
+reconciled. Keep every unreconciled state discoverable from its foreground
+binding, including a rejected action whose dispatch claim already exists. A
+missing retained receipt or inability to prove a no-write outcome leaves an
+explicit uncertain or unrecoverable state; it never silently releases the slot.
+
+A downstream detector, sharing-rule, or writer-admission rejection can produce
+`rejected_no_write` after the source recorded its dispatch claim. This state means
+no message append for that immutable action; it does not erase or deny separate
+conversation-creation or writer-claim effects. Retain their outcome references
+and any resolved conversation so later inspection and successor actions preserve
+them without repeating or silently undoing those effects. Record that
+outcome only from trusted gateway/source evidence bound to the exact action and
+attempts: no append occurred, and no authorized in-flight or delayed attempt can
+later append. Settle or invalidate those attempts under the existing dispatch
+and writer fences before recording the terminal outcome. A model claim, timeout,
+HTTP failure, cancellation, lease expiry, missing receipt, or absent current-tail
+match alone is not no-write evidence. If a
+write may have occurred, inspect its original receipt instead. A definitive
+rejection does not allocate a replacement action or restore any permission.
+
+### Preparation, dispatch, and successor transitions
 
 For foreground sends, preparation reserves an action in the source database and
 returns its request ID before a separate send call can append content. Persist
@@ -322,20 +373,24 @@ detection, and sharing rules. If preparation used a peer handle, retain the
 verified peer identity and persist any resulting conversation before appending;
 retry cannot redirect the action after a rename or create a different target.
 
-Keep committed actions recoverable until their outcome has been reconciled.
-Preparation must return an existing unreconciled action, including one whose
-write committed, or report a content conflict. A new caller-generated UUID must
+Keep all action outcomes recoverable until reconciled, including committed,
+rejected-no-write, and abandoned outcomes. Preparation must return the existing
+unreconciled action and canonical inspection result or report a content conflict. A new caller-generated UUID must
 not bypass that state. Starting the next foreground action requires an explicit
-new-action transition that references the inspected prior action and its current
-revision. Make that transition idempotent with a unique successor for the prior
-action, so losing its response also cannot allocate a second successor. A changed
+new-action transition that references the inspected terminal prior action and
+its current revision. It may atomically reconcile that verified outcome and
+reserve its unique successor. Authorize the lookup before inspecting an
+already-recorded successor on a retry. Matching the complete stored successor
+intent and original transition identity returns that same identity despite a
+stale revision; conflicting intent or transition identity returns a conflict.
+Reconciliation alone grants no send authority or fresh event-processing rights. Losing the transition
+response must not allocate a second successor. A changed
 body under an existing action identity conflicts. Intentional repeated messages
 use a new action under the user's instructions; identical text alone never proves
 that two sends are retries.
 
-Distinguish prepared actions with no dispatch, dispatched actions with an
-uncertain outcome, and committed actions. A prepared draft can be explicitly
-abandoned through an atomic transition that proves dispatch has not started.
+Use the canonical states above. A prepared draft can be explicitly abandoned
+through an atomic transition that proves dispatch has not started.
 Serialize abandonment with the dispatch claim, and record that claim before
 issuing a gateway handoff. This keeps an unused draft from blocking the binding.
 
@@ -358,18 +413,26 @@ Claim event processing atomically before performing effects, using a bounded
 lease and durable action identity. A competing run must observe the existing
 claim or receipt. Lease expiry after an uncertain write requires inspection of
 that write; it does not authorize another send. Completion records must refer to
-the exact retrieved messages and completed effect receipts. The server must
-enforce this relationship instead of relying on the model to reuse an arbitrary
-request ID consistently.
+the exact retrieved messages and recorded action outcomes: committed write
+receipts for effects, or trusted terminal no-write outcomes for refused actions.
+An uncertain action cannot be recorded as completed. Report a refusal as a
+refusal, not a successful reply; automatic retries do not allocate another action
+slot. The server must enforce this relationship instead of relying on the model
+to reuse an arbitrary request ID consistently.
 
 Subscription expiry or removal prevents new event processing under that
 subscription. It must not erase an already-dispatched action's immutable binding,
-source relationship, or outcome receipt. Read-only inspection and reconciliation
-use retained action records and current connection, binding, and runtime
-authority required for inspection; they do not require an active callback. They
-must not renew a subscription, restore historical permissions, start new
-processing, or dispatch another write. Revocation, deletion, or unavailable
-retained evidence returns an explicit denied or unrecoverable state.
+source relationship, or outcome receipt. Read-only inspection uses retained
+action records
+and current connection, binding, and runtime inspection authority without an
+active callback. Recovering an existing event action by retained event/processing
+reference plus slot uses the same action-inspection lifetime; it must not require
+fresh subscription eligibility or claim new processing. Reconciliation is a
+separate explicit metadata mutation requiring the action reference, current
+revision, and current action-management authority. It increments the revision
+and never dispatches to the gateway. Neither operation renews a subscription,
+restores historical permissions, claims new processing, or appends a message.
+Revocation, deletion, or unavailable retained evidence returns an explicit denied or unrecoverable state.
 
 ## Message event contract
 
@@ -627,6 +690,7 @@ Primary implementation areas are:
 | Journal and queue | Concurrent commit ordering, duplicate source records, crash before/after checkpoint commit, ordered retries, one slow callback alongside healthy subscribers, queue pressure, and bounded retention. |
 | Subscription lifecycle | Verification failure, wrong binding, identical refresh, secret rotation, expiry/replay, fabricated or foreign cursor, duplicate event receipt, and independent unsubscribe. |
 | Writes and privacy | Synthetic PII in preview/send/swarm/brief operations, backend sharing outcomes, detector failure/overload/cancellation, complete loss of foreground preparation/send/new-action responses, concurrent retries, draft abandonment racing dispatch, missing/foreign/changed action references, content conflict, intentional identical sends, peer rename, restart recovery, and inspected writer replacement. |
+| Action outcomes | Revision-bearing preparation/inspection/recovery, recovery of every unreconciled state, terminal no-write evidence after detector/policy/writer rejection, uncertain failures retaining the slot, delayed attempts after rejection, explicit terminal reconciliation, stale-revision conflicts, lost reconciliation/successor responses, event-slot recovery, every terminal outcome, and unique successor recovery after response loss. |
 | Native regression | Native identity and hooks, local detection, complete batch reads and exact ACKs, no cloud read/receipt acknowledgment, existing owner-event deduplication, and swarm delivery. |
 | UI | Consent with no agents and many agents, long names, denial, expired requests, loading/error/completion states, keyboard interaction, and narrow viewport layout. |
 
@@ -668,7 +732,11 @@ The acceptance scenario must demonstrate:
 8. Stop monitoring in one cloud chat and verify the other continues. Expire or
    revoke the connection and verify queued callbacks and writes stop.
 9. Exercise synthetic PII and a detector failure. Confirm policy outcomes and
-   that failed detection prevents dispatch.
+   zero writes after a definitive rejection. Recover its no-write outcome and
+   revision, explicitly reconcile, then complete a newly authorized intentional
+   action. An uncertain transport failure must retain the blocked action until
+   inspection establishes its outcome; a delayed stale attempt cannot append
+   after a terminal no-write outcome.
 10. Inspect native delivery receipts before and after cloud reads and monitoring;
     they remain unchanged.
 

@@ -292,9 +292,10 @@ typed tool machinery and pass the host probe.
 | `get_context` | Inspect the current chat agent, capability ceiling, visibility, privacy readiness, and delivery state. | Read-only. Missing setup or conversation identity returns an explicit error. |
 | Existing agent tools | Operate as the foreground chat agent, or the original agent of a server-owned event/action context, using existing sharing and capability checks. | Resolve and authorize context per operation; no actor override or global session alias. |
 | Proposed `prepare_send_message` | Reserve or recover a durable foreground send action before dispatch; return its request ID and bound destination/content identity. | Requires current send authority. Persist preparation without sending a message. Repeated preparation for the same action returns the same identity. |
+| Proposed `prepare_event_send` | Reserve or return the durable send action for an authorized event/processing reference and approved action slot, binding its exact target/content intent. Return the canonical action result before dispatch. | Requires current send authority and fresh event-processing eligibility. Derive the original binding/runtime from stored context. Unique event/slot identity, no foreground slot, no message dispatch; repeated or lost-response retries return the same action, and changed intent conflicts. |
 | Proposed `inspect_send_action` | Explicit action-ID mode inspects a retained action. Explicit foreground-recovery mode recovers the current action from the established chat binding when its preparation response and ID were lost. Explicit event-recovery mode finds an existing action through an authorized retained event/processing reference and action slot. All modes return the canonical inspection result, including current revision and outcome evidence when available. | Read-only, restricted to the resolved binding and current inspection authority. No implicit mode fallback, new action, resend, writer replacement, or native ACK. |
 | Proposed `reconcile_send_action` | Explicitly record reconciliation of a verified terminal outcome by action reference and inspected revision. | Metadata mutation with current action-management authority and revision checking; no dispatch, restored permission, new processing, or successor creation. |
-| Proposed successor transition | Reconcile a verified terminal prior action if needed and reserve its one successor using the inspected reference/revision, complete next intent, and stable transition identity. | Requires current authority for reconciliation and preparation. Matching retries recover the same successor; conflicts cannot allocate another. No message dispatch. |
+| Proposed foreground successor transition | Accept only a foreground action; reconcile its verified terminal outcome if needed and reserve its one successor using the inspected reference/revision, complete next intent, and stable transition identity. | Requires current authority for reconciliation and foreground preparation. Reject event actions. Matching retries recover the same successor; conflicts cannot allocate another. No message dispatch. |
 | Proposed `read_message_event` | Accept an incoming delivery reference, resolve its original agent context, and retrieve the exact authorized message or bounded range. Return a server-owned context reference for processing. | Requires current connection and original agent chat-read authority. Enforce subscription, source, retention, and stream generation. Execution session correlation is not required and cannot select the actor. |
 | Proposed cloud processing receipt operations | Claim processing for an event or bounded batch, inspect existing outcomes, and record completion against its message and write receipts. | Separate from native ACKs and webhook delivery status. Revalidate the binding and relevant authority. |
 
@@ -402,10 +403,30 @@ recovery records under the applicable retention and deletion policy; unavailable
 evidence returns an explicit unrecoverable state and never creates a replacement
 send automatically.
 
-Event responses use the same send action and receipt machinery, with durable
-correlation to their source event and action slot. Multiple intentional actions
-require distinct slots so deduplication does not discard authorized follow-up
-work. OpenAI's [MCP Events guidance](https://developers.openai.com/plugins/build/mcp-events)
+Event responses use the same send action and receipt machinery through the
+explicit `prepare_event_send` contract. Accept an authorized event or processing
+reference, an approved stable action slot, and the complete target/content
+intent. Resolve the original binding/runtime from that stored context, validate
+current send authority and fresh processing eligibility, and atomically reserve
+or return the action under a unique `(binding, source event, action slot)` key.
+Return the canonical action result before dispatch. This never consumes or
+selects the foreground slot and never uses execution conversation metadata to
+choose its actor.
+
+Repeated preparation and a retry after a lost preparation response return the
+same immutable action identity and outcome; changed intent conflicts. Event-action
+recovery uses that same retained context/slot key but is read-only and cannot
+allocate a missing action. A fresh UUID or arbitrary new slot must not bypass an
+unreconciled action or authorize an extra response. Keep slots stable and bounded
+under the saved user instruction/processing policy; multiple intentional effects
+require distinct approved slots. Subscription removal or expiry prevents fresh
+preparation and dispatch, while retained inspection/recovery and explicit
+reconciliation follow the lifetime rules below.
+
+The foreground successor transition accepts only foreground actions. Further
+event effects require a distinct approved stable slot under fresh processing
+eligibility. Reconciliation never reopens an event slot, converts its action into
+a foreground action, or permits another action under the same event/slot key. OpenAI's [MCP Events guidance](https://developers.openai.com/plugins/build/mcp-events)
 requires idempotent write tools; the preparation and recovery contract above is
 Yello's proposed mechanism, subject to the private host acceptance tests.
 
@@ -690,7 +711,7 @@ Primary implementation areas are:
 | Journal and queue | Concurrent commit ordering, duplicate source records, crash before/after checkpoint commit, ordered retries, one slow callback alongside healthy subscribers, queue pressure, and bounded retention. |
 | Subscription lifecycle | Verification failure, wrong binding, identical refresh, secret rotation, expiry/replay, fabricated or foreign cursor, duplicate event receipt, and independent unsubscribe. |
 | Writes and privacy | Synthetic PII in preview/send/swarm/brief operations, backend sharing outcomes, detector failure/overload/cancellation, complete loss of foreground preparation/send/new-action responses, concurrent retries, draft abandonment racing dispatch, missing/foreign/changed action references, content conflict, intentional identical sends, peer rename, restart recovery, and inspected writer replacement. |
-| Action outcomes | Revision-bearing preparation/inspection/recovery, recovery of every unreconciled state, terminal no-write evidence after detector/policy/writer rejection, uncertain failures retaining the slot, delayed attempts after rejection, explicit terminal reconciliation, stale-revision conflicts, lost reconciliation/successor responses, event-slot recovery, every terminal outcome, and unique successor recovery after response loss. |
+| Action outcomes | Revision-bearing preparation/inspection/recovery, recovery of every unreconciled state, terminal no-write evidence after detector/policy/writer rejection, uncertain failures retaining the slot, delayed attempts after rejection, explicit terminal reconciliation, stale-revision conflicts, lost reconciliation/successor responses, event preparation with lost-response/same-slot deduplication, event-slot recovery, every terminal outcome, and unique successor recovery after response loss. |
 | Native regression | Native identity and hooks, local detection, complete batch reads and exact ACKs, no cloud read/receipt acknowledgment, existing owner-event deduplication, and swarm delivery. |
 | UI | Consent with no agents and many agents, long names, denial, expired requests, loading/error/completion states, keyboard interaction, and narrow viewport layout. |
 

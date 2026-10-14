@@ -1,6 +1,6 @@
 # Yello Cloud implementation record
 
-Updated: 2026-10-14 05:07 UTC.
+Updated: 2026-10-14 05:19 UTC.
 
 ## Follow-up: original binding recovered through event context
 
@@ -70,6 +70,12 @@ reconciliation and unique successor rules, retained foreground/event-slot
 recovery, and trusted evidence requirements excluding delayed attempts. It
 preserves separate conversation-creation/writer-claim effects. These are design
 refinements; no production send implementation or acceptance is claimed.
+
+The event send path now has an explicit preparation contract: reserve/return an
+action by authorized original event/processing context and approved stable slot,
+with canonical inspection output before dispatch. It does not consume a
+foreground slot. Repeated or lost-response preparation preserves identity;
+read-only recovery cannot create a missing action or authorize another slot.
 
 The record-based mapping has real host evidence. The full per-chat feature stays
 unbuilt and gated: this probe uses one fixed fixture actor, so distinct runtime

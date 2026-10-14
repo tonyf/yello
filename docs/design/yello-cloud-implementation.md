@@ -1,6 +1,6 @@
 # Yello Cloud implementation record
 
-Updated: 2026-10-14 05:19 UTC.
+Updated: 2026-10-14 06:00 UTC.
 
 ## Follow-up: original binding recovered through event context
 
@@ -76,6 +76,16 @@ action by authorized original event/processing context and approved stable slot,
 with canonical inspection output before dispatch. It does not consume a
 foreground slot. Repeated or lost-response preparation preserves identity;
 read-only recovery cannot create a missing action or authorize another slot.
+
+Event contract review also required subscription-specific processing identity,
+a durable approved-slot policy, and active claim fencing during write admission.
+The refined spec now has recoverable foreground policy configuration, immutable
+delivery policy snapshots, a source-owned logical subscription/unit independent
+of grant and callback attachment changes, stable fenced claim receipts, and
+terminal completion that settles actions and closes unused slots. The full
+policy/unit/claim/action/terminal chain was independently adversarially reviewed
+with no remaining concrete contradictions. These remain implementation contracts;
+the deployed probe only qualifies the event-to-original-binding lookup.
 
 The record-based mapping has real host evidence. The full per-chat feature stays
 unbuilt and gated: this probe uses one fixed fixture actor, so distinct runtime

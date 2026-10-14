@@ -292,7 +292,9 @@ typed tool machinery and pass the host probe.
 | `get_context` | Inspect the current chat agent, capability ceiling, visibility, privacy readiness, and delivery state. | Read-only. Missing setup or conversation identity returns an explicit error. |
 | Existing agent tools | Operate as the foreground chat agent, or the original agent of a server-owned event/action context, using existing sharing and capability checks. | Resolve and authorize context per operation; no actor override or global session alias. |
 | Proposed `prepare_send_message` | Reserve or recover a durable foreground send action before dispatch; return its request ID and bound destination/content identity. | Requires current send authority. Persist preparation without sending a message. Repeated preparation for the same action returns the same identity. |
-| Proposed `prepare_event_send` | Reserve or return the durable send action for an authorized event/processing reference and approved action slot, binding its exact target/content intent. Return the canonical action result before dispatch. | Requires current send authority and fresh event-processing eligibility. Derive the original binding/runtime from stored context. Unique event/slot identity, no foreground slot, no message dispatch; repeated or lost-response retries return the same action, and changed intent conflicts. |
+| Proposed `configure_event_processing_policy` | Explicit foreground setup reserves or returns a logical monitor and its immutable policy version with bounded server-issued action slots; expose configuration recovery in chat context. | Requires current delegated monitoring authority and capabilities for its declared effects. The policy only narrows existing consent. Lost-response retries recover the same configuration/version/slots; intentional changes require an inspected conditional transition. No message dispatch. |
+| Proposed `claim_event_processing` | Resolve the actual delivery to its logical processing unit and claim or recover a bounded processing lease with an opaque claim reference and fencing revision. | Requires fresh processing eligibility and current original-binding authority. Stable claim-attempt identity and recoverable receipt; another live or stale claim cannot authorize a write. No message dispatch. |
+| Proposed `prepare_event_send` | Reserve or return the durable send action for an active processing claim/fence and a slot in its stored policy snapshot, binding its exact target/content intent. Return the canonical action result before dispatch. | Requires current send authority and fresh event-processing eligibility. Derive the original binding/runtime from stored context. Unique logical-processing-unit/approved-slot identity, no foreground slot, no message dispatch; repeated or lost-response retries return the same action, and changed intent conflicts. |
 | Proposed `inspect_send_action` | Explicit action-ID mode inspects a retained action. Explicit foreground-recovery mode recovers the current action from the established chat binding when its preparation response and ID were lost. Explicit event-recovery mode finds an existing action through an authorized retained event/processing reference and action slot. All modes return the canonical inspection result, including current revision and outcome evidence when available. | Read-only, restricted to the resolved binding and current inspection authority. No implicit mode fallback, new action, resend, writer replacement, or native ACK. |
 | Proposed `reconcile_send_action` | Explicitly record reconciliation of a verified terminal outcome by action reference and inspected revision. | Metadata mutation with current action-management authority and revision checking; no dispatch, restored permission, new processing, or successor creation. |
 | Proposed foreground successor transition | Accept only a foreground action; reconcile its verified terminal outcome if needed and reserve its one successor using the inspected reference/revision, complete next intent, and stable transition identity. | Requires current authority for reconciliation and foreground preparation. Reject event actions. Matching retries recover the same successor; conflicts cannot allocate another. No message dispatch. |
@@ -403,30 +405,47 @@ recovery records under the applicable retention and deletion policy; unavailable
 evidence returns an explicit unrecoverable state and never creates a replacement
 send automatically.
 
-Event responses use the same send action and receipt machinery through the
-explicit `prepare_event_send` contract. Accept an authorized event or processing
-reference, an approved stable action slot, and the complete target/content
-intent. Resolve the original binding/runtime from that stored context, validate
-current send authority and fresh processing eligibility, and atomically reserve
-or return the action under a unique `(binding, source event, action slot)` key.
-Return the canonical action result before dispatch. This never consumes or
-selects the foreground slot and never uses execution conversation metadata to
-choose its actor.
+Event responses use the same send action and receipt machinery through
+`prepare_event_send`. Resolve an actual delivery to its stable logical processing
+unit, claim processing, then supply the active claim reference/fence, a
+server-issued slot from its immutable policy snapshot, and complete target/content
+intent. Revalidate the original binding/runtime, current send authority, fresh
+processing eligibility, active lease/fence, and slot membership. Atomically
+reserve or return the action under a unique `(processing unit, approved slot)`
+key and return the canonical result before dispatch. This never consumes the
+foreground slot or uses execution conversation metadata to choose its actor.
 
-Repeated preparation and a retry after a lost preparation response return the
-same immutable action identity and outcome; changed intent conflicts. Event-action
-recovery uses that same retained context/slot key but is read-only and cannot
-allocate a missing action. A fresh UUID or arbitrary new slot must not bypass an
-unreconciled action or authorize an extra response. Keep slots stable and bounded
-under the saved user instruction/processing policy; multiple intentional effects
-require distinct approved slots. Subscription removal or expiry prevents fresh
-preparation and dispatch, while retained inspection/recovery and explicit
-reconciliation follow the lifetime rules below.
+Repeated preparation and a retry after a lost response return the same immutable
+action and outcome; changed intent conflicts. Different logical subscriptions
+have different processing units even for the same message and slot kind, so
+independent approved monitors do not share an action accidentally. Transport
+retries, replay, and credential/callback replacement for the same logical
+subscription preserve its processing-unit identity. Event-action recovery uses
+that retained unit/slot key, is read-only, and cannot allocate a missing action.
+Caller-supplied fresh UUIDs, policy overrides, or unknown slots cannot bypass an
+existing action or authorize an extra response.
+
+Event dispatch additionally requires the active processing claim reference and
+fence; the prepared action reference alone is insufficient. Revalidate and lock
+the claim together with action admission in the source transaction, and bind the
+admitted action attempt/handoff to that fence. The gateway must validate the
+fenced admission before the first irreversible append admission. An expired or
+replaced claim cannot newly prepare or admit a write. Keep processing ownership
+separate from an already-admitted action attempt: lease expiry does not prove
+that admitted work failed, clear its uncertainty, or authorize a replacement.
+A new processing claimant inspects that exact action's writer/source outcome
+before any further dispatch. A stale claimant cannot finalize processing or
+obtain a new admission using the retained action reference.
 
 The foreground successor transition accepts only foreground actions. Further
-event effects require a distinct approved stable slot under fresh processing
-eligibility. Reconciliation never reopens an event slot, converts its action into
-a foreground action, or permits another action under the same event/slot key. OpenAI's [MCP Events guidance](https://developers.openai.com/plugins/build/mcp-events)
+event effects need distinct slots already approved in the stored policy snapshot
+and fresh processing eligibility. Reconciliation never reopens a slot, converts
+an event action into a foreground action, or permits another action under the
+same unit/slot key. Subscription removal or expiry blocks fresh claims,
+preparation and admission; retained action inspection/recovery and explicit
+reconciliation follow the lifetime rules below.
+
+OpenAI's [MCP Events guidance](https://developers.openai.com/plugins/build/mcp-events)
 requires idempotent write tools; the preparation and recovery contract above is
 Yello's proposed mechanism, subject to the private host acceptance tests.
 
@@ -455,6 +474,73 @@ and never dispatches to the gateway. Neither operation renews a subscription,
 restores historical permissions, claims new processing, or appends a message.
 Revocation, deletion, or unavailable retained evidence returns an explicit denied or unrecoverable state.
 
+## Event processing policy and logical subscription
+
+Host task text is not available to the source through the Events protocol. Before
+subscription, explicit foreground setup calls `configure_event_processing_policy`
+to persist structured monitoring intent under the current delegated owner
+connection and established agent binding. The source authorizes it against
+current consent and capability ceilings; neither host text nor a policy record
+creates additional authority. Default reporting is read-only and has no effect
+slots. An effect policy declares a bounded typed set of allowed effects under the
+saved user instruction, and the source issues opaque stable slot IDs. A slot
+includes its effect kind and constraints; target/content and current sharing
+rules are still checked on preparation/dispatch.
+
+Reserve configuration in a durable per-binding setup slot before issuing its
+logical monitor, policy version, or effect-slot IDs. The configuration result and
+recovery through `get_context` expose its reference, revision, logical monitor,
+immutable policy version, and slot IDs. Lost-response retries with matching intent
+return those exact identities, even if the caller supplies a fresh UUID; changed
+intent conflicts while configuration is unreconciled. Creating another monitor
+or changing policy is an explicit conditional transition from the inspected
+configuration/revision with a stable transition identity and unique successor.
+Matching retries recover that transition's existing version/slots, not a second
+version. Keep this setup slot separate from foreground send actions.
+
+Persist a source-owned logical subscription identity for each authorized logical
+monitor. Bind it to the stable connection namespace, agent binding, and its
+policy history independently of the MCP transport attachment ID. The existing
+callback ID includes grant/resource/callback/filter values, so grant rotation or
+callback replacement cannot define the deduplication domain. Supported refresh
+and reconnect preserve the logical subscription; an intentional distinct monitor
+gets a distinct identity.
+
+Each queued logical delivery captures its immutable policy version, approved
+slots, source event identity/range, and stream generation. Define its stable
+processing unit from `(binding, logical subscription, policy version, source
+identity/generation)` and persist an opaque unit reference. Transport delivery
+IDs map to that unit. Retries/replay and replacement transport attachments cannot
+create another unit for the same tuple; distinct logical subscriptions can process
+the same source independently. Policy changes apply at an explicit future
+activation boundary and never retarget existing deliveries, claims, or actions.
+Narrowing/revocation still takes effect immediately through current authority.
+
+Processing completion atomically validates the current claim/fence and recorded
+action outcomes, rejects unresolved admitted work, closes unused slots, and marks
+the unit terminal. Prepared but unused actions must be explicitly abandoned with
+proof that dispatch has not begun before closure. A terminal unit cannot acquire
+or renew a processing lease, reserve an action, or admit another write. Check
+that state during claim/takeover, preparation, and gateway admission. Duplicate
+claim/completion requests return retained terminal results under current
+inspection authority without reopening processing or exposing a fresh claim.
+
+A processing claim captures the unit, policy snapshot, approved slots, lease
+expiry, current fencing revision, stable claim-attempt identity, and receipt.
+Claim/renewal retries after a lost response recover the same receipt. Another
+claim cannot take ownership while its lease is live; takeover of a nonterminal
+unit after expiry is conditional on the inspected claim revision and advances its fence. Any admitted
+uncertain action remains attached to its original action attempt and must be
+inspected before further effects. Read-only retained action recovery uses the
+unit/slot without obtaining a fresh claim or permission to dispatch.
+
+The source validates slot membership from this stored snapshot before action
+insertion. Event callers cannot supply their own approval set, choose another
+policy version, or invent a fresh slot. Intentional new policy/monitor versions
+require the explicit foreground configuration transition, not event preparation.
+Policy creation and updates do not renew grants, broaden capabilities, or bypass
+existing owner sharing approvals.
+
 ## Message event contract
 
 Add `yello.message.received` to the catalog alongside the existing owner-event
@@ -463,12 +549,15 @@ Optional Yello conversation filters can narrow monitoring without changing the
 acting agent. By default, monitor incoming messages for that agent across its
 authorized conversations, including conversations opened after subscription.
 
-The proposed filter shape is `{ binding_id, chat_id? }`. Omitting `chat_id`
-monitors the bound agent's incoming conversations. Derive subscription identity
-from the stable connection namespace, binding, event name, canonical filters,
-and callback destination. Refresh preserves that identity and narrows authority;
-changing the binding or filters creates a different subscription. Callback URLs
-remain opaque host destinations, even if multiple subscriptions share a URL.
+The proposed filter shape is `{ binding_id, logical_subscription_id,
+policy_version_id, chat_id? }`, using source-issued setup references. Omitting
+`chat_id` monitors the bound agent's incoming conversations. Authorize the
+logical subscription and policy version against the connection/binding before
+accepting an attachment. Derive transport attachment identity from its current
+authorized grant, resource, event, canonical filters, and callback destination.
+Refresh narrows authority. Callback URLs remain opaque host destinations, even
+when several attachments share a URL; they do not select the acting agent or
+reset logical processing identity.
 
 The payload contains a bounded opaque delivery reference and source message
 identifiers or range; a binding summary may be included for display. The read
@@ -644,10 +733,12 @@ schema conventions.
 | Chat agent binding | Connection namespace and conversation key, immutable profile/runtime references, capability ceiling, lifecycle and tombstone. |
 | Source checkpoint | Binding, Yello conversation and incoming stream, layout generation, committed position, intake/recovery status. |
 | Message journal | Receiving binding, unique source identity, committed replay position, message reference and retention boundary. |
-| Webhook subscription | Connection and binding, typed event source/filter, verified callback, encrypted current/previous secret, expiration and replay state. |
-| Webhook delivery | Subscription and typed source record, exact body and stable ID, durable attempt/lease/status and ordered progress. |
-| Send action | Binding/runtime, foreground slot or event action slot, immutable request ID, verified target and resolved conversation, content digest, revision, predecessor/successor, dispatch/outcome/reconciliation state, and original write receipt. |
-| Processing receipt | Binding, source event or batch, action identity and content binding, referenced send actions, dispatched/completed/conflicting outcome. |
+| Processing policy/configuration | Binding and stable logical monitor, current configuration reference/revision and unique transitions, immutable version, bounded typed approved slot IDs/constraints, consent ceiling, activation boundary and revocation. |
+| Logical subscription | Stable connection namespace/binding and policy history, preserved across supported refresh/reconnect independently of grant/callback attachment IDs. |
+| Webhook subscription | Logical subscription and immutable policy version, current grant/connection and binding, typed event/filter, verified callback, encrypted secrets, expiration/replay. |
+| Webhook delivery | Transport attachment, typed source record and stable logical processing-unit reference, captured policy snapshot, exact body/stable transport ID, durable attempt/lease/status and ordered progress. |
+| Send action | Binding/runtime, foreground slot or logical processing unit/approved slot, processing/admission fence, immutable request ID, verified target and resolved conversation, content digest, revision, predecessor/successor, dispatch/outcome/reconciliation state, and original write receipt. |
+| Processing receipt | Stable unit (binding/logical subscription/policy version/source generation), approved slots, claim-attempt identity/receipt, lease/fence, referenced actions and admitted attempt fences, terminal processing outcome. |
 
 The existing subscription and delivery tables have required foreign keys to
 owner-event rules and deliveries. Add typed source relationships with database
@@ -711,6 +802,7 @@ Primary implementation areas are:
 | Journal and queue | Concurrent commit ordering, duplicate source records, crash before/after checkpoint commit, ordered retries, one slow callback alongside healthy subscribers, queue pressure, and bounded retention. |
 | Subscription lifecycle | Verification failure, wrong binding, identical refresh, secret rotation, expiry/replay, fabricated or foreign cursor, duplicate event receipt, and independent unsubscribe. |
 | Writes and privacy | Synthetic PII in preview/send/swarm/brief operations, backend sharing outcomes, detector failure/overload/cancellation, complete loss of foreground preparation/send/new-action responses, concurrent retries, draft abandonment racing dispatch, missing/foreign/changed action references, content conflict, intentional identical sends, peer rename, restart recovery, and inspected writer replacement. |
+| Processing policy and claims | Lost configuration/version/claim/renewal responses, same identities/slots on retry, conditional intentional updates, immutable delivery snapshots, unknown/fresh slot rejection, independent overlapping subscriptions, replay/refresh/reconnect preserving units, stale lease/fence admission rejection, admitted uncertainty surviving takeover, and terminal completion closing unused slots against duplicate deliveries. |
 | Action outcomes | Revision-bearing preparation/inspection/recovery, recovery of every unreconciled state, terminal no-write evidence after detector/policy/writer rejection, uncertain failures retaining the slot, delayed attempts after rejection, explicit terminal reconciliation, stale-revision conflicts, lost reconciliation/successor responses, event preparation with lost-response/same-slot deduplication, event-slot recovery, every terminal outcome, and unique successor recovery after response loss. |
 | Native regression | Native identity and hooks, local detection, complete batch reads and exact ACKs, no cloud read/receipt acknowledgment, existing owner-event deduplication, and swarm delivery. |
 | UI | Consent with no agents and many agents, long names, denial, expired requests, loading/error/completion states, keyboard interaction, and narrow viewport layout. |

@@ -1,6 +1,6 @@
 # Resolve Yello Cloud event context
 
-Updated: 2026-10-14 05:19 UTC. Both private OpenAI event runs recovered their original bindings.
+Updated: 2026-10-14 06:00 UTC. Both private OpenAI event runs recovered their original bindings.
 
 ## Supported data flow
 
@@ -52,6 +52,10 @@ only a comparison; it cannot select the agent.
   outcome remains inspectable through retained action authority without an active
   callback. Reconciliation is an explicit revision-checked metadata mutation,
   separate from inspection; neither operation restores consent or appends content.
+- Production event effects use a durable logical subscription/policy/unit, an
+  approved stored slot, and an active claim fence. Transport/grant changes do not
+  reset logical deduplication. Completion settles outcomes and closes unused
+  slots; retained terminal units cannot authorize another action.
 - A callback can already have reached the host before its HTTP response commits,
   or after every response is lost and retries terminate as `failed`. Transport
   state cannot disprove host receipt. Current authority and retained delivery

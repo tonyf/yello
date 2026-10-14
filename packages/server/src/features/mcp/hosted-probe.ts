@@ -12,7 +12,7 @@ import {
 import { ensureInbox } from "@server/features/events/inbox";
 import { publishEvent } from "@server/features/events/router";
 import { withPreparedInboxStreams } from "@server/features/events/stream-registry";
-import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, gt, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
 import type { HostedAgentPrincipal, RevalidateHostedPrincipal } from "./hosted-principal";
@@ -169,11 +169,12 @@ export function registerHostedProbe(
 						gt(eventPublication.expiresAt, new Date()),
 						gt(mcpEventSubscription.expiresAt, new Date()),
 						gt(eventDelivery.createdAt, mcpEventSubscription.startedAt),
-						inArray(mcpEventDelivery.status, ["pending", "delivered"]),
 					),
 				)
 				.limit(1);
 
+			// Transport failure cannot disprove receipt: the host may run after lost responses exhaust retries.
+			// Live authority and retained source context, rather than callback status, govern this read.
 			const sessionDigest = origin?.key?.slice(namespace.length + 1);
 
 			if (

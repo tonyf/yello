@@ -636,9 +636,72 @@ test("probe resolves each event's original binding from stored delivery authorit
 			.update(s.mcpEventDelivery)
 			.set({ status: "failed" })
 			.where(eq(s.mcpEventDelivery.deliveryId, delivery.id));
-		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+		expect(
+			(await invoke("inspect_probe_chat", input, "one-event-batch")).structuredContent.event_context,
+		).toMatchObject({
+			delivery_id: delivery.id,
+			binding_id: delivery.subscriptionId,
+		});
 		await db.delete(s.mcpEventDelivery).where(eq(s.mcpEventDelivery.deliveryId, delivery.id));
 		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+	} finally {
+		await endpoint.close();
+		endpoint = normal;
+	}
+});
+
+test("a delayed probe invocation recovers context after every webhook response is lost and retries terminate", async () => {
+	const normal = endpoint;
+	const transport = createHostedToolTransport(service, { ownerId: fixture.userId, encryptionKey });
+	endpoint = {
+		fetch: createHostedResourceHandler({ issuer, resource, jwksUrl }, resolveHostedAgentPrincipal, transport.fetch),
+		dispatch: transport.fetch,
+		close: transport.close,
+		events: service,
+	};
+
+	const invoke = async (name: string, args: Record<string, unknown> = {}, chat = "chat-a") =>
+		(await rpc("tools/call", { name, arguments: args }, undefined, { "openai/session": chat })).body.result;
+
+	try {
+		const binding = (await invoke("ensure_probe_chat")).structuredContent.binding_id;
+		await activate(binding);
+		await invoke("emit_probe_event", { binding_id: binding, request_id: crypto.randomUUID() });
+		await service.enqueue();
+		const before = await db.select().from(s.agentEventInbox);
+		callbackMode = "lost_response";
+
+		for (let attempt = 0; attempt < 6; attempt++) {
+			await due();
+			expect(await service.deliverOne(activeSignal())).toBe(true);
+		}
+
+		await due();
+		expect(await service.deliverOne(activeSignal())).toBe(false);
+		expect(received).toHaveLength(7);
+		expect((await db.select().from(s.mcpEventDelivery))[0]).toMatchObject({ status: "failed", attempts: 6 });
+
+		const message = received[1]!;
+
+		const event = new Webhook(secret).verify(message.body, Object.fromEntries(message.headers)) as {
+			data: { delivery_id: string };
+		};
+
+		const inspected = (
+			await invoke(
+				"inspect_probe_chat",
+				{ delivery_id: event.data.delivery_id, expected_binding_id: binding },
+				"delayed-event-execution",
+			)
+		).structuredContent;
+
+		expect(inspected.matches_expected).toBe(false);
+		expect(inspected.event_context).toMatchObject({
+			delivery_id: event.data.delivery_id,
+			binding_id: binding,
+			matches_expected: true,
+		});
+		expect(await db.select().from(s.agentEventInbox)).toEqual(before);
 	} finally {
 		await endpoint.close();
 		endpoint = normal;

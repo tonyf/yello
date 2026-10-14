@@ -55,6 +55,13 @@ separate provenance; the table below records the corrected deployment.
 | Context `matches_expected` | `true` | `true` |
 | Execution `matches_expected` | `false` | `false` |
 
+A subsequent documentation review identified a lost-preparation-response
+ambiguity in the action-reference requirement. The spec now defines explicit
+read-only foreground recovery from an established binding, distinct from
+reference-based action inspection/dispatch. Invalid action context cannot fall
+back into recovery, and recovery creates no action or binding and dispatches
+nothing. This preserves the existing lost-response acceptance scenario.
+
 The record-based mapping has real host evidence. The full per-chat feature stays
 unbuilt and gated: this probe uses one fixed fixture actor, so distinct runtime
 dispatch, message intake, recoverable writes, consent/management UI and the full

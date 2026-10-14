@@ -43,9 +43,11 @@ only a comparison; it cannot select the agent.
 - Bind later processing and send actions to the original event context. Revalidate
   their current runtime authority and durable action receipts on every call.
   Context retrieval alone does not approve a message or unrelated profile write.
-- Define explicit foreground, event, and retained action operation contracts.
-  Missing context must not fall back to another mode. Metadata cannot reliably
-  classify an omitted event reference or authenticate the execution type.
+- Define explicit foreground, read-only foreground recovery, event, and retained
+  action operation contracts. Foreground recovery finds an existing action when
+  its preparation response and ID are lost; it creates no action or binding and
+  cannot dispatch. Invalid context must not fall back to another mode. Metadata
+  cannot classify an omitted event reference or authenticate execution type.
 - Subscription removal stops fresh processing. An already-dispatched action's
   outcome remains inspectable through retained action authority without an active
   callback; inspection cannot restore consent or trigger another effect.

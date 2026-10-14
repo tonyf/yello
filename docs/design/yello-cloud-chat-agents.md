@@ -220,13 +220,21 @@ every call. A read alone does not authorize a reply or unrelated profile action.
 A retained delivery must still resolve when all webhook responses were lost,
 subject to the same current authority and lifetime checks.
 
-Each agent operation has an explicit foreground, event, or action contract,
-expressed by a dedicated method or a strict context discriminator. Foreground
-operations resolve an established binding through conversation correlation.
-Event operations require an authorized delivery or server-owned processing
-reference. Action operations require their retained action reference. Missing,
-invalid, or conflicting context returns an explicit error; never fall back to
-another context mode or create a binding implicitly.
+Each agent operation has an explicit foreground, foreground recovery, event,
+or action contract, expressed by a dedicated method or a strict context
+discriminator. Foreground operations resolve an established binding through
+conversation correlation. Event operations require an authorized delivery or
+server-owned processing reference. Action dispatch and reconciliation require
+the retained action reference.
+
+An explicit read-only foreground recovery operation resolves the established
+chat binding and returns its current prepared/dispatched action and original
+receipt when the preparation response was lost and its ID is unavailable. It
+uses current inspection authority, creates no binding or action, and dispatches
+nothing. `inspect_send_action` must distinguish this mode from inspection by
+retained action ID. Missing, invalid, or conflicting context within the selected
+mode returns an explicit error; an invalid action reference must never fall back
+to foreground recovery or create a binding implicitly.
 
 This contract selects an application operation; it does not authenticate the
 host execution as foreground or event-triggered. `ensure_chat_agent` belongs to
@@ -280,7 +288,7 @@ typed tool machinery and pass the host probe.
 | `get_context` | Inspect the current chat agent, capability ceiling, visibility, privacy readiness, and delivery state. | Read-only. Missing setup or conversation identity returns an explicit error. |
 | Existing agent tools | Operate as the foreground chat agent, or the original agent of a server-owned event/action context, using existing sharing and capability checks. | Resolve and authorize context per operation; no actor override or global session alias. |
 | Proposed `prepare_send_message` | Reserve or recover a durable foreground send action before dispatch; return its request ID and bound destination/content identity. | Requires current send authority. Persist preparation without sending a message. Repeated preparation for the same action returns the same identity. |
-| Proposed `inspect_send_action` | Read a send action's status and original receipt by request ID, or recover the current foreground action from this chat's binding when its ID is unavailable. | Read-only, restricted to the resolved binding and current authority. Does not resend, replace a writer, or acknowledge native input. |
+| Proposed `inspect_send_action` | Explicit action-ID mode reads a retained action's status and receipt. Explicit foreground-recovery mode recovers the current action from the established chat binding when its preparation response and ID were lost. | Read-only, restricted to the resolved binding and current inspection authority. No implicit mode fallback, new action, resend, writer replacement, or native ACK. |
 | Proposed `read_message_event` | Accept an incoming delivery reference, resolve its original agent context, and retrieve the exact authorized message or bounded range. Return a server-owned context reference for processing. | Requires current connection and original agent chat-read authority. Enforce subscription, source, retention, and stream generation. Execution session correlation is not required and cannot select the actor. |
 | Proposed cloud processing receipt operations | Claim processing for an event or bounded batch, inspect existing outcomes, and record completion against its message and write receipts. | Separate from native ACKs and webhook delivery status. Revalidate the binding and relevant authority. |
 

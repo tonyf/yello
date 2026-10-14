@@ -1,9 +1,9 @@
 {
 	"purpose": "Private OpenAI event calls resolve original Yello binding through an authorized incoming delivery record.",
-	"captured_at": "2026-10-14T04:17:00Z",
+	"captured_at": "2026-10-14T04:25:00Z",
 	"provenance": "Bounded Railway source application receipts, independently retained from OpenAI-rendered tool output.",
 	"private_plugin_url": "https://chatgpt.com/plugins/plugin_asdk_app_6ac9739de4088191898dcd04538d7320",
-	"deployment_id": "4ba8a5b7-a4ab-4ced-ab23-a5a630843974",
+	"deployment_id": "29a74309-92b7-44e3-ae17-4d082bc5a5c2",
 	"approved_scopes": ["profile:read", "events:subscribe", "yello:events", "offline_access"],
 	"limitations": [
 		"The fixture uses one fixed profile; distinct per-chat actor dispatch and writes are not implemented.",
@@ -12,87 +12,208 @@
 	"cases": {
 		"a": {
 			"binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
-			"request_id": "82d58b4b-8160-4605-9266-61f29aec8fbd"
+			"request_id": "0a3df9d1-1805-4ae8-8d50-e0116fc6e832"
 		},
 		"b": {
 			"binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
-			"request_id": "9ccd28d6-8b5e-4975-bc52-4ea444ead661"
+			"request_id": "fc948bb6-b95c-4c2a-a3e1-02d5e0c6242d"
 		}
 	},
 	"source_receipts": [
 		{
-			"timestamp": "2026-10-14T04:03:06.990389872Z",
-			"deployed_commit": "64af221d2d98c94b67bce00865e2523e5e05fb08",
+			"timestamp": "2026-10-14T04:21:39.079069077Z",
+			"deployed_commit": "186e1225e4e2cb4ffa8628a56d1fafe9462aeb69",
 			"inspection": {
-				"binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
 				"type": "yello_host_probe_inspection",
-				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
-				"expected_binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
-				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
-				"session_digest": "f74ed5a6defeb6829eb51445f5215f54500c4d148b4c8833b16dae0f4baa7b66",
-				"matches_expected": true,
-				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
-				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59"
-			}
-		},
-		{
-			"timestamp": "2026-10-14T04:03:26.694366939Z",
-			"deployed_commit": "64af221d2d98c94b67bce00865e2523e5e05fb08",
-			"inspection": {
-				"matches_expected": false,
-				"event_context": {
-					"binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
-					"delivery_id": "963f7a2e-4044-4d80-adb2-7d8736256d5f",
-					"matches_expected": true,
-					"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
-					"session_digest": "46028c0b66c952a881560c29ab8f0ba96f8d6b6bb94be9a2f832f476f0d57b0c"
-				},
-				"binding_id": "d2b9ad20-3814-80b1-a411-75b2252282b9",
-				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
-				"expected_binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
-				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
-				"type": "yello_host_probe_inspection",
-				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
-				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
-				"session_digest": "0e5c3f477643da7c81023b5e7aafffe3be1e1b8fa2cece25f003b8030a02f325"
-			}
-		},
-		{
-			"timestamp": "2026-10-14T04:05:23.917415078Z",
-			"deployed_commit": "64af221d2d98c94b67bce00865e2523e5e05fb08",
-			"inspection": {
+				"binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
 				"session_digest": "46028c0b66c952a881560c29ab8f0ba96f8d6b6bb94be9a2f832f476f0d57b0c",
-				"type": "yello_host_probe_inspection",
-				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
-				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
-				"matches_expected": true,
 				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
 				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
-				"expected_binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
-				"binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79"
+				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+				"matches_expected": true,
+				"expected_binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79"
 			}
 		},
 		{
-			"timestamp": "2026-10-14T04:05:54.388009462Z",
-			"deployed_commit": "64af221d2d98c94b67bce00865e2523e5e05fb08",
+			"timestamp": "2026-10-14T04:22:09.251560819Z",
+			"deployed_commit": "186e1225e4e2cb4ffa8628a56d1fafe9462aeb69",
 			"inspection": {
-				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
-				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
-				"binding_id": "526bacba-71a9-8c4a-a46e-2693338fde0f",
 				"session_digest": "e74494ff73c335a080f70ea0890d2ab3b9b1ee359e8ac69cc200c782e6bbde00",
-				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
-				"expected_binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
-				"type": "yello_host_probe_inspection",
+				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+				"matches_expected": false,
+				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
 				"event_context": {
 					"binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
-					"delivery_id": "0af98e58-f1e2-456a-8db5-e2fad2b1bbe9",
+					"delivery_id": "29ba435f-bf6b-484c-b305-124e5ba118cd",
 					"matches_expected": true,
 					"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
 					"session_digest": "f74ed5a6defeb6829eb51445f5215f54500c4d148b4c8833b16dae0f4baa7b66"
 				},
-				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
-				"matches_expected": false
+				"expected_binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+				"type": "yello_host_probe_inspection",
+				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+				"binding_id": "526bacba-71a9-8c4a-a46e-2693338fde0f"
 			}
+		},
+		{
+			"timestamp": "2026-10-14T04:22:49.408628375Z",
+			"deployed_commit": "186e1225e4e2cb4ffa8628a56d1fafe9462aeb69",
+			"inspection": {
+				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+				"session_digest": "f74ed5a6defeb6829eb51445f5215f54500c4d148b4c8833b16dae0f4baa7b66",
+				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+				"expected_binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+				"matches_expected": true,
+				"type": "yello_host_probe_inspection",
+				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+				"binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9"
+			}
+		},
+		{
+			"timestamp": "2026-10-14T04:23:29.628124555Z",
+			"deployed_commit": "186e1225e4e2cb4ffa8628a56d1fafe9462aeb69",
+			"inspection": {
+				"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+				"expected_binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
+				"session_digest": "0e5c3f477643da7c81023b5e7aafffe3be1e1b8fa2cece25f003b8030a02f325",
+				"type": "yello_host_probe_inspection",
+				"binding_id": "d2b9ad20-3814-80b1-a411-75b2252282b9",
+				"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+				"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+				"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+				"matches_expected": false,
+				"event_context": {
+					"binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
+					"delivery_id": "04712769-433a-4a0e-bc2a-20e5c6509d7b",
+					"matches_expected": true,
+					"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+					"session_digest": "46028c0b66c952a881560c29ab8f0ba96f8d6b6bb94be9a2f832f476f0d57b0c"
+				}
+			}
+		}
+	],
+	"historical_runs": [
+		{
+			"deployment_id": "4ba8a5b7-a4ab-4ced-ab23-a5a630843974",
+			"cases": {
+				"a": {
+					"binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
+					"request_id": "82d58b4b-8160-4605-9266-61f29aec8fbd"
+				},
+				"b": {
+					"binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+					"request_id": "9ccd28d6-8b5e-4975-bc52-4ea444ead661"
+				}
+			},
+			"source_receipts": [
+				{
+					"timestamp": "2026-10-14T04:03:06.990389872Z",
+					"deployed_commit": "64af221d2d98c94b67bce00865e2523e5e05fb08",
+					"inspection": {
+						"binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+						"type": "yello_host_probe_inspection",
+						"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+						"expected_binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+						"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+						"session_digest": "f74ed5a6defeb6829eb51445f5215f54500c4d148b4c8833b16dae0f4baa7b66",
+						"matches_expected": true,
+						"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+						"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59"
+					}
+				},
+				{
+					"timestamp": "2026-10-14T04:03:26.694366939Z",
+					"deployed_commit": "64af221d2d98c94b67bce00865e2523e5e05fb08",
+					"inspection": {
+						"matches_expected": false,
+						"event_context": {
+							"binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
+							"delivery_id": "963f7a2e-4044-4d80-adb2-7d8736256d5f",
+							"matches_expected": true,
+							"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+							"session_digest": "46028c0b66c952a881560c29ab8f0ba96f8d6b6bb94be9a2f832f476f0d57b0c"
+						},
+						"binding_id": "d2b9ad20-3814-80b1-a411-75b2252282b9",
+						"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+						"expected_binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
+						"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+						"type": "yello_host_probe_inspection",
+						"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+						"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+						"session_digest": "0e5c3f477643da7c81023b5e7aafffe3be1e1b8fa2cece25f003b8030a02f325"
+					}
+				},
+				{
+					"timestamp": "2026-10-14T04:05:23.917415078Z",
+					"deployed_commit": "64af221d2d98c94b67bce00865e2523e5e05fb08",
+					"inspection": {
+						"session_digest": "46028c0b66c952a881560c29ab8f0ba96f8d6b6bb94be9a2f832f476f0d57b0c",
+						"type": "yello_host_probe_inspection",
+						"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+						"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+						"matches_expected": true,
+						"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+						"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+						"expected_binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79",
+						"binding_id": "a1fa5d72-a843-8f87-aab6-0145ed5f3e79"
+					}
+				},
+				{
+					"timestamp": "2026-10-14T04:05:54.388009462Z",
+					"deployed_commit": "64af221d2d98c94b67bce00865e2523e5e05fb08",
+					"inspection": {
+						"namespace": "98347fcf6f1a1868b474f95e29fbbadbaa78e416cc1539b00af31d07ad1aef59",
+						"subject_digest": "51113a294e56abb8c10bd42170040538950cfaa725b407458b4fd07687e07bed",
+						"binding_id": "526bacba-71a9-8c4a-a46e-2693338fde0f",
+						"session_digest": "e74494ff73c335a080f70ea0890d2ab3b9b1ee359e8ac69cc200c782e6bbde00",
+						"organization_digest": "61f97d9661ecb721278dd365f44c19b8851cffd9481555f651e77d4f2d6c15c3",
+						"expected_binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+						"type": "yello_host_probe_inspection",
+						"event_context": {
+							"binding_id": "fd16d1b4-9226-81f5-a565-4baccc61bbf9",
+							"delivery_id": "0af98e58-f1e2-456a-8db5-e2fad2b1bbe9",
+							"matches_expected": true,
+							"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+							"session_digest": "f74ed5a6defeb6829eb51445f5215f54500c4d148b4c8833b16dae0f4baa7b66"
+						},
+						"probe_agent_id": "baf22a4b-a508-4cd1-b0f2-ba569284d3a0",
+						"matches_expected": false
+					}
+				}
+			]
+		}
+	],
+	"deployed_commit": "186e1225e4e2cb4ffa8628a56d1fafe9462aeb69",
+	"deployment_created_at": "2026-10-14T04:17:41.289Z",
+	"artifact_manifest_sha256": "17e617ca9440325d3216ae8772016c9863f53ef6fa0d266cbc6d00e02eca3b32",
+	"https_checks": [
+		{
+			"path": "/api/ready",
+			"status": 200,
+			"content_type": "application/json"
+		},
+		{
+			"path": "/.well-known/oauth-protected-resource/mcp",
+			"status": 200,
+			"content_type": "application/json"
+		},
+		{
+			"path": "/.well-known/oauth-authorization-server/api/auth",
+			"status": 200,
+			"content_type": "application/json"
+		},
+		{
+			"path": "/api/auth/jwks",
+			"status": 200,
+			"content_type": "application/json"
+		},
+		{
+			"path": "/mcp",
+			"status": 401,
+			"content_type": "application/json"
 		}
 	]
 }

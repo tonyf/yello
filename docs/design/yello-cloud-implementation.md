@@ -1,22 +1,67 @@
 # Yello Cloud implementation record
 
-Updated: 2026-10-14 03:49 UTC.
+Updated: 2026-10-14 04:25 UTC.
 
-## Follow-up: resolve the original binding through event context
+## Follow-up: original binding recovered through event context
 
-The owner requested a supported mapping on October 13. Current official MCP
-Events documentation supports event record IDs plus an authenticated read tool.
-The isolated probe now accepts the incoming delivery ID and resolves its original
-binding from authorized stored callback/subscription/delivery records. It does
-not alias execution sessions or treat correlation as authority. The design and
+The owner requested a supported mapping on October 13. Official MCP Events
+supports application record IDs plus an authenticated read tool. The isolated
+probe accepts the actual incoming delivery ID and resolves its original binding
+from authorized stored callback/subscription/delivery records. It never aliases
+an execution session or selects an actor from an expected ID. The design and
 limits are in [yello-cloud-event-context.md](yello-cloud-event-context.md).
 
-Native PostgreSQL validation passes all 58 hosted event cases and 48 hosted tools
-cases, with two unrelated tools skips. Server type checking, touched-file lint,
-formatting, and GPT-6.1 Sol adversarial review pass. Real OpenAI validation of this
-new data flow is pending. The full per-chat feature remains unbuilt and gated.
+On deployed `64af221d2d98c94b67bce00865e2523e5e05fb08`, the existing private
+connection was rescanned and both original monitors were updated to pass the
+actual incoming delivery reference. Their filters and destination settings were
+preserved; no scopes were added. A's advanced task setting reports “Same chat for
+every run.” Both real event-triggered inspections recovered the correct original
+binding while preserving the execution-session mismatch. Independent source
+receipts confirm A at `2026-10-14T04:03:26.694366939Z` and B at
+`2026-10-14T04:05:54.388009462Z`. Both foreground calls still match their original
+binding. The sanitized records and provenance are in
+[yello-cloud-event-context-probe.json](yello-cloud-event-context-probe.json).
 
-## Current compatibility finding
+GitHub review identified a valid recovery gap in the prototype: exhausted lost
+HTTP responses may leave a failed outbox after the host received the event. The
+correction `186e1225e4e2cb4ffa8628a56d1fafe9462aeb69` removes transport status as a
+context-read condition while retaining current grant, ownership, scope,
+subscription lifetime, committed source and retention checks. A native test
+sends six signed copies with all responses lost, observes the terminal failed
+outbox, then resolves the actual received reference under different execution
+metadata. All 59 native PostgreSQL event cases pass; the earlier 48 hosted tool
+cases pass with two unrelated skips. Server type checking, touched-file lint and
+formatting pass. Independent GPT-6.1 Sol adversarial review passed the affected
+tests and cleared the correction. The GitHub finding was answered and resolved;
+fresh GitHub review reports no major issues on that commit and all five checks
+pass. The independent documentation review also cleared the explicit operation
+and retained-action recovery contracts after its two clarifications were applied.
+
+Railway deployment `29a74309-92b7-44e3-ae17-4d082bc5a5c2`, created at
+`2026-10-14T04:17:41.289Z`, is successful with corrected commit `186e1225`.
+The exact tracked-file artifact manifest SHA-256 is
+`17e617ca9440325d3216ae8772016c9863f53ef6fa0d266cbc6d00e02eca3b32`.
+Fresh HTTPS readiness, resource metadata, issuer discovery and JWKS return 200;
+unauthenticated MCP returns the expected 401 JSON challenge. Both real OpenAI
+monitors then recovered their original bindings on the corrected code. B's
+independent source receipt is `2026-10-14T04:22:09.251560819Z`, and A's is
+`2026-10-14T04:23:29.628124555Z`. The evidence file retains both revisions with
+separate provenance; the table below records the corrected deployment.
+
+| Event context result | Chat A | Chat B |
+| --- | --- | --- |
+| Incoming delivery | `04712769-433a-4a0e-bc2a-20e5c6509d7b` | `29ba435f-bf6b-484c-b305-124e5ba118cd` |
+| Recovered original binding | `a1fa5d72-a843-8f87-aab6-0145ed5f3e79` | `fd16d1b4-9226-81f5-a565-4baccc61bbf9` |
+| Context `matches_expected` | `true` | `true` |
+| Execution `matches_expected` | `false` | `false` |
+
+The record-based mapping has real host evidence. The full per-chat feature stays
+unbuilt and gated: this probe uses one fixed fixture actor, so distinct runtime
+dispatch, message intake, recoverable writes, consent/management UI and the full
+refresh/reconnect/fork/lifecycle matrix still need implementation and acceptance.
+No production deployment or release was performed by this follow-up.
+
+## Earlier session-correlation finding (2026-10-10)
 
 The private OpenAI connection completed real OAuth, discovered the probe tools
 and event, and created two independently filtered event monitors. Repeated
@@ -48,22 +93,15 @@ for A and `4c2b7349-35f1-47f4-bdd9-22ade5782fcc` for B. Those delivery IDs remai
 host-rendered evidence, distinct from the independently retained tool inspections.
 A read-only host task lookup reports the original A conversation ID and
 `timing_mode: condition_watch`; it exposes no destination-mode field. The intended
-in-chat configuration and supported event-run-to-origin mapping remain unresolved.
+in-chat configuration and event-run-to-origin mapping were unresolved at that
+checkpoint. The follow-up above verifies the task mode and a record-based mapping.
 
-The full feature remains gated. The spec requires a supported mechanism to map
-event-triggered tool calls to the original chat's existing agent. Do not provision
-an agent for an event-run session or introduce a shared-agent, transport-ID,
-callback-URL, or model-selected identity fallback. Per-chat provisioning,
-message intake, recoverable send actions, and their management UI remain unbuilt.
-OpenAI's [metadata reference](https://developers.openai.com/plugins/reference)
-and [MCP Events guide](https://developers.openai.com/plugins/build/mcp-events)
-do not describe an event-run-to-origin identity link. General
-[task documentation](https://learn.chatgpt.com/docs/automations) distinguishes
-standalone tasks from tasks returning to an existing chat. The tested-path session
-mismatch does not establish general host incompatibility; verify that destination
-and obtain a supported binding contract before implementing the full feature.
+These earlier receipts establish why event execution metadata cannot select the
+foreground agent. The follow-up preserves this observation and resolves context
+through the delivery record instead. It does not claim the host authenticates
+the invoking chat or that callback receipt establishes message processing.
 
-## Latest deployment and verification
+## Earlier deployment and verification (2026-10-10)
 
 - Private [Yello Chat Routing Probe](https://chatgpt.com/plugins/plugin_asdk_app_6ac9739de4088191898dcd04538d7320)
   was created through OpenAI's documented custom-MCP workflow. Owner-approved
@@ -146,8 +184,9 @@ submission and publication remain outside this task.
 5. Complete adversarial and GitHub review, prepare rollback, obtain release
    authorization, and verify the authorized rollout.
 
-The host probe has partial acceptance and an unresolved identity finding. The
-full feature gate and feature acceptance have not passed.
+The host probe now has stable foreground and event-record mapping evidence.
+Refresh/reconnect/fork qualification and full feature acceptance have not passed.
+The fixed probe actor must not be mistaken for implemented per-chat dispatch.
 
 ## Live probe (2026-10-09 22:57 UTC)
 

@@ -1,6 +1,6 @@
 # Resolve Yello Cloud event context
 
-Updated: 2026-10-14 04:17 UTC. Both private OpenAI event runs recovered their original bindings.
+Updated: 2026-10-14 04:25 UTC. Both private OpenAI event runs recovered their original bindings.
 
 ## Supported data flow
 
@@ -43,6 +43,12 @@ only a comparison; it cannot select the agent.
 - Bind later processing and send actions to the original event context. Revalidate
   their current runtime authority and durable action receipts on every call.
   Context retrieval alone does not approve a message or unrelated profile write.
+- Define explicit foreground, event, and retained action operation contracts.
+  Missing context must not fall back to another mode. Metadata cannot reliably
+  classify an omitted event reference or authenticate the execution type.
+- Subscription removal stops fresh processing. An already-dispatched action's
+  outcome remains inspectable through retained action authority without an active
+  callback; inspection cannot restore consent or trigger another effect.
 - A callback can already have reached the host before its HTTP response commits,
   or after every response is lost and retries terminate as `failed`. Transport
   state cannot disprove host receipt. Current authority and retained delivery
@@ -76,9 +82,14 @@ session bindings remained different. The task UI for A reports “Same chat for
 every run.” The sanitized evidence is in
 [yello-cloud-event-context-probe.json](yello-cloud-event-context-probe.json).
 
-The correction preserving context after exhausted lost-response retries passes
-native PostgreSQL and adversarial review; its isolated deployment is being
-followed separately in the implementation record. This fixture still uses one
-fixed actor. Distinct profile/runtime dispatch, message writes, refresh/reconnect,
-forks, and lifecycle behavior need later acceptance. The result qualifies the
-record-based mapping, not the entire per-chat feature.
+Corrected commit `186e1225` is deployed to the isolated probe, passes all five
+GitHub checks, and received a fresh GitHub review with no major issues. Both real
+OpenAI event runs on that revision also recover their original bindings; their
+independent source receipts and deployment/discovery provenance are retained in
+the evidence file. The lost-response correction passes native PostgreSQL and
+independent adversarial review.
+
+This fixture still uses one fixed actor. Distinct profile/runtime dispatch,
+message writes, refresh/reconnect, forks, and lifecycle behavior need later
+acceptance. The result qualifies the record-based mapping, not the entire
+per-chat feature. Only the isolated probe was deployed.

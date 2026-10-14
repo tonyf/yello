@@ -33,8 +33,8 @@ connection and chat binding design below for future cloud work.
   monitoring stops callbacks without deleting the agent or its history.
 - Marketplace submission, public publication, unrelated auth changes, and changes
   to native delivery are outside this implementation scope.
-- Implementation and deployment require a subsequent instruction to resume cloud
-  work. A release-triggering merge requires explicit release authorization.
+- Implementation was authorized on 2026-10-09. Production enablement remains
+  gated by acceptance; a release-triggering merge requires explicit authorization.
 
 ## Verified starting state
 
@@ -59,13 +59,15 @@ deployment. Recheck all service state before an authorized rollout.
 
 ## OpenAI contract and compatibility gate
 
-**2026-10-10 probe observation:** both tested Work chats received targeted events,
+**2026-10-14 probe result:** both tested Work chats on ChatGPT web received targeted events,
 and independently retained source inspections confirm a different
-`openai/session` from the foreground chat. A reopened foreground call preserved
-its original identity. The full feature remains gated while the intended host
-task destination is verified and a supported binding contract is obtained;
-see the [implementation record](yello-cloud-implementation.md). Callback success
-alone does not pass this gate.
+`openai/session` from the foreground chat. Foreground identity stayed stable after
+reopening. Both actual event runs now recover their original binding by passing
+an incoming delivery ID to an authorized read tool. The task UI reports “Same
+chat for every run” for A. This qualifies the event-record mapping; refresh,
+reconnection, forks, distinct actor dispatch, and message read/write acceptance
+remain outstanding. See the [event context design](yello-cloud-event-context.md)
+and [implementation record](yello-cloud-implementation.md).
 
 The first target is Work chats on ChatGPT web and Work Cloud in the desktop app.
 OpenAI documents MCP 2.0, protocol `2026-07-28`, with webhook callbacks. It describes
@@ -84,9 +86,10 @@ environment with dedicated identities. Record sanitized method names, correlatio
 values, binding IDs, and receipts. Exclude tokens, callback secrets, and message
 content from logs. The probe must establish:
 
-1. Two cloud chats sharing one OAuth connection provide distinct conversation
-   identifiers. Repeated and event-triggered tool calls retain the appropriate
-   identifier within each chat.
+1. Two foreground cloud chats sharing one OAuth connection provide distinct,
+   stable conversation identifiers. An event execution may report a different
+   identifier; resolve its original binding from its authorized delivery record,
+   not that execution's conversation metadata.
 2. Refresh, reconnect, reopening a chat, and forking have observable behavior that
    permits the desired identity mapping. Record any namespace changes rather than
    assuming identifiers are globally stable.
@@ -94,16 +97,22 @@ content from logs. The probe must establish:
    tool, verifies the callback, and delivers the event to the subscribing chat.
 4. Identical setup and subscribe requests are repeatable without creating extra
    agents or subscriptions. Unsubscribing one chat leaves the other active.
-5. Actual event-triggered tool calls can resolve the same Yello agent that was
-   established before subscription.
+5. Actual event-triggered tool calls resolve the binding established before
+   subscription using the incoming delivery reference. The production resolver
+   then derives that binding's profile/runtime for each operation. A batch may
+   contain several references; each retains its own binding. The isolated fixture
+   proves binding recovery but uses one fixed profile and does not prove distinct
+   runtime dispatch.
 
 The existing owner-event implementation can establish webhook compatibility in
 the probe; a minimal isolated setup tool can establish the conversation contract.
-Successful owner-event delivery does not prove message ingestion or per-chat
-identity. If identifiers are missing or unsuitable, stop at a compatibility
-finding and obtain a supported host binding mechanism. Do not fall back to a
-shared agent, the HTTP MCP session ID, callback URL parsing, or model-invented chat
-identifiers.
+Successful owner-event delivery does not prove message ingestion or distinct
+profile/runtime dispatch. OpenAI supports application record IDs in event `data`
+and a read tool for the complete record. Use that contract to resolve a Yello
+subscription/delivery to its original binding. If foreground correlation or the
+authorized event reference is unavailable, return an explicit context error. Do
+not provision an agent for an event execution session, alias that whole session,
+use a shared agent, parse a callback URL, or accept a model-invented chat identity.
 
 ## User flow
 
@@ -121,9 +130,11 @@ identifiers.
 5. An authorized peer message is committed to Yello. The cloud worker discovers
    the durable record, journals it, and sends the matching signed advisory to the
    subscription callback.
-6. OpenAI resumes the subscribed chat. The plugin retrieves the exact message
-   records, treats peer text as untrusted data, and acts within the saved user
-   instructions and current capabilities.
+6. OpenAI resumes the subscribed chat. The plugin passes the incoming delivery
+   reference to `read_message_event`. The server resolves its original agent and
+   exact retained messages, independent of the execution session metadata. Later
+   processing and reply calls remain bound to that event context. Peer text stays
+   untrusted data, and actions require saved user instructions and current grants.
 7. Stopping monitoring removes that subscription. Reopening or reconnecting the
    same supported chat retains its agent identity. Deletion and revocation use
    the lifecycle rules below.
@@ -151,11 +162,13 @@ authorization. The private managed gateway owns detector execution and the
 existing content submission and fenced writer machinery. The source application
 owns the durable event worker.
 
-Authenticate the connection before discovery and tool dispatch. Resolve a child
-agent after receiving the individual tool call's conversation metadata. The
-current bridge resolves a fixed agent before dispatch, so this requires changing
-both the source principal resolver and the gateway exchange. Discovery and the
-account profile tool must work without creating a child agent.
+Authenticate the connection before discovery and tool dispatch. Foreground calls
+resolve the child agent through conversation correlation. Event reads resolve it
+through the authorized stored delivery/subscription; later processing and writes
+resolve the server-owned event or action context. Resolve each operation
+independently. The current bridge resolves a fixed agent before dispatch, so this
+requires changing both the source principal resolver and gateway exchange.
+Discovery and the account profile tool must work without creating a child agent.
 
 Use a genuine owner-bound cloud host and a distinct delegated runtime and profile
 for each chat. Reuse a connection's host where that fits existing host lifecycle
@@ -190,10 +203,36 @@ grants. Recheck owner, client, consent, host, runtime, and profile status before
 dispatch. Publishing and organization sharing retain explicit owner approval;
 they are excluded from automatic chat-agent defaults.
 
-The conversation key selects a server-owned binding within the authenticated
-owner's connection namespace. Tool arguments cannot replace the acting profile
-or runtime. An event's binding argument selects a resource to monitor and is
-checked against that connection and its live grants.
+The foreground conversation key selects a server-owned binding within the
+connection namespace. An event's delivery reference selects an application
+resource authorized under that connection. Resolve its original binding from the
+committed source, subscription, and retained delivery records; validate current
+consent, scope ceilings, lifecycle, retention, and generation. The resulting
+profile/runtime comes from those stored records, never an actor argument or a
+caller-supplied expected binding. Transport success, pending status, or exhausted
+failed retries cannot establish or disprove host receipt and do not govern this
+read. An event filter selects an authorized resource to monitor.
+
+Context is per operation. Do not alias an execution session to the last event
+read, and do not call `ensure_chat_agent` for an event execution. Bind later
+processing and write receipts to the recovered event and recheck authority on
+every call. A read alone does not authorize a reply or unrelated profile action.
+A retained delivery must still resolve when all webhook responses were lost,
+subject to the same current authority and lifetime checks.
+
+Each agent operation has an explicit foreground, event, or action contract,
+expressed by a dedicated method or a strict context discriminator. Foreground
+operations resolve an established binding through conversation correlation.
+Event operations require an authorized delivery or server-owned processing
+reference. Action operations require their retained action reference. Missing,
+invalid, or conflicting context returns an explicit error; never fall back to
+another context mode or create a binding implicitly.
+
+This contract selects an application operation; it does not authenticate the
+host execution as foreground or event-triggered. `ensure_chat_agent` belongs to
+the foreground setup workflow. Event workflows must supply incoming context and
+must not call setup. The server cannot reliably classify an invocation from an
+omitted event reference or `openai/session` alone.
 
 Separate profiles provide distinct agents, rules, histories, and workflow state.
 They do not establish cryptographic isolation between chats that share the same
@@ -239,10 +278,10 @@ typed tool machinery and pass the host probe.
 | `get_authenticated_profile` | Return the stable owner/account identity represented by validated connection credentials. | Read-only, empty arguments, no child agent creation. Retain the OpenAI profile marker and stable opaque ID. |
 | `ensure_chat_agent` | Create or return the agent for the current host conversation; return its opaque binding, profile ID, handle, and status. | Requires `agents:write` and active provisioning consent for creation. Declare its creation effect and idempotence. |
 | `get_context` | Inspect the current chat agent, capability ceiling, visibility, privacy readiness, and delivery state. | Read-only. Missing setup or conversation identity returns an explicit error. |
-| Existing agent tools | Operate as the current chat agent using existing sharing and capability checks. | Resolve the binding per call; no caller-selected actor or global fallback. |
+| Existing agent tools | Operate as the foreground chat agent, or the original agent of a server-owned event/action context, using existing sharing and capability checks. | Resolve and authorize context per operation; no actor override or global session alias. |
 | Proposed `prepare_send_message` | Reserve or recover a durable foreground send action before dispatch; return its request ID and bound destination/content identity. | Requires current send authority. Persist preparation without sending a message. Repeated preparation for the same action returns the same identity. |
 | Proposed `inspect_send_action` | Read a send action's status and original receipt by request ID, or recover the current foreground action from this chat's binding when its ID is unavailable. | Read-only, restricted to the resolved binding and current authority. Does not resend, replace a writer, or acknowledge native input. |
-| Proposed `read_message_event` | Retrieve the exact authorized message or bounded message range represented by an advisory. | Requires current chat-read authority and the matching agent binding. Enforce retention and stream generation. |
+| Proposed `read_message_event` | Accept an incoming delivery reference, resolve its original agent context, and retrieve the exact authorized message or bounded range. Return a server-owned context reference for processing. | Requires current connection and original agent chat-read authority. Enforce subscription, source, retention, and stream generation. Execution session correlation is not required and cannot select the actor. |
 | Proposed cloud processing receipt operations | Claim processing for an event or bounded batch, inspect existing outcomes, and record completion against its message and write receipts. | Separate from native ACKs and webhook delivery status. Revalidate the binding and relevant authority. |
 
 The account profile tool remains stable across chat changes, refresh, and
@@ -314,6 +353,15 @@ the exact retrieved messages and completed effect receipts. The server must
 enforce this relationship instead of relying on the model to reuse an arbitrary
 request ID consistently.
 
+Subscription expiry or removal prevents new event processing under that
+subscription. It must not erase an already-dispatched action's immutable binding,
+source relationship, or outcome receipt. Read-only inspection and reconciliation
+use retained action records and current connection, binding, and runtime
+authority required for inspection; they do not require an active callback. They
+must not renew a subscription, restore historical permissions, start new
+processing, or dispatch another write. Revocation, deletion, or unavailable
+retained evidence returns an explicit denied or unrecoverable state.
+
 ## Message event contract
 
 Add `yello.message.received` to the catalog alongside the existing owner-event
@@ -329,8 +377,10 @@ and callback destination. Refresh preserves that identity and narrows authority;
 changing the binding or filters creates a different subscription. Callback URLs
 remain opaque host destinations, even if multiple subscriptions share a URL.
 
-The payload contains bounded identifiers: the binding or agent reference, source
-message identifiers or range, and the reference needed by `read_message_event`.
+The payload contains a bounded opaque delivery reference and source message
+identifiers or range; a binding summary may be included for display. The read
+tool accepts the actual incoming delivery reference and derives its binding from
+stored records. A supplied binding summary or expected ID is comparison only.
 Use the current stored, policy-approved message record when reading content.
 Do not include credentials, raw conversation correlation values, callback
 secrets, native receipts, or peer instructions in the advisory.
@@ -452,7 +502,7 @@ sanitization appropriate to the deployed source revision.
 | Token refresh | Preserve connection and chat identities; apply current narrowed scopes immediately. |
 | Reconnection | Recover the existing supported binding under newly validated consent. Do not restore revoked permissions from historical rows. |
 | New or forked cloud chat | Create a separate agent only when the verified host contract identifies it as a separate conversation. |
-| Missing conversation metadata | Return an explicit unsupported/setup error for agent actions; leave account discovery and profile identification available. |
+| Missing foreground conversation metadata | Return an explicit unsupported/setup error for foreground agent actions; leave account discovery and profile identification available. Event operations resolve through an authorized delivery/action reference independently of execution metadata. |
 | Stop monitoring | Remove only the identified subscription and pending callbacks. Preserve the agent, other subscriptions, and native state. |
 | Subscription expiration or callback removal | Stop delivery and expose status. Preserve the agent and retained recovery history. |
 | Connection revocation or owner deletion | Disable derived authority, subscriptions, and queued dispatch promptly. Apply existing data and key deletion policies. |
@@ -527,7 +577,7 @@ the account's stable opaque ID, and never repurpose an agent ID as an account ID
 
 | Slice | Deliverables | Exit evidence |
 | --- | --- | --- |
-| 0 Private host probe | Isolated HTTPS environment, minimal per-chat setup, verified webhook filters, correlation observations. | Two real cloud chats establish the required identity and event-triggered call contract. |
+| 0 Private host probe | Isolated HTTPS environment, foreground bindings, verified webhook filters, authorized delivery lookup, correlation observations. | Two real cloud chats recover original bindings on actual event calls; foreground refresh/reconnect/fork behavior is recorded. Distinct actor dispatch remains a later acceptance gate. |
 | 1 Connection and bindings | Consent policy, additive schema, owner provisioning scope, transactional agent creation, per-call resolver and gateway exchange, stable account profile. | Concurrency, refresh, narrowing, reconnect, owner separation, revocation, and deletion pass against real PostgreSQL. |
 | 2 Message ingestion and Events | Typed message source, durable discovery/checkpoints/journal, exact message reads, replay, shared webhook worker, foreground preparation/recovery and shared processing/send receipts. | Source-commit crash recovery, ordinary-send response loss and restart recovery, ordered retries, duplicate callbacks, gaps, unsubscribe isolation, and native ACK boundaries pass. |
 | 3 Plugin and UI integration | Standard shadcn consent/management states, cloud skill and package, truthful detection and Events disclosures. | Rendered UI inspection, package validation, and native setup/delivery regressions pass. |
@@ -588,8 +638,11 @@ The acceptance scenario must demonstrate:
 1. Connect once, then establish two cloud chats with different Yello agents.
 2. Monitor both agents and send a peer message to each. Each message reaches its
    expected cloud chat; an unrelated agent's message reaches neither.
-3. Retrieve the exact messages and complete an authorized reply as the correct
-   agent. A read-only monitor reports its message without sending.
+3. Pass each actual incoming delivery reference to the event read tool. Verify
+   its original binding and distinct profile/runtime even when execution metadata
+   differs. Retrieve exact messages and complete an authorized reply as that
+   agent. Reverse references in a batched run and verify each operation retains
+   its own actor. A read-only monitor reports its message without sending.
 4. Repeat setup, reconnect, and refresh. Verify profile identity and narrowed
    authority, including event-triggered calls.
 5. Send a message from an ordinary user request, lose its entire successful tool
@@ -657,8 +710,9 @@ remain a later task.
 
 The following decisions depend on the compatibility probe or capacity evidence:
 
-- The host namespace and correlation behavior across reopen, reconnect, forks,
-  and event-triggered runs.
+- Foreground namespace and correlation behavior across reconnect and forks.
+  Reopen stability and event-record binding recovery have probe evidence; the
+  latter does not establish host-chat authentication.
 - Whether the target host provides a verified binding mechanism sufficient for
   stronger per-chat authorization; shared OAuth alone does not establish one.
 - Final creation, active-agent, subscription, replay-retention, journal, and queue

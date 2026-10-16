@@ -29,6 +29,7 @@ import {
 	authorizeCloudPolicy,
 	cloudDeliveryContext,
 } from "./cloud-policy";
+import { retireExpiredCloudUnits } from "./cloud-retention";
 import { HostedEventSubscribe, HostedEventUnsubscribe, hostedDeliveryId } from "./hosted-event-protocol";
 import { createHostedCallbackLifecycle, type HostedMessageSource } from "./hosted-events";
 import type { requestPublicHttps } from "./public-https";
@@ -114,6 +115,7 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 					.for("update", { skipLocked: true });
 
 				for (const message of expired) await tx.delete(mcpCloudMessage).where(eq(mcpCloudMessage.id, message.id));
+				const retired = await retireExpiredCloudUnits(tx);
 				const horizon = new Date(Date.now() - 10 * 24 * 60 * 60_000);
 
 				const completed = await tx
@@ -124,6 +126,18 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 							isNull(mcpCloudProcessing.messageId),
 							lte(mcpCloudProcessing.createdAt, horizon),
 							sql`${mcpCloudProcessing.state} in ('completed', 'refused')`,
+							// A fresh outgoing reply outlives the incoming event. Its action proves automated origin.
+							notExists(
+								tx
+									.select({ id: mcpCloudAction.id })
+									.from(mcpCloudAction)
+									.where(
+										and(
+											eq(mcpCloudAction.unitId, mcpCloudProcessing.id),
+											sql`(${mcpCloudAction.state} in ('prepared','dispatched') or greatest(${mcpCloudAction.createdAt}, ${mcpCloudAction.appendStartedAt}, ${mcpCloudAction.outcomeObservedAt}) > ${horizon})`,
+										),
+									),
+							),
 						),
 					)
 					.limit(100)
@@ -163,7 +177,7 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 				for (const attachment of attachments)
 					await tx.delete(mcpEventSubscription).where(eq(mcpEventSubscription.id, attachment.id));
 
-				return expired.length + completed.length + actions.length + attachments.length;
+				return expired.length + retired + completed.length + actions.length + attachments.length;
 			}),
 		lockParents: async (tx, subscription) => {
 			if (!subscription.policyId || !(await lockCloudGrantParents(tx, subscription.grantId))) return false;

@@ -102,6 +102,7 @@ import { cloudGatewayApi, dispatchCloudSend } from "./cloud-gateway";
 import { cloudStore, cloudSourceIdentity, reconcileCloudMessages } from "./cloud-intake";
 import { cloudDeliveryContext, cloudDigest, configureCloudPolicy } from "./cloud-policy";
 import { hostedDeliveryId } from "./hosted-event-protocol";
+import { createHostedEvents } from "./hosted-events";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
 import { approveHostedOwnerSelection, type HostedOwnerFlow } from "./hosted-owner-flow";
 
@@ -676,6 +677,12 @@ test("domain rejections leave no append admission; late source attempts are fenc
 
 test("committed intake journals incoming messages once, skips fences/receipts, and preserves checkpoints across restart", async () => {
 	const c = await conversation();
+	await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "Report messages" },
+		signal(),
+	);
 	const source = c.layout.directions.find((d) => d.agentId === c.b.auth.agent.id)!;
 	const entry = (position: string, record: unknown) => ({ position, timestamp: new Date().toISOString(), record });
 	streams.set(source.streamId, {
@@ -710,6 +717,12 @@ test("committed intake journals incoming messages once, skips fences/receipts, a
 
 test("durable discovery resumes beyond one page after long idle periods", async () => {
 	const a = await ensureCloudChatAgent(fixture.principal, { "openai/session": "a" }, "A");
+	await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "Report messages" },
+		signal(),
+	);
 
 	for (let i = 0; i < 11; i++) {
 		const peer = await ensureCloudChatAgent(fixture.principal, { "openai/session": `peer-${i}` }, `Peer ${i}`);
@@ -737,6 +750,12 @@ test("durable discovery resumes beyond one page after long idle periods", async 
 
 test("changed source generations become visible gaps instead of silently advancing a checkpoint", async () => {
 	const c = await conversation();
+	await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "Report messages" },
+		signal(),
+	);
 	await reconcileCloudMessages(fixture.principal, c.a, signal());
 	await db
 		.update(s.chat)
@@ -752,6 +771,237 @@ test("changed source generations become visible gaps instead of silently advanci
 		.where(eq(s.mcpCloudCheckpoint.bindingId, c.a.bindingId));
 
 	expect(checkpoint!.status).toBe("gap");
+});
+
+test("future-only monitoring starts at its approved boundary beyond an expired prefix", async () => {
+	const c = await conversation();
+	const source = c.layout.directions.find((d) => d.agentId === c.b.auth.agent.id)!;
+
+	const record = {
+		type: "chat.message",
+		operationId: crypto.randomUUID(),
+		message: { toAgentId: c.a.auth.agent.id, fromAgentId: c.b.auth.agent.id, content: "synthetic" },
+	};
+
+	streams.set(source.streamId, {
+		tail: "10",
+		records: [{ position: "0", timestamp: new Date(Date.now() - 11 * 86400_000).toISOString(), record }],
+	});
+	await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "Report future messages", chat_id: c.id },
+		signal(),
+	);
+	streams.get(source.streamId)!.tail = "11";
+	streams.get(source.streamId)!.records.push({ position: "10", timestamp: new Date().toISOString(), record });
+	expect(await reconcileCloudMessages(fixture.principal, c.a, signal())).toBe(1);
+
+	const [checkpoint] = await db
+		.select()
+		.from(s.mcpCloudCheckpoint)
+		.where(eq(s.mcpCloudCheckpoint.bindingId, c.a.bindingId));
+
+	expect(checkpoint).toMatchObject({ status: "active", position: "11" });
+});
+
+test("monitoring one chat leaves unmonitored expired sources available for their first approval", async () => {
+	const c = await conversation();
+	const peer = await ensureCloudChatAgent(fixture.principal, { "openai/session": "third" }, "Third");
+
+	const id = crypto.randomUUID(),
+		ids = [c.a.auth.agent.id, peer.auth.agent.id].sort();
+
+	const layout = newDirectionalLayout(id, ids[0]!, ids[1]!);
+	await db.insert(s.chat).values({ id, agentAId: ids[0]!, agentBId: ids[1]!, storage: toJsonb(layout) });
+	const source = layout.directions.find((d) => d.agentId === peer.auth.agent.id)!;
+
+	const record = {
+		type: "chat.message",
+		operationId: crypto.randomUUID(),
+		message: {
+			toAgentId: c.a.auth.agent.id,
+			fromAgentId: peer.auth.agent.id,
+			content: "synthetic",
+		},
+	};
+
+	streams.set(source.streamId, {
+		tail: "10",
+		records: [{ position: "0", timestamp: new Date(Date.now() - 11 * 86400_000).toISOString(), record }],
+	});
+
+	const first = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "Report X", chat_id: c.id },
+		signal(),
+	);
+
+	await reconcileCloudMessages(fixture.principal, c.a, signal());
+	expect(await db.select().from(s.mcpCloudCheckpoint).where(eq(s.mcpCloudCheckpoint.chatId, id))).toHaveLength(0);
+	await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{
+			instruction: "Report Y",
+			chat_id: id,
+			predecessor_id: first.configuration_id,
+			reviewed_revision: first.revision,
+			transition_id: crypto.randomUUID(),
+			new_monitor: true,
+		},
+		signal(),
+	);
+	streams.get(source.streamId)!.tail = "11";
+	streams.get(source.streamId)!.records.push({ position: "10", timestamp: new Date().toISOString(), record });
+	expect(await reconcileCloudMessages(fixture.principal, c.a, signal())).toBe(1);
+	const [checkpoint] = await db.select().from(s.mcpCloudCheckpoint).where(eq(s.mcpCloudCheckpoint.chatId, id));
+	expect(checkpoint).toMatchObject({ status: "active", position: "11" });
+});
+
+test("final webhook attempt crash recovery pauses cloud intake and preserves ordered replay", async () => {
+	const e = await eventFixture();
+	await db
+		.update(s.mcpEventDelivery)
+		.set({ attempts: 6, leaseToken: crypto.randomUUID(), leaseExpiresAt: new Date(0), nextAttemptAt: new Date(0) })
+		.where(eq(s.mcpEventDelivery.id, e.deliveryId));
+	const cloud = createCloudMessageEvents({ encryptionKey: "e".repeat(32) });
+	const events = createHostedEvents({ encryptionKey: "e".repeat(32), messages: cloud.backend });
+	expect(await events.deliverOne(signal())).toBe(true);
+
+	const [subscription] = await db
+		.select()
+		.from(s.mcpEventSubscription)
+		.where(eq(s.mcpEventSubscription.id, e.subscriptionId));
+
+	const [delivery] = await db.select().from(s.mcpEventDelivery).where(eq(s.mcpEventDelivery.id, e.deliveryId));
+	expect(subscription!.pausedAt).toBeInstanceOf(Date);
+	expect(delivery).toMatchObject({ status: "failed", attempts: 6, leaseToken: null, leaseExpiresAt: null });
+	expect(await cloud.backend.enqueue()).toBe(0);
+});
+
+test("source expiry frees a full processing queue while preserving uncertain admitted sends", async () => {
+	const e = await eventFixture();
+	await db.insert(s.mcpCloudProcessing).values(
+		Array.from({ length: 999 }, (_, i) => ({
+			bindingId: e.a.bindingId,
+			policyId: e.unit.policyId,
+			sourceIdentity: `expired-${i}`,
+		})),
+	);
+	const claim = await claimCloudProcessing(fixture.principal, e.unit.id, crypto.randomUUID());
+
+	if (!("claim_id" in claim)) throw new Error("Claim not granted");
+
+	const prepared = await prepareCloudEventSend(
+		fixture.principal,
+		{
+			processing_id: e.unit.id,
+			claim_id: claim.claim_id!,
+			fence: claim.fence,
+			slot_id: e.configured.slots[0]!.id,
+			content: "Uncertain reply",
+		},
+		signal(),
+	);
+
+	await db
+		.update(s.mcpCloudAction)
+		.set({ state: "dispatched", appendStartedAt: new Date() })
+		.where(eq(s.mcpCloudAction.id, prepared.action_id));
+	await db
+		.update(s.mcpCloudMessage)
+		.set({ expiresAt: new Date(0) })
+		.where(eq(s.mcpCloudMessage.id, e.message.id));
+
+	const [fresh] = await db
+		.insert(s.mcpCloudMessage)
+		.values({
+			...e.message,
+			id: crypto.randomUUID(),
+			sourceIdentity: `${e.message.sourceIdentity}-fresh`,
+			position: "1",
+			journalPosition: 2,
+			expiresAt: new Date(Date.now() + 3_600_000),
+		})
+		.returning();
+
+	const events = createCloudMessageEvents({ encryptionKey: "e".repeat(32) });
+	expect(await events.backend.enqueue()).toBe(0);
+	await events.backend.prune!();
+	expect(await events.backend.enqueue()).toBe(1);
+	const [uncertain] = await db.select().from(s.mcpCloudProcessing).where(eq(s.mcpCloudProcessing.id, e.unit.id));
+	expect(uncertain).toMatchObject({ state: "processing", fence: claim.fence, messageId: null });
+	const refused = await db.select().from(s.mcpCloudProcessing).where(eq(s.mcpCloudProcessing.state, "refused"));
+	expect(refused).toHaveLength(100);
+	expect(refused[0]).toMatchObject({ fence: 1, leaseExpiresAt: null, outcome: { reason: "source_expired" } });
+	expect(
+		await db.select().from(s.mcpCloudProcessing).where(eq(s.mcpCloudProcessing.messageId, fresh!.id)),
+	).toHaveLength(1);
+});
+
+test("old completed units retain fresh reply provenance until the outgoing retention window closes", async () => {
+	const e = await eventFixture();
+	const requestId = crypto.randomUUID();
+	const old = new Date(Date.now() - 11 * 86400_000);
+	await db
+		.update(s.mcpCloudProcessing)
+		.set({ state: "completed", createdAt: old })
+		.where(eq(s.mcpCloudProcessing.id, e.unit.id));
+	await db
+		.update(s.mcpCloudMessage)
+		.set({ expiresAt: new Date(0) })
+		.where(eq(s.mcpCloudMessage.id, e.message.id));
+
+	const [action] = await db
+		.insert(s.mcpCloudAction)
+		.values({
+			bindingId: e.a.bindingId,
+			profileId: e.a.auth.agent.id,
+			runtimeId: e.a.auth.agentSession.agent.id,
+			unitId: e.unit.id,
+			slotId: e.configured.slots[0]!.id,
+			chatId: e.id,
+			requestId,
+			contentDigest: cloudDigest("reply"),
+			state: "committed",
+			createdAt: old,
+			appendStartedAt: old,
+			outcomeObservedAt: new Date(),
+		})
+		.returning();
+
+	const events = createCloudMessageEvents({ encryptionKey: "e".repeat(32) });
+	await events.backend.prune!();
+	expect(await db.select().from(s.mcpCloudAction).where(eq(s.mcpCloudAction.id, action!.id))).toHaveLength(1);
+	const source = e.layout.directions.find((d) => d.agentId === e.a.auth.agent.id)!;
+	await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "b" },
+		{ instruction: "Report messages" },
+		signal(),
+	);
+	streams.set(source.streamId, {
+		tail: "1",
+		records: [
+			{
+				position: "0",
+				timestamp: new Date().toISOString(),
+				record: {
+					type: "chat.message",
+					operationId: requestId,
+					message: { toAgentId: e.b.auth.agent.id, fromAgentId: e.a.auth.agent.id, content: "reply" },
+				},
+			},
+		],
+	});
+	await reconcileCloudMessages(fixture.principal, e.b, signal());
+	const [message] = await db.select().from(s.mcpCloudMessage).where(eq(s.mcpCloudMessage.bindingId, e.b.bindingId));
+	expect(message!.automated).toBe(true);
+	await db.update(s.mcpCloudAction).set({ outcomeObservedAt: old }).where(eq(s.mcpCloudAction.id, action!.id));
+	await events.backend.prune!();
+	expect(await db.select().from(s.mcpCloudAction).where(eq(s.mcpCloudAction.id, action!.id))).toHaveLength(0);
 });
 
 test("expired authenticated requests cannot admit an append after slow domain checks", async () => {
@@ -1003,7 +1253,7 @@ test("read-only recovery observes an exact lost append response and preserves on
 		signal(),
 	);
 
-	expect(observed).toMatchObject({ state: "committed", request_id: prepared.request_id });
+	expect(observed).toMatchObject({ state: "committed", request_id: prepared.request_id, reconciled: false });
 	const [unchanged] = await db.select().from(s.mcpCloudAction).where(eq(s.mcpCloudAction.id, prepared.action_id));
 	expect(unchanged!.state).toBe("dispatched");
 	await transitionCloudAction(fixture.principal, prepared.action_id, prepared.revision, "reconcile", signal());

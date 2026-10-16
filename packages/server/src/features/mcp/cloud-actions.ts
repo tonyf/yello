@@ -255,6 +255,7 @@ async function reconcileTerminal(tx: DbTransaction, action: Action, agent: Cloud
 		.set({
 			state: recovered ? "committed" : action.state,
 			outcome: toJsonb(recovered ?? action.outcome),
+			outcomeObservedAt: recovered ? (action.outcomeObservedAt ?? new Date()) : action.outcomeObservedAt,
 			reconciledAt: action.reconciledAt ?? new Date(),
 			revision: action.revision + 1,
 		})
@@ -573,7 +574,12 @@ async function settleProcessingActions(
 		if (observed)
 			await tx
 				.update(mcpCloudAction)
-				.set({ state: "committed", outcome: toJsonb(observed), revision: action.revision + 1 })
+				.set({
+					state: "committed",
+					outcome: toJsonb(observed),
+					outcomeObservedAt: new Date(),
+					revision: action.revision + 1,
+				})
 				.where(eq(mcpCloudAction.id, action.id));
 	}
 

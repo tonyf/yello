@@ -1,9 +1,16 @@
 import { db, type DbTransaction } from "@server/db";
-import { chat, mcpChatBinding, mcpCloudAction, mcpCloudCheckpoint, mcpCloudMessage } from "@server/db/schema";
+import {
+	chat,
+	mcpChatBinding,
+	mcpCloudAction,
+	mcpCloudCheckpoint,
+	mcpCloudMessage,
+	mcpCloudPolicy,
+} from "@server/db/schema";
 import { DirectionalStore, asDirectionalError } from "@server/features/chat/directional-store";
 import { getS2Basin } from "@server/infra/s2";
 import { DirectionalLayout, positionNumber, type PositionedRecord } from "@server/protocol/directional";
-import { and, asc, eq, gt, or } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
 import {
 	CloudContextError,
 	requireCloudScopes,
@@ -157,9 +164,22 @@ async function discoverCloudSources(
 
 	if (!discovery.length && binding.discoveryCursor) discovery = await discover(null);
 
+	const policies = await tx
+		.select()
+		.from(mcpCloudPolicy)
+		.where(and(eq(mcpCloudPolicy.bindingId, binding.id), isNull(mcpCloudPolicy.revokedAt)));
+
 	for (const conversation of discovery) {
+		const applicable = policies.filter((policy) => !policy.chatId || policy.chatId === conversation.id);
+
+		if (!applicable.length) continue;
 		const store = await cloudStore(agent, conversation.id, tx);
 		const source = store.peer(agent.auth.agent.id);
+		const key = cloudSourceIdentity(source.streamId, source.generation);
+
+		const starts = applicable.map((policy) => BigInt(policy.startPositions[key] ?? "0"));
+
+		const position = starts.reduce((a, b) => (a < b ? a : b)).toString();
 		await tx
 			.insert(mcpCloudCheckpoint)
 			.values({
@@ -167,7 +187,7 @@ async function discoverCloudSources(
 				chatId: conversation.id,
 				streamId: source.streamId,
 				generation: source.generation,
-				position: "0",
+				position,
 			})
 			.onConflictDoNothing();
 	}

@@ -216,6 +216,7 @@ export const mcpCloudProcessing = pgTable(
 			actions: { action_id: string; state: string }[];
 			result: "completed" | "refused";
 			report_only: boolean;
+			reason?: "source_expired";
 		}>(),
 		createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 	},
@@ -268,6 +269,7 @@ export const mcpCloudAction = pgTable(
 			>()
 			.default([])
 			.notNull(),
+		outcomeObservedAt: timestamp({ withTimezone: true }),
 		reconciledAt: timestamp({ withTimezone: true }),
 		predecessorId: uuid().unique(),
 		transitionId: uuid(),

@@ -449,6 +449,18 @@ export type HostedMessageSource = {
 	): Promise<{ authority: { expiresAt: Date; publicationExpiresAt: Date } | null; retire: boolean }>;
 };
 
+async function authorizeHostedJob(
+	tx: DbTransaction,
+	subscription: Subscription,
+	job: Delivery,
+	messages?: HostedMessageSource,
+) {
+	if (subscription.policyId)
+		return (await messages?.authorize(tx, subscription, job)) ?? { authority: null, retire: true };
+
+	return authorizeDelivery(tx, subscription, job);
+}
+
 export function createHostedEvents(config: {
 	encryptionKey: string;
 	transport?: typeof requestPublicHttps;
@@ -721,19 +733,12 @@ export function createHostedEvents(config: {
 
 				if (!job) return null;
 
-				if (job.attempts >= MAX_ATTEMPTS) {
-					await tx
-						.update(mcpEventDelivery)
-						.set({ status: "failed", completedAt: now })
-						.where(eq(mcpEventDelivery.id, job.id));
-
-					return null;
-				}
+				const exhausted = job.attempts >= MAX_ATTEMPTS;
 
 				const [value] = await tx
 					.update(mcpEventDelivery)
 					.set({
-						attempts: job.attempts + 1,
+						attempts: exhausted ? job.attempts : job.attempts + 1,
 						leaseToken: crypto.randomUUID(),
 						leaseExpiresAt: new Date(now.getTime() + ATTEMPT_LEASE_MS),
 						nextAttemptAt: new Date(now.getTime() + ATTEMPT_LEASE_MS),
@@ -741,7 +746,7 @@ export function createHostedEvents(config: {
 					.where(eq(mcpEventDelivery.id, job.id))
 					.returning();
 
-				return value ?? null;
+				return value ? { ...value, exhausted } : null;
 			});
 
 			if (!claimed) return false;
@@ -788,9 +793,14 @@ export function createHostedEvents(config: {
 
 				if (!subscription || !job || !job.leaseExpiresAt || job.leaseExpiresAt <= new Date()) return;
 
-				const authorization = subscription.policyId
-					? ((await config.messages?.authorize(tx, subscription, job)) ?? { authority: null, retire: true })
-					: await authorizeDelivery(tx, subscription, job);
+				if (claimed.exhausted) {
+					// Final-attempt crash recovery uses the same parent locks and pause transition as dispatch.
+					await recordAttemptResult(tx, subscription, job, null);
+
+					return;
+				}
+
+				const authorization = await authorizeHostedJob(tx, subscription, job, config.messages);
 
 				const { authority } = authorization;
 

@@ -449,7 +449,12 @@ async function appendCloudAction(call: ActionGatewayCall) {
 			if (result.state === "committed")
 				await tx
 					.update(mcpCloudAction)
-					.set({ state: "committed", outcome: toJsonb(result.outcome), revision: current.action.revision + 1 })
+					.set({
+						state: "committed",
+						outcome: toJsonb(result.outcome),
+						outcomeObservedAt: new Date(),
+						revision: current.action.revision + 1,
+					})
 					.where(eq(mcpCloudAction.id, action.id));
 		});
 

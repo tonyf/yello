@@ -80,6 +80,9 @@ const ownedAgentFields = () => ({
 	visibility: schema.agentProfile.visibility,
 	organizationId: schema.agentProfile.organizationId,
 	hasActiveRuntime: sql<boolean>`coalesce(${activeAgentRuntimeCondition()}, false)`,
+	origin: sql<
+		"cloud_chat" | null
+	>`case when exists(select 1 from ${schema.mcpChatBinding} where ${schema.mcpChatBinding.profileId} = ${schema.agentProfile.id} and ${schema.mcpChatBinding.deletedAt} is null) then 'cloud_chat' else null end`,
 });
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()

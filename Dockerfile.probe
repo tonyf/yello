@@ -1,0 +1,26 @@
+# Isolated host fixture uses the official ECR Node image and pinned npm Bun
+# distribution while the Railway builder cannot reach Docker Hub authentication.
+FROM public.ecr.aws/docker/library/node:24-bookworm-slim
+WORKDIR /app
+COPY .bun-version ./
+RUN npm install --global "bun@$(cat .bun-version)"
+
+ARG VITE_SERVER_URL
+ARG VITE_SIGNUP_INVITE_REQUIRED
+ARG VITE_APP_VERSION
+ARG RAILWAY_GIT_COMMIT_SHA
+ENV VITE_SERVER_URL=$VITE_SERVER_URL \
+	VITE_SIGNUP_INVITE_REQUIRED=$VITE_SIGNUP_INVITE_REQUIRED \
+	VITE_APP_VERSION=${VITE_APP_VERSION:-$RAILWAY_GIT_COMMIT_SHA}
+
+COPY package.json bun.lock ./
+COPY packages ./packages
+COPY patches ./patches
+RUN bun install --ignore-scripts --frozen-lockfile
+RUN bun run --cwd packages/web build
+RUN bun run --cwd packages/site build
+RUN find packages/web/dist -name '*.map' -delete
+RUN bun run --cwd packages/docs build
+
+USER node
+CMD ["bun", "run", "--no-env-file", "--cwd", "packages/server", "start"]

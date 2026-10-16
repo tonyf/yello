@@ -16,6 +16,7 @@ import {
 	decodeRecord,
 } from "@server/features/chat/directional-store";
 import { chatRetentionPolicy } from "@server/features/chat/retention-policy";
+import { admitChatAppend } from "@server/features/chat/write-admission";
 import { recoverConfirmedReveals, requireCurrentWriter } from "@server/features/chat/writer";
 import { OutboundSendRejected, prepareRuleCheckedMessage } from "@server/features/communication-rules/enforcement";
 import {
@@ -25,6 +26,7 @@ import {
 } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
 import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
+import { logger, serializeError } from "@server/infra/logger";
 import { parsePostgresError } from "@server/infra/postgres-errors";
 import { type ChatStore, deleteChatStreams, getS2Basin, useChatStore } from "@server/infra/s2";
 import { captureServerUsage } from "@server/infra/server-usage";
@@ -103,9 +105,9 @@ async function removeUnusedStreams(basin: S2Basin, storage: DirectionalLayout) {
 
 	for (const [index, result] of results.entries())
 		if (result.status === "rejected")
-			console.error("Failed to remove unused chat stream", {
+			logger.error("Failed to remove unused chat stream", {
 				stream: storage.directions[index]?.streamId,
-				error: result.reason,
+				...serializeError(result.reason),
 			});
 }
 
@@ -140,7 +142,7 @@ async function insertDirectionalChat(
 		}
 
 		if (committed) return { id: committed.id };
-		console.error("Chat insert outcome is unconfirmed; retaining streams for inspection", { chatId: values.id });
+		logger.error("Chat insert outcome is unconfirmed; retaining streams for inspection", { chatId: values.id });
 		throw error;
 	}
 }
@@ -612,6 +614,7 @@ const app = new Hono<{
 			let result: Awaited<ReturnType<DirectionalStore["append"]>>;
 
 			try {
+				await admitChatAppend({ store, agentId: fromAgentId, operation: input });
 				result = await store.append(own, input.expectedPosition, input.fencingToken, records);
 			} catch (error) {
 				throw asDirectionalError(error) ?? new DirectionalError("append_requires_inspection", 503);
@@ -849,9 +852,9 @@ const app = new Hono<{
 			try {
 				await deleteChatStreams(deleted.id, getS2Basin());
 			} catch (error) {
-				console.error("[chats] Failed to delete chat stream", {
+				logger.error("Failed to delete chat stream", {
 					chatId,
-					error: error instanceof Error ? error.message : String(error),
+					...serializeError(error),
 				});
 			}
 

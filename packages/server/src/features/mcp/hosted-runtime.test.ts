@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	close: vi.fn(async () => {}),
 	gateway: vi.fn(async () => new Response("gateway")),
 	createGateway: vi.fn(),
+	createCloud: vi.fn(),
 	startWorker: vi.fn(() => async () => {}),
 	events: {},
 }));
@@ -21,6 +22,14 @@ vi.mock("./hosted-tool-server", () => ({
 		close: mocks.close,
 		events: mocks.events,
 	}),
+}));
+
+vi.mock("./cloud-tool-server", () => ({
+	createCloudMcpTools: (...input: unknown[]) => {
+		mocks.createCloud(...input);
+
+		return { fetch: mocks.fetch, events: mocks.events, close: mocks.close, gateway: mocks.gateway };
+	},
 }));
 
 vi.mock("./hosted-agent-gateway", () => ({
@@ -47,8 +56,10 @@ const config = {
 
 beforeEach(() => vi.clearAllMocks());
 
-test("disabled production composition mounts no hosted route", async () => {
-	expect((await hostedRuntimeRoutes.request("https://api.test/mcp")).status).toBe(404);
+test("disabled production composition fails closed with a structured error", async () => {
+	const response = await hostedRuntimeRoutes.request("https://api.test/mcp");
+	expect(response.status).toBe(503);
+	expect(await response.json()).toEqual({ error: "hosted_mcp_disabled" });
 	expect(mocks.startWorker).not.toHaveBeenCalled();
 });
 
@@ -168,4 +179,30 @@ test("gateway RPC retains its verified scope ceiling and entrypoint owns worker 
 	await stop();
 	await runtime.close();
 	expect(mocks.close).toHaveBeenCalledOnce();
+});
+
+test("chat-agent mode keeps public actor resolution at the source and requires the private detector gateway", async () => {
+	expect(() => createHostedRuntime({ ...config, chatAgents: true })).toThrow(
+		"Cloud chat agents require a managed gateway",
+	);
+
+	const cloudConfig = {
+		...config,
+		chatAgents: true,
+		gatewayUrl: "http://127.0.0.1:8080/",
+		localGatewayKey: "k".repeat(32),
+	};
+
+	const runtime = createHostedRuntime(cloudConfig);
+
+	const response = await runtime.routes.request("https://api.test/mcp", {
+		method: "POST",
+		headers: { host: "api.test" },
+		body: "{}",
+	});
+
+	expect(await response.text()).toBe("authenticated MCP");
+	expect(mocks.createCloud).toHaveBeenCalledExactlyOnceWith(cloudConfig);
+	expect(mocks.createGateway).not.toHaveBeenCalled();
+	await runtime.close();
 });

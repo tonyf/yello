@@ -1,0 +1,1 @@
+ALTER TABLE "mcp_cloud_action" ADD COLUMN "outcomeObservedAt" timestamp with time zone;

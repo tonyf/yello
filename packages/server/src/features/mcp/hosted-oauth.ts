@@ -8,6 +8,7 @@ import { APIError, createAuthEndpoint, originCheckMiddleware, sessionMiddleware 
 import { jwt } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { resolveCloudConnectionPrincipal } from "./cloud-connection";
 import { guardHostedOAuthCreation } from "./hosted-consent-adapter";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
 import { currentHostedOwnerFlow, findHostedOwnerSelection } from "./hosted-owner-flow";
@@ -40,7 +41,7 @@ async function hostedAccessTokenClaims(input: OAuthClaimExtensionInput, resource
 	if (!grant?.authorizationKey || !input.scopes.every((scope) => grant.approvedScopes.includes(scope)))
 		throw new APIError("FORBIDDEN", { code: "hosted_token_approval_required" });
 
-	const principal = await resolveHostedAgentPrincipal(
+	const principal = await (grant.connectionId ? resolveCloudConnectionPrincipal : resolveHostedAgentPrincipal)(
 		{ sub: userId, client_id: clientId, sid: sessionId, mcp_grant: grantId, scope: input.scopes.join(" ") },
 		resource,
 	);

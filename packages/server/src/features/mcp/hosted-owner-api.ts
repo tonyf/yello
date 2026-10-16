@@ -11,10 +11,13 @@ export const hostedOwnerApi = new Hono<{ Variables: AuthType }>()
 	})
 	.route(
 		"/",
-		createHostedOwnerRoutes({
-			api: {
-				verifyHostedOwnerFlow: (input) => auth.api.verifyHostedOwnerFlow(input),
-				oauth2Consent: (input) => auth.api.oauth2Consent(input),
+		createHostedOwnerRoutes(
+			{
+				api: {
+					verifyHostedOwnerFlow: (input) => auth.api.verifyHostedOwnerFlow(input),
+					oauth2Consent: (input) => auth.api.oauth2Consent(input),
+				},
 			},
-		}),
+			{ managed: Boolean(hostedMcpConfig?.gatewayUrl), chatAgents: hostedMcpConfig?.chatAgents },
+		),
 	);

@@ -24,7 +24,13 @@ import { z } from "zod";
 import { lockEventAgent } from "./authority";
 import { hasDeliveryAttempt, journalDeliveryAttempt } from "./delivery-attempts";
 import { appendToInbox, ensureInbox, EventError } from "./inbox";
-import { capturePublication, currentSubscription, lockPublicationAgent, type Publication } from "./publication";
+import {
+	capturePublication,
+	currentSubscription,
+	lockPublicationAgent,
+	type Publication,
+	type EventPublicationScope,
+} from "./publication";
 import { withPreparedInboxStreams } from "./stream-registry";
 
 // Strict, like outbound-rule answers: an answer missing any option's probability is never acted on.
@@ -289,8 +295,10 @@ async function reserveDelivery(
 	agentId: string,
 	candidates: EventRoutingDecision[],
 	billingScopes: ReadonlyMap<string, string | null>,
+	scope?: EventPublicationScope,
 ) {
 	return db.transaction(async (tx) => {
+		await scope?.assertCurrent(tx);
 		await lockPublicationAgent(tx, publication.userId, agentId, publication.routing);
 
 		// The parent serializes first reservation even while no delivery row exists yet.
@@ -432,8 +440,10 @@ function reconsiderDeferred(routing: EventRoutingDecision[], deferred: Instructe
 }
 
 /** Serialize routing retries. Only undecided entries from the original candidate snapshot are evaluated. */
-async function routePublication(publication: Publication, signal: AbortSignal) {
+async function routePublication(publication: Publication, signal: AbortSignal, scope?: EventPublicationScope) {
 	return db.transaction(async (tx) => {
+		await scope?.assertCurrent(tx);
+
 		const [row] = await tx
 			.select()
 			.from(eventPublication)
@@ -490,8 +500,9 @@ async function deliver(
 	candidates: EventRoutingDecision[],
 	signal: AbortSignal,
 	billingScopes: ReadonlyMap<string, string | null>,
+	scope?: EventPublicationScope,
 ) {
-	const reserved = await reserveDelivery(publication, agentId, candidates, billingScopes);
+	const reserved = await reserveDelivery(publication, agentId, candidates, billingScopes, scope);
 
 	if (!reserved) return { delivery: null, reconsider: true };
 
@@ -501,6 +512,7 @@ async function deliver(
 	// Initial missing/reset rotation and one conditional-append retry can each need a fresh generation.
 	const outcome = await withPreparedInboxStreams(agentId, 2, (prepared) =>
 		db.transaction(async (tx) => {
+			await scope?.assertCurrent(tx);
 			await lockPublicationAgent(tx, publication.userId, agentId, publication.routing);
 			const [row] = await tx.select().from(eventDelivery).where(eq(eventDelivery.id, reserved.id)).for("update");
 
@@ -568,6 +580,7 @@ async function deliverTargets(
 	publication: Awaited<ReturnType<typeof routePublication>>,
 	signal: AbortSignal,
 	skip = new Set<string>(),
+	scope?: EventPublicationScope,
 ) {
 	const targets = new Map<string, EventRoutingDecision[]>();
 
@@ -584,7 +597,7 @@ async function deliverTargets(
 
 	for (const [agentId, candidates] of targets) {
 		if (skip.has(agentId)) continue;
-		const result = await deliver(publication, agentId, candidates, signal, publication.billingScopes);
+		const result = await deliver(publication, agentId, candidates, signal, publication.billingScopes, scope);
 
 		if (result.delivery) deliveries.push(result.delivery);
 		else if (result.reconsider) for (const candidate of candidates) reconsider.add(candidate.subscriptionId);
@@ -598,20 +611,22 @@ export async function publishEvent(
 	userId: string,
 	input: { event: InboundEvent; subscriptionId?: string },
 	signal: AbortSignal,
+	scope?: EventPublicationScope,
 ) {
-	let publication = await routePublication(await capturePublication(userId, input), signal);
-	const first = await deliverTargets(publication, signal);
+	let publication = await routePublication(await capturePublication(userId, input, scope), signal, scope);
+	const first = await deliverTargets(publication, signal, new Set(), scope);
 	const retry = new Set<string>();
 
 	// A plain rule may disappear before reservation; evaluate its original instructed alternatives once.
 	// An attempted (possibly in-doubt) delivery never changes its body.
 	if (first.reconsider.size || publication.reconsider) {
-		publication = await routePublication(publication, signal);
+		publication = await routePublication(publication, signal, scope);
 
 		const second = await deliverTargets(
 			publication,
 			signal,
 			new Set(first.deliveries.map((delivery) => delivery.agentId)),
+			scope,
 		);
 
 		first.deliveries.push(...second.deliveries);

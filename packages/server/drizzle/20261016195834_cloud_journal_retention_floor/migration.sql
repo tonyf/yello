@@ -1,0 +1,1 @@
+ALTER TABLE "mcp_chat_binding" ADD COLUMN "prunedThrough" integer DEFAULT 0 NOT NULL;

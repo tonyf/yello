@@ -14,6 +14,7 @@ export async function createLocalMcpProcess(
 	backend: (request: Request) => Promise<Response>,
 	privacy: { runtime: string; model: string; sha256: string; bytes: number },
 	gatewayKey: string,
+	managed = false,
 ) {
 	const directory = await mkdtemp(join(tmpdir(), "yello-local-mcp-"));
 
@@ -106,36 +107,48 @@ export async function createLocalMcpProcess(
 
 	const child = spawn(
 		"bun",
-		[
-			"--no-env-file",
-			"src/index.ts",
-			"mcp-http",
-			"--api",
-			apiOrigin,
-			"--resource",
-			resource,
-			"--issuer",
-			issuer(apiOrigin),
-			"--port",
-			String(port),
-			"--gateway-key-file",
-			gatewayKeyFile,
-		],
+		managed
+			? ["--no-env-file", "src/managed-mcp.ts"]
+			: [
+					"--no-env-file",
+					"src/index.ts",
+					"mcp-http",
+					"--api",
+					apiOrigin,
+					"--resource",
+					resource,
+					"--issuer",
+					issuer(apiOrigin),
+					"--port",
+					String(port),
+					"--gateway-key-file",
+					gatewayKeyFile,
+				],
 		{
 			cwd: cli,
-			stdio: ["ignore", "ignore", "pipe"],
+			stdio: ["ignore", "pipe", "pipe"],
 			env: {
 				PATH: process.env.PATH,
 				YELLO_CONFIG_DIR: directory,
 				NODE_EXTRA_CA_CERTS: certificate,
 				SENTRY_DSN: "",
 				LC_ALL: "C",
+				YELLO_MCP_API_URL: managed ? `${apiOrigin}/` : apiOrigin,
+				YELLO_MCP_RESOURCE_URL: resource,
+				YELLO_MCP_ISSUER_URL: issuer(apiOrigin),
+				YELLO_MCP_LOCAL_GATEWAY_KEY: gatewayKey,
+				YELLO_PRIVACY_RUNTIME: privacy.runtime,
+				YELLO_PRIVACY_MODEL: privacy.model,
+				PORT: String(port),
 			},
 		},
 	);
 
 	let diagnostics = "";
 	child.stderr.on("data", (chunk: Buffer) => {
+		diagnostics = (diagnostics + chunk.toString()).slice(-16_384);
+	});
+	child.stdout.on("data", (chunk: Buffer) => {
 		diagnostics = (diagnostics + chunk.toString()).slice(-16_384);
 	});
 	const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
@@ -152,13 +165,20 @@ export async function createLocalMcpProcess(
 
 	try {
 		await new Promise<void>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error(`Local MCP startup timeout: ${diagnostics}`)), 10_000);
-			child.stderr.on("data", () => {
-				if (diagnostics.includes("Yello local MCP listening")) {
+			const timer = setTimeout(
+				() => reject(new Error(`Local MCP startup timeout: ${diagnostics}`)),
+				managed ? 60_000 : 10_000,
+			);
+
+			const listening = () => {
+				if (diagnostics.includes(managed ? "Managed MCP gateway ready" : "Yello local MCP listening")) {
 					clearTimeout(timer);
 					resolve();
 				}
-			});
+			};
+
+			child.stdout.on("data", listening);
+			child.stderr.on("data", listening);
 			child.once("error", (error) => {
 				clearTimeout(timer);
 				reject(error);
@@ -175,6 +195,7 @@ export async function createLocalMcpProcess(
 
 	return {
 		apiOrigin,
+		privateOrigin: `http://127.0.0.1:${port}`,
 		certificatePath: certificate,
 		received,
 		close,

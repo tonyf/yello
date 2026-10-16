@@ -33,3 +33,31 @@ test.each([
 ])("unsafe or incompatible resource %s fails before mounting", (resource) => {
 	expect(() => readHostedMcpConfig({ ...env, YELLO_MCP_RESOURCE_URL: resource })).toThrow();
 });
+
+test("managed routing requires an explicit private destination and separate gateway factor", () => {
+	expect(() => readHostedMcpConfig({ ...env, YELLO_MCP_GATEWAY_URL: "http://mcp.railway.internal:8080" })).toThrow();
+	const managed = { ...env, YELLO_MCP_LOCAL_GATEWAY_KEY: "synthetic-managed-key-at-least-32-characters" };
+	expect(
+		readHostedMcpConfig({ ...managed, YELLO_MCP_GATEWAY_URL: "http://mcp.railway.internal:8080" })?.gatewayUrl,
+	).toBe("http://mcp.railway.internal:8080");
+
+	for (const url of [
+		"http://attacker.test",
+		"http://user:pass@mcp.railway.internal",
+		"http://mcp.railway.internal/mcp",
+		"http://mcp.railway.internal?token=secret",
+	])
+		expect(() => readHostedMcpConfig({ ...managed, YELLO_MCP_GATEWAY_URL: url })).toThrow();
+});
+
+test("host compatibility probe is explicit and restricted to its isolated environment", () => {
+	const owner = "5990ec2d-314f-4c76-825e-a45b54e767d5";
+	expect(readHostedMcpConfig(env)?.hostProbeOwnerId).toBeUndefined();
+	expect(() => readHostedMcpConfig({ ...env, YELLO_MCP_HOST_PROBE_OWNER_ID: owner })).toThrow();
+	expect(() =>
+		readHostedMcpConfig({ ...env, YELLO_MCP_HOST_PROBE_OWNER_ID: owner, RAILWAY_ENVIRONMENT_NAME: "production" }),
+	).toThrow();
+	expect(
+		readHostedMcpConfig({ ...env, YELLO_MCP_HOST_PROBE_OWNER_ID: owner, RAILWAY_ENVIRONMENT_NAME: "mcp-host-probe" }),
+	).toMatchObject({ hostProbeOwnerId: owner });
+});

@@ -24,7 +24,10 @@ export const PublicAgentProfile = z.object({
 	organizationId: z.uuid().nullable(),
 });
 
-export const OwnedAgent = PublicAgentProfile.extend({ hasActiveRuntime: z.boolean() });
+export const OwnedAgent = PublicAgentProfile.extend({
+	hasActiveRuntime: z.boolean(),
+	origin: z.literal("cloud_chat").nullable().optional(),
+});
 
 /**
  * A position in the newest-first owner inventory: the last row's exact creation time

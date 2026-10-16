@@ -16,6 +16,8 @@ export type HostedServerFixture = {
 	webOrigin: string;
 	resource: string;
 	localGatewayKey: string;
+	gatewayUrl?: string;
+	chatAgents?: boolean;
 	certificatePath: string;
 	callbackPort: number;
 	callbackCertificatePath: string;
@@ -88,6 +90,8 @@ export async function startServer(input: {
 			...(input.hosted
 				? {
 						YELLO_MCP_RESOURCE_URL: input.hosted.resource,
+						YELLO_MCP_GATEWAY_URL: input.hosted.gatewayUrl,
+						YELLO_MCP_CHAT_AGENTS: input.hosted.chatAgents ? "1" : undefined,
 						YELLO_MCP_LOCAL_GATEWAY_KEY: input.hosted.localGatewayKey,
 						YELLO_MCP_WEBHOOK_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
 						NODE_EXTRA_CA_CERTS: input.hosted.certificatePath,

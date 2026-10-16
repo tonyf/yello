@@ -48,7 +48,13 @@ vi.mock("@server/infra/s2", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@server/infra/s2")>()),
 	getS2Basin: () => ({
 		streams: { create: async () => ({}), reconfigure: async () => ({}) },
-		stream: () => ({ append: async () => ({ start: { seqNum: 0 }, end: { seqNum: 1 } }) }),
+		stream: () => ({
+			checkTail: async () => ({ tail: { seqNum: 1 } }),
+			append: async (input: { matchSeqNum?: number }) => ({
+				start: { seqNum: input.matchSeqNum ?? 0 },
+				end: { seqNum: (input.matchSeqNum ?? 0) + 1 },
+			}),
+		}),
 	}),
 	isMissingS2Stream: () => false,
 }));
@@ -70,6 +76,7 @@ import * as hostedGrants from "./hosted-grants";
 import { createHostedExchangeToken, createHostedLocalGatewayHandler } from "./hosted-local-auth";
 import { createHostedResourceHandler, createHostedVerifiedRequestHandler } from "./hosted-principal";
 import type { RevalidateHostedPrincipal } from "./hosted-principal";
+import { hostedProbeCorrelation } from "./hosted-probe";
 import { createHostedRuntime } from "./hosted-runtime";
 import { createHostedMcpTools, createHostedToolTransport } from "./hosted-tool-server";
 import { callHostedTool } from "./hosted-tools";
@@ -308,7 +315,12 @@ async function principal() {
 	return value;
 }
 
-async function rpc(method: string, params: Record<string, unknown> = {}, bearer?: string) {
+async function rpc(
+	method: string,
+	params: Record<string, unknown> = {},
+	bearer?: string,
+	meta: Record<string, unknown> = {},
+) {
 	const response = await endpoint.fetch(
 		new Request(resource, {
 			method: "POST",
@@ -332,6 +344,7 @@ async function rpc(method: string, params: Record<string, unknown> = {}, bearer?
 						acting_agent: fixture.second.profileId,
 						threadId: "forged-task",
 						mcp_grant: fixture.second.grantId,
+						...meta,
 					},
 				},
 			}),
@@ -347,6 +360,124 @@ async function call(name: string, args: Record<string, unknown> = {}, bearer?: s
 
 	return result.body.result;
 }
+
+test("probe correlation is namespaced by verified authority and requires real host session metadata", () => {
+	const input = { ownerId: fixture.userId, clientId: fixture.clientId, resource, key: "synthetic-probe-key" };
+	const metadata = { "openai/session": "chat-a", "openai/subject": "synthetic-subject" };
+	const observed = hostedProbeCorrelation(input, metadata);
+	expect(hostedProbeCorrelation(input, metadata)).toEqual(observed);
+	expect(z.uuid().safeParse(observed.binding_id).success).toBe(true);
+	expect(JSON.stringify(observed)).not.toContain("chat-a");
+	expect(JSON.stringify(observed)).not.toContain("synthetic-subject");
+
+	for (const field of ["ownerId", "clientId", "resource"] as const)
+		expect(hostedProbeCorrelation({ ...input, [field]: "different" }, metadata).binding_id).not.toBe(
+			observed.binding_id,
+		);
+	expect(hostedProbeCorrelation(input, { "openai/session": "chat-b" }).binding_id).not.toBe(observed.binding_id);
+
+	for (const meta of [undefined, {}, { threadId: "made-up-chat" }, { "openai/session": "" }])
+		expect(() => hostedProbeCorrelation(input, meta)).toThrow("openai/session");
+});
+
+test("isolated host probe receives SDK metadata, persists bindings and deduplicates synthetic deliveries", async () => {
+	const normal = endpoint;
+	endpoint = createHostedMcpTools({
+		issuer,
+		resource,
+		jwksUrl,
+		hostProbeOwnerId: fixture.userId,
+		events: { encryptionKey: "synthetic-probe-key-at-least-32-characters" },
+	});
+
+	const invoke = async (name: string, args: Record<string, unknown>, chat: string) =>
+		(await rpc("tools/call", { name, arguments: args }, undefined, { "openai/session": chat })).body.result;
+
+	try {
+		const first = (await invoke("ensure_probe_chat", {}, "chat-a")).structuredContent;
+		expect((await invoke("ensure_probe_chat", {}, "chat-a")).structuredContent).toEqual(first);
+		const second = (await invoke("ensure_probe_chat", {}, "chat-b")).structuredContent;
+		expect(second.binding_id).not.toBe(first.binding_id);
+		expect(
+			(await invoke("inspect_probe_chat", { expected_binding_id: second.binding_id }, "chat-a")).structuredContent
+				.matches_expected,
+		).toBe(false);
+		const request = { binding_id: first.binding_id, request_id: crypto.randomUUID() };
+		expect((await invoke("emit_probe_event", request, "chat-b")).structuredContent.status).toBe("committed");
+		expect((await invoke("emit_probe_event", request, "chat-b")).structuredContent.status).toBe("committed");
+		expect(await db.select().from(s.eventDelivery)).toHaveLength(1);
+		const [delivery] = await db.select().from(s.eventDelivery);
+		expect(delivery).toMatchObject({ subscriptionId: first.binding_id, generation: expect.any(String), position: 1 });
+		expect((await db.select().from(s.agentEventInbox))[0]?.ackPosition).toBe(1);
+		expect((await invoke("emit_probe_event", { ...request, binding_id: second.binding_id }, "chat-b")).isError).toBe(
+			true,
+		);
+		expect((await rpc("tools/call", { name: "ensure_probe_chat", arguments: {} })).body.result.isError).toBe(true);
+		expect(
+			(
+				await invoke(
+					"emit_probe_event",
+					{ ...request, request_id: crypto.randomUUID(), binding_id: crypto.randomUUID() },
+					"chat-b",
+				)
+			).isError,
+		).toBe(true);
+	} finally {
+		await endpoint.close();
+		endpoint = normal;
+	}
+});
+
+test("probe refuses other owners, narrowed event scope and revoked runtime capability", async () => {
+	const normal = endpoint;
+	endpoint = createHostedMcpTools({
+		issuer,
+		resource,
+		jwksUrl,
+		hostProbeOwnerId: fixture.userId,
+		events: { encryptionKey: "synthetic-probe-key-at-least-32-characters" },
+	});
+
+	try {
+		const params = { name: "ensure_probe_chat", arguments: {} };
+		const meta = { "openai/session": "chat-a" };
+		expect(
+			(
+				await rpc(
+					"tools/call",
+					params,
+					await token(
+						fixture.first,
+						scopes.filter((scope) => scope !== "yello:events"),
+					),
+					meta,
+				)
+			).body.result.isError,
+		).toBe(true);
+		await db
+			.update(s.agentCapabilityGrant)
+			.set({ status: "revoked" })
+			.where(
+				and(
+					eq(s.agentCapabilityGrant.agentId, fixture.first.runtimeId),
+					eq(s.agentCapabilityGrant.capability, "events:subscribe"),
+				),
+			);
+		expect((await rpc("tools/call", params, undefined, meta)).body.result.isError).toBe(true);
+		await endpoint.close();
+		endpoint = createHostedMcpTools({
+			issuer,
+			resource,
+			jwksUrl,
+			hostProbeOwnerId: crypto.randomUUID(),
+			events: { encryptionKey: "synthetic-probe-key-at-least-32-characters" },
+		});
+		expect((await rpc("tools/call", params, undefined, meta)).body.result.isError).toBe(true);
+	} finally {
+		await endpoint.close();
+		endpoint = normal;
+	}
+});
 
 test("modern discovery exposes 31 applicable tools and no native session controls", async () => {
 	expect((await rpc("server/discover")).body.result.capabilities).toMatchObject({ tools: {} });

@@ -1,4 +1,5 @@
 import { AppendInput, AppendRecord, type ReadRecord, type S2Basin, S2Error } from "@s2-dev/streamstore";
+import { logger, serializeError } from "@server/infra/logger";
 import {
 	type ConversationCursor,
 	type Direction,
@@ -385,7 +386,7 @@ export async function createDirectionalStreams(
 				await basin.streams.delete({ stream: d.streamId });
 			} catch (error) {
 				if (!(error instanceof S2Error && error.status === 404))
-					console.error("Failed to clean up partial chat stream", { stream: d.streamId, error });
+					logger.error("Failed to clean up partial chat stream", { stream: d.streamId, ...serializeError(error) });
 			}
 		}),
 	);

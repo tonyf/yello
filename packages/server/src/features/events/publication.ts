@@ -18,6 +18,9 @@ export type Publication = typeof eventPublication.$inferSelect;
 
 export type PublishInput = { event: InboundEvent; subscriptionId?: string };
 
+/** A delegated publisher holds its live consent locks in each mutation transaction. */
+export type EventPublicationScope = { assertCurrent: (tx: DbTransaction) => Promise<void> };
+
 /** Lock FK parents before publication/delivery rows, matching account and owned-profile cascades. */
 export async function lockPublicationAgent(
 	tx: DbTransaction,
@@ -152,8 +155,10 @@ async function snapshotRouting(
 }
 
 /** Commit input and candidates before model or S2 side effects. First admission defines the retry identity. */
-export async function capturePublication(userId: string, input: PublishInput) {
+export async function capturePublication(userId: string, input: PublishInput, scope?: EventPublicationScope) {
 	return db.transaction(async (tx) => {
+		await scope?.assertCurrent(tx);
+
 		const identity = and(
 			eq(eventPublication.userId, userId),
 			eq(eventPublication.eventType, input.event.type),

@@ -66,6 +66,7 @@ import * as s from "@server/db/schema";
 import * as billing from "@server/features/communication-rules/billing";
 import * as enforcement from "@server/features/communication-rules/enforcement";
 import * as provider from "@server/features/communication-rules/provider";
+import * as deliveryAttempts from "@server/features/events/delivery-attempts";
 import * as publication from "@server/features/events/publication";
 import { pruneEventPublications } from "@server/features/events/retention";
 import { publishEvent } from "@server/features/events/router";
@@ -303,7 +304,12 @@ async function token(agent = fixture.first, tokenScopes: readonly string[] = sco
 		.sign(keys.privateKey);
 }
 
-async function rpc(method: string, params: Record<string, unknown> = {}, bearer?: string) {
+async function rpc(
+	method: string,
+	params: Record<string, unknown> = {},
+	bearer?: string,
+	meta: Record<string, unknown> = {},
+) {
 	const response = await endpoint.fetch(
 		new Request(resource, {
 			method: "POST",
@@ -327,6 +333,7 @@ async function rpc(method: string, params: Record<string, unknown> = {}, bearer?
 						acting_agent: fixture.second.profileId,
 						threadId: "forged-task",
 						mcp_grant: fixture.second.grantId,
+						...meta,
 					},
 				},
 			}),
@@ -490,6 +497,268 @@ test("foreign event rules and invalid signing secrets never contact a callback",
 		).toBe(-32602);
 	expect(received).toHaveLength(0);
 });
+
+test("probe emission reaches the signed webhook through the real publication and enqueue pipeline", async () => {
+	const normal = endpoint;
+	const transport = createHostedToolTransport(service, { ownerId: fixture.userId, encryptionKey });
+	endpoint = {
+		fetch: createHostedResourceHandler({ issuer, resource, jwksUrl }, resolveHostedAgentPrincipal, transport.fetch),
+		dispatch: transport.fetch,
+		close: transport.close,
+		events: service,
+	};
+
+	const invoke = async (name: string, args: Record<string, unknown> = {}, chat = "chat-a") =>
+		(await rpc("tools/call", { name, arguments: args }, undefined, { "openai/session": chat })).body.result;
+
+	try {
+		const binding = (await invoke("ensure_probe_chat")).structuredContent.binding_id;
+		const active = await activate(binding);
+		const input = { binding_id: binding, request_id: crypto.randomUUID() };
+		expect((await invoke("emit_probe_event", input)).structuredContent.status).toBe("committed");
+		expect((await invoke("emit_probe_event", input)).structuredContent.status).toBe("committed");
+		expect(await service.enqueue()).toBe(1);
+		expect(await service.enqueue()).toBe(0);
+		expect(await service.deliverOne(activeSignal())).toBe(true);
+		const message = received[1]!;
+		const body = new Webhook(secret).verify(message.body, Object.fromEntries(message.headers));
+		expect(body).toMatchObject({
+			name: HOSTED_EVENT_NAME,
+			data: { subscription_id: binding, agent_id: fixture.first.profileId },
+		});
+		expect(message.headers.get("X-MCP-Subscription-Id")).toBe(active.id);
+		expect(
+			(await invoke("inspect_probe_chat", { expected_binding_id: binding })).structuredContent.matches_expected,
+		).toBe(true);
+		const other = (await invoke("ensure_probe_chat", {}, "chat-b")).structuredContent.binding_id;
+		expect((await invoke("emit_probe_event", { ...input, binding_id: other })).isError).toBe(true);
+		expect(await db.select().from(s.eventDelivery)).toHaveLength(1);
+		expect((await db.select().from(s.agentEventInbox))[0]).toMatchObject({ ackPosition: 1, ownerId: null });
+	} finally {
+		await endpoint.close();
+		endpoint = normal;
+	}
+});
+
+test("probe resolves each event's original binding from stored delivery authority, not the execution session", async () => {
+	const normal = endpoint;
+	const transport = createHostedToolTransport(service, { ownerId: fixture.userId, encryptionKey });
+	endpoint = {
+		fetch: createHostedResourceHandler({ issuer, resource, jwksUrl }, resolveHostedAgentPrincipal, transport.fetch),
+		dispatch: transport.fetch,
+		close: transport.close,
+		events: service,
+	};
+
+	const invoke = async (name: string, args: Record<string, unknown> = {}, chat = "chat-a", bearer?: string) =>
+		(await rpc("tools/call", { name, arguments: args }, bearer, { "openai/session": chat })).body.result;
+
+	try {
+		const bindings = [];
+
+		for (const chat of ["chat-a", "chat-b"]) {
+			const binding = (await invoke("ensure_probe_chat", {}, chat)).structuredContent;
+			await activate(binding.binding_id);
+			await invoke("emit_probe_event", { binding_id: binding.binding_id, request_id: crypto.randomUUID() }, chat);
+			bindings.push(binding);
+		}
+
+		expect(await service.enqueue()).toBe(2);
+
+		const before = await db.select().from(s.agentEventInbox);
+		const deliveries = await db.select().from(s.eventDelivery);
+		const agents = await db.select().from(s.agentProfile);
+
+		// Both events may share one batched host execution. Their context remains per delivery.
+		for (const binding of [...bindings, ...bindings.toReversed()]) {
+			const delivery = deliveries.find((candidate) => candidate.subscriptionId === binding.binding_id)!;
+
+			const inspected = (
+				await invoke(
+					"inspect_probe_chat",
+					{ expected_binding_id: binding.binding_id, delivery_id: delivery.id },
+					"one-event-batch",
+				)
+			).structuredContent;
+
+			expect(inspected.matches_expected).toBe(false);
+			expect(inspected.event_context).toEqual({
+				delivery_id: delivery.id,
+				binding_id: binding.binding_id,
+				session_digest: binding.session_digest,
+				probe_agent_id: fixture.first.profileId,
+				matches_expected: true,
+			});
+		}
+
+		expect(await db.select().from(s.agentEventInbox)).toEqual(before);
+		expect(await db.select().from(s.agentProfile)).toEqual(agents);
+		expect(
+			(await invoke("inspect_probe_chat", { delivery_id: crypto.randomUUID() }, "one-event-batch")).isError,
+		).toBe(true);
+		const delivery = deliveries[0]!;
+		const input = { delivery_id: delivery.id };
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch", await token(fixture.second))).isError).toBe(
+			true,
+		);
+		expect((await invoke("inspect_probe_chat", { ...input, agent_id: fixture.second.profileId })).isError).toBe(true);
+
+		const [callback] = await db
+			.select()
+			.from(s.mcpEventSubscription)
+			.where(eq(s.mcpEventSubscription.ruleId, delivery.subscriptionId));
+
+		if (!callback) throw new Error("Missing probe callback");
+		await db
+			.update(s.mcpEventSubscription)
+			.set({ scopeCeiling: [] })
+			.where(eq(s.mcpEventSubscription.id, callback.id));
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+		await db
+			.update(s.mcpEventSubscription)
+			.set({ scopeCeiling: callback.scopeCeiling, expiresAt: new Date(0) })
+			.where(eq(s.mcpEventSubscription.id, callback.id));
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+		await db
+			.update(s.mcpEventSubscription)
+			.set({ expiresAt: callback.expiresAt })
+			.where(eq(s.mcpEventSubscription.id, callback.id));
+		await db
+			.update(s.eventPublication)
+			.set({ expiresAt: new Date(0) })
+			.where(eq(s.eventPublication.id, delivery.publicationId));
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+		await db
+			.update(s.eventPublication)
+			.set({ expiresAt: new Date(Date.now() + 300_000) })
+			.where(eq(s.eventPublication.id, delivery.publicationId));
+		await db
+			.update(s.mcpEventDelivery)
+			.set({ status: "failed" })
+			.where(eq(s.mcpEventDelivery.deliveryId, delivery.id));
+		expect(
+			(await invoke("inspect_probe_chat", input, "one-event-batch")).structuredContent.event_context,
+		).toMatchObject({
+			delivery_id: delivery.id,
+			binding_id: delivery.subscriptionId,
+		});
+		await db.delete(s.mcpEventDelivery).where(eq(s.mcpEventDelivery.deliveryId, delivery.id));
+		expect((await invoke("inspect_probe_chat", input, "one-event-batch")).isError).toBe(true);
+	} finally {
+		await endpoint.close();
+		endpoint = normal;
+	}
+});
+
+test("a delayed probe invocation recovers context after every webhook response is lost and retries terminate", async () => {
+	const normal = endpoint;
+	const transport = createHostedToolTransport(service, { ownerId: fixture.userId, encryptionKey });
+	endpoint = {
+		fetch: createHostedResourceHandler({ issuer, resource, jwksUrl }, resolveHostedAgentPrincipal, transport.fetch),
+		dispatch: transport.fetch,
+		close: transport.close,
+		events: service,
+	};
+
+	const invoke = async (name: string, args: Record<string, unknown> = {}, chat = "chat-a") =>
+		(await rpc("tools/call", { name, arguments: args }, undefined, { "openai/session": chat })).body.result;
+
+	try {
+		const binding = (await invoke("ensure_probe_chat")).structuredContent.binding_id;
+		await activate(binding);
+		await invoke("emit_probe_event", { binding_id: binding, request_id: crypto.randomUUID() });
+		await service.enqueue();
+		const before = await db.select().from(s.agentEventInbox);
+		callbackMode = "lost_response";
+
+		for (let attempt = 0; attempt < 6; attempt++) {
+			await due();
+			expect(await service.deliverOne(activeSignal())).toBe(true);
+		}
+
+		await due();
+		expect(await service.deliverOne(activeSignal())).toBe(false);
+		expect(received).toHaveLength(7);
+		expect((await db.select().from(s.mcpEventDelivery))[0]).toMatchObject({ status: "failed", attempts: 6 });
+
+		const message = received[1]!;
+
+		const event = new Webhook(secret).verify(message.body, Object.fromEntries(message.headers)) as {
+			data: { delivery_id: string };
+		};
+
+		const inspected = (
+			await invoke(
+				"inspect_probe_chat",
+				{ delivery_id: event.data.delivery_id, expected_binding_id: binding },
+				"delayed-event-execution",
+			)
+		).structuredContent;
+
+		expect(inspected.matches_expected).toBe(false);
+		expect(inspected.event_context).toMatchObject({
+			delivery_id: event.data.delivery_id,
+			binding_id: binding,
+			matches_expected: true,
+		});
+		expect(await db.select().from(s.agentEventInbox)).toEqual(before);
+	} finally {
+		await endpoint.close();
+		endpoint = normal;
+	}
+});
+
+test.each(["revoked", "narrowed"] as const)(
+	"probe refuses an append after OAuth delegation is %s during preparation",
+	async (mode) => {
+		const normal = endpoint;
+		const transport = createHostedToolTransport(service, { ownerId: fixture.userId, encryptionKey });
+		endpoint = {
+			fetch: createHostedResourceHandler(
+				{ issuer, resource, jwksUrl },
+				resolveHostedAgentPrincipal,
+				transport.fetch,
+			),
+			dispatch: transport.fetch,
+			close: transport.close,
+			events: service,
+		};
+
+		const invoke = async (name: string, args: Record<string, unknown> = {}) =>
+			(await rpc("tools/call", { name, arguments: args }, undefined, { "openai/session": "chat-a" })).body.result;
+
+		try {
+			const binding = (await invoke("ensure_probe_chat")).structuredContent.binding_id;
+			await activate(binding);
+			const original = deliveryAttempts.journalDeliveryAttempt;
+			vi.spyOn(deliveryAttempts, "journalDeliveryAttempt").mockImplementation(async (id) => {
+				const attempt = await original(id);
+				await db
+					.update(s.mcpAgentGrant)
+					.set(
+						mode === "revoked"
+							? { revokedAt: new Date() }
+							: { approvedScopes: scopes.filter((scope) => scope !== "yello:events") },
+					)
+					.where(eq(s.mcpAgentGrant.id, fixture.first.grantId));
+
+				return attempt;
+			});
+			expect(
+				(await invoke("emit_probe_event", { binding_id: binding, request_id: crypto.randomUUID() })).isError,
+			).toBe(true);
+			expect((await db.select().from(s.eventDelivery))[0]?.position).toBeNull();
+			expect(await service.enqueue()).toBe(0);
+			expect(received).toHaveLength(1);
+			expect(
+				(await db.select().from(s.agentAuth)).find((runtime) => runtime.id === fixture.first.runtimeId)?.status,
+			).toBe("active");
+		} finally {
+			await endpoint.close();
+			endpoint = normal;
+		}
+	},
+);
 
 test("router reconciliation survives restart, delivers only bounded IDs, and leaves native receipts intact", async () => {
 	const rule = await eventRule();

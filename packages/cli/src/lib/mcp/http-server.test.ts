@@ -35,7 +35,7 @@ afterEach(async () => {
 	for (const endpoint of endpoints.splice(0)) await endpoint.close();
 });
 
-function fixture(detector?: PiiDetector) {
+function fixture(detector?: PiiDetector, managed = false) {
 	const context: HostedMcpContext = {
 		grantId: crypto.randomUUID(),
 		agentId: crypto.randomUUID(),
@@ -54,6 +54,8 @@ function fixture(detector?: PiiDetector) {
 
 	let tail = "0",
 		revoked = false,
+		revalidationStatus: 401 | 403 | undefined,
+		rpcFailure: string | undefined,
 		loseAppend = false,
 		rejectClaim = false;
 
@@ -66,6 +68,10 @@ function fixture(detector?: PiiDetector) {
 			expect(request.headers.get(HOSTED_MCP_GATEWAY_KEY_HEADER)).toBe(config.gatewayKey);
 
 			if (revoked) return Response.json({ error: "revoked" }, { status: 403 });
+
+			if (revalidationStatus && received.length > 1)
+				return Response.json({ error: "consent_required" }, { status: revalidationStatus });
+
 			const path = new URL(request.url).pathname;
 
 			if (path.endsWith("/context"))
@@ -81,6 +87,8 @@ function fixture(detector?: PiiDetector) {
 			});
 
 			if (path.endsWith("/rpc")) {
+				if (rpcFailure) return Response.json({ error: rpcFailure }, { status: 403 });
+
 				const rpc = await request.json();
 
 				return Response.json({
@@ -88,7 +96,15 @@ function fixture(detector?: PiiDetector) {
 					id: rpc.id,
 					result:
 						rpc.method === "tools/call"
-							? { structuredContent: { ok: true, data: { agent_id: context.agentId } } }
+							? {
+									structuredContent: {
+										ok: true,
+										data: {
+											agent_id: context.agentId,
+											agent: { id: context.agentId, name: "Cloud research", handle: "owner/cloud" },
+										},
+									},
+								}
 							: { events: [] },
 				});
 			}
@@ -102,6 +118,7 @@ function fixture(detector?: PiiDetector) {
 				if (rejectClaim) return Response.json({ error: "claim_rejected" }, { status: 403 });
 				const claim = await request.json();
 				expect(claim.expectedPosition).toBe(tail);
+				expect(claim.expectedOwnerId).toBe(owner?.ownerId ?? null);
 				owner = {
 					ownerId: claim.ownerId,
 					context: claim.context,
@@ -146,6 +163,7 @@ function fixture(detector?: PiiDetector) {
 
 	const mcp = createLocalMcpHttp(config, {
 		fetch: fetchFn,
+		...(managed ? { privacy: { location: "yello-cloud" as const, status: async () => ({ ready: true }) } } : {}),
 		detector: async (content, signal) => {
 			detections.push(content);
 
@@ -208,6 +226,12 @@ function fixture(detector?: PiiDetector) {
 		revoke: () => {
 			revoked = true;
 		},
+		rejectRevalidation: (status: 401 | 403) => {
+			revalidationStatus = status;
+		},
+		rejectRpc: (code: string) => {
+			rpcFailure = code;
+		},
 		lose: () => {
 			loseAppend = true;
 		},
@@ -245,6 +269,70 @@ test("modern tools and Events share the endpoint; native receipts are excluded a
 	});
 	expect((await (await f.rpc("events/list")).json()).result).toMatchObject({ events: [], resultType: "complete" });
 });
+
+test("managed tools advertise OAuth and stable authenticated profile identity without local setup", async () => {
+	const f = fixture(undefined, true);
+
+	const listing = (await (await f.rpc("tools/list")).json()).result.tools as Array<{
+		name: string;
+		securitySchemes: unknown;
+		_meta?: Record<string, unknown>;
+		annotations?: Record<string, unknown>;
+		description: string;
+	}>;
+
+	const send = listing.find((tool) => tool.name === "send_message");
+	expect(send?.securitySchemes).toEqual([{ type: "oauth2", scopes: ["chats:send"] }]);
+	expect(send?.annotations?.destructiveHint).toBe(true);
+
+	for (const name of ["set_context", "set_visibility", "recover_delivery", "set_swarm_visibility"])
+		expect(listing.find((tool) => tool.name === name)?.annotations?.destructiveHint).toBe(true);
+
+	expect(send?.description).toContain("managed PII");
+	expect(listing.find((tool) => tool.name === "recover_delivery")?.securitySchemes).toEqual([
+		{ type: "oauth2", scopes: ["chats:read", "chats:send"] },
+	]);
+	expect(listing.find((tool) => tool.name === "get_authenticated_profile")?._meta?.["openai/profile"]).toBe(true);
+
+	const profile = (await (await f.rpc("tools/call", { name: "get_authenticated_profile", arguments: {} })).json())
+		.result.structuredContent;
+
+	expect(profile).toEqual({ id: f.context.agentId, name: "Cloud research", nickname: "owner/cloud" });
+	expect((await f.call("get_context", {}))?.data.privacy).toEqual({
+		local_inference: false,
+		detection_location: "yello-cloud",
+		content_writes: "ready",
+	});
+});
+
+test.each([401, 403] as const)("managed profile returns an OAuth challenge on revalidation %s", async (status) => {
+	const f = fixture(undefined, true);
+	f.rejectRevalidation(status);
+	const response = await f.rpc("tools/call", { name: "get_authenticated_profile", arguments: {} });
+	expect(response.status).toBe(200);
+	const result = (await response.json()).result;
+	expect(result.isError).toBe(true);
+	expect(result._meta["mcp/www_authenticate"]).toEqual([
+		`Bearer resource_metadata="${getOAuthProtectedResourceMetadataUrl(new URL(config.resource))}", error="${status === 401 ? "invalid_token" : "insufficient_scope"}"`,
+	]);
+});
+
+test.each(["hosted_agent_grant_required", "Requires capability profile:read", "permission_denied"])(
+	"managed profile preserves and classifies backend RPC rejection %s",
+	async (code) => {
+		const f = fixture(undefined, true);
+		f.rejectRpc(code);
+
+		const result = (await (await f.rpc("tools/call", { name: "get_authenticated_profile", arguments: {} })).json())
+			.result;
+
+		expect(result.isError).toBe(true);
+		expect(JSON.parse(result.content[0].text)).toMatchObject({ code, status: 403 });
+
+		if (code === "permission_denied") expect(result._meta?.["mcp/www_authenticate"]).toBeUndefined();
+		else expect(result._meta["mcp/www_authenticate"][0]).toContain('error="insufficient_scope"');
+	},
+);
 
 test("content mutations detect locally and transmit the exact validated report", async () => {
 	const f = fixture();
@@ -317,28 +405,35 @@ test("a rejected writer claim remains definitive and exposes no fencing credenti
 	expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(0);
 });
 
-test("cached writers use current tokens and dedupe the original send ID", async () => {
-	const f = fixture();
-	const request_id = crypto.randomUUID();
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "first", request_id }, "token-a")).toMatchObject({
-		ok: true,
-	});
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "second" }, "token-b")).toMatchObject({
-		ok: true,
-	});
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "first", request_id }, "token-b")).toMatchObject({
-		ok: true,
-	});
-	const appended = f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"));
-	expect(appended).toHaveLength(2);
-	expect(appended.map((request) => request.headers.get("authorization"))).toEqual([
-		"YelloLocalExchange token-a",
-		"YelloLocalExchange token-b",
-	]);
-});
+test.each([false, true])(
+	"cached writers use current tokens and dedupe the original send ID (managed=%s)",
+	async (managed) => {
+		const f = fixture(undefined, managed);
+		const request_id = crypto.randomUUID();
+		expect(
+			await f.call("send_message", { chat_id: f.chatId, content: "first", request_id }, "token-a"),
+		).toMatchObject({
+			ok: true,
+		});
+		expect(await f.call("send_message", { chat_id: f.chatId, content: "second" }, "token-b")).toMatchObject({
+			ok: true,
+		});
+		expect(
+			await f.call("send_message", { chat_id: f.chatId, content: "first", request_id }, "token-b"),
+		).toMatchObject({
+			ok: true,
+		});
+		const appended = f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"));
+		expect(appended).toHaveLength(2);
+		expect(appended.map((request) => request.headers.get("authorization"))).toEqual([
+			"YelloLocalExchange token-a",
+			"YelloLocalExchange token-b",
+		]);
+	},
+);
 
-test("a narrowed token cannot receive a cached send receipt", async () => {
-	const f = fixture();
+test.each([false, true])("a narrowed token cannot receive a cached send receipt (managed=%s)", async (managed) => {
+	const f = fixture(undefined, managed);
 	const input = { chat_id: f.chatId, content: "first", request_id: crypto.randomUUID() };
 	expect(await f.call("send_message", input, "token-a")).toMatchObject({ ok: true });
 	f.context.scopes = f.context.scopes.filter((scope) => scope !== "chats:send");
@@ -531,30 +626,97 @@ test("stalled local input is cancelled at the handshake deadline", async () => {
 	}
 });
 
-test("lost append responses retain the receipt and freeze sends until inspected recovery", async () => {
-	const f = fixture();
-	f.lose();
-	const request_id = crypto.randomUUID();
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "private", request_id })).toMatchObject({
-		ok: false,
-		error: {
-			code: "mutation_outcome_unknown",
-			details: { cause: { code: "delivery_outcome_unknown", details: { chat_id: f.chatId, request_id } } },
-		},
-	});
-	expect(await f.call("send_message", { chat_id: f.chatId, content: "private", request_id })).toMatchObject({
-		ok: false,
-		error: { code: "writer_requires_inspection" },
-	});
-	expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(1);
-	const { owner, tail } = f.inspection();
-	expect(
-		await f.call("recover_delivery", {
-			chat_id: f.chatId,
-			reviewed_owner: owner?.ownerId ?? "unowned",
-			reviewed_tail: tail,
-		}),
-	).toMatchObject({ ok: true });
+test.each([false, true])(
+	"lost append responses retain the receipt and freeze sends until inspected recovery (managed=%s)",
+	async (managed) => {
+		const f = fixture(undefined, managed);
+		f.lose();
+		const request_id = crypto.randomUUID();
+		expect(await f.call("send_message", { chat_id: f.chatId, content: "private", request_id })).toMatchObject({
+			ok: false,
+			error: {
+				code: "mutation_outcome_unknown",
+				details: { cause: { code: "delivery_outcome_unknown", details: { chat_id: f.chatId, request_id } } },
+			},
+		});
+		expect(await f.call("send_message", { chat_id: f.chatId, content: "private", request_id })).toMatchObject({
+			ok: false,
+			error: { code: "writer_requires_inspection" },
+		});
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(1);
+		const { owner, tail } = f.inspection();
+		expect(
+			await f.call("recover_delivery", {
+				chat_id: f.chatId,
+				reviewed_owner: owner?.ownerId ?? "unowned",
+				reviewed_tail: tail,
+			}),
+		).toMatchObject({ ok: true });
+	},
+);
+
+test("managed idle eviction retains the uncertain receipt and requires exact inspected recovery over HTTP", async () => {
+	let now = Date.now();
+	const clock = spyOn(Date, "now").mockImplementation(() => now);
+
+	try {
+		const f = fixture(undefined, true);
+		f.lose();
+		const input = { chat_id: f.chatId, content: "synthetic private draft", request_id: crypto.randomUUID() };
+		const receipt = await f.call("send_message", input);
+		expect(receipt).toMatchObject({
+			ok: false,
+			error: {
+				code: "mutation_outcome_unknown",
+				details: {
+					cause: {
+						code: "delivery_outcome_unknown",
+						details: { chat_id: f.chatId, request_id: input.request_id },
+					},
+					effects: [
+						{ kind: "claim_writer", state: "committed", requested: { chat_id: f.chatId } },
+						{
+							kind: "send_message",
+							state: "dispatched",
+							requested: { chat_id: f.chatId, request_id: input.request_id },
+						},
+					],
+				},
+			},
+		});
+		const inspected = f.inspection();
+		now += 16 * 60_000;
+		expect(await f.call("send_message", input)).toMatchObject({
+			ok: false,
+			error: { code: "startup_review_required", details: { chat_id: f.chatId, request_id: input.request_id } },
+		});
+		expect(
+			await f.call("recover_delivery", {
+				chat_id: f.chatId,
+				reviewed_owner: inspected.owner?.ownerId ?? "unowned",
+				reviewed_tail: "0",
+			}),
+		).toMatchObject({ ok: false, error: { code: "startup_review_required" } });
+		expect(f.inspection()).toEqual(inspected);
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/delivery/owner"))).toHaveLength(1);
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(1);
+		expect(
+			await f.call("recover_delivery", {
+				chat_id: f.chatId,
+				reviewed_owner: inspected.owner?.ownerId ?? "unowned",
+				reviewed_tail: inspected.tail,
+			}),
+		).toMatchObject({ ok: true });
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/delivery/owner"))).toHaveLength(2);
+		expect(f.received.filter((request) => new URL(request.url).pathname.endsWith("/messages"))).toHaveLength(1);
+		expect(receipt.error.details.effects[1]).toMatchObject({
+			kind: "send_message",
+			state: "dispatched",
+			requested: { chat_id: f.chatId, request_id: input.request_id },
+		});
+	} finally {
+		clock.mockRestore();
+	}
 });
 
 test("scopes only narrow within an exchange and credential destinations require HTTPS", async () => {

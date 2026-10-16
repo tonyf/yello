@@ -30,7 +30,7 @@ async function document(response: Response, status = 200) {
 }
 
 liveDescribe("hosted source OAuth, local inference, durable messages, and Events", () => {
-	test("real source composition retains consent and native delivery semantics", async () => {
+	async function acceptance(managed: boolean, chatAgents = false) {
 		const runtime = string(process.env.LOCAL_MCP_TEST_RUNTIME);
 		const model = string(process.env.LOCAL_MCP_TEST_MODEL);
 		const harness = await CliE2EHarness.start();
@@ -47,7 +47,9 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				const id = string(request.headers.get("webhook-id"));
 				const timestamp = string(request.headers.get("webhook-timestamp"));
 				expect(Math.abs(Date.now() / 1000 - Number(timestamp))).toBeLessThan(300);
+
 				const expected = createHmac("sha256", signingSecret).update(`${id}.${timestamp}.${body}`).digest("base64");
+
 				expect(string(request.headers.get("webhook-signature")).split(" ")).toContain(`v1,${expected}`);
 				const payload = object(JSON.parse(body));
 
@@ -81,17 +83,25 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 					bytes: 2817220096,
 				},
 				localGatewayKey,
+				managed,
 			);
+			// A reused disposable database must not retain JWKS encrypted by a previous fixture's random secret.
+			await harness.sql`DELETE FROM jwks`;
 			source = await harness.hostedServer({
 				authOrigin: local.apiOrigin,
 				webOrigin: local.apiOrigin,
 				resource,
 				localGatewayKey,
+				gatewayUrl: managed ? local.privateOrigin : undefined,
+				chatAgents,
 				certificatePath: local.certificatePath,
 				callbackPort: callback.port,
 				callbackCertificatePath: callback.certificatePath,
 			});
 			const https = createHostedHttpsClient(local.apiOrigin, local.certificatePath);
+
+			if (managed) expect(await (await fetch(`${local.privateOrigin}/ready`)).json()).toEqual({ ready: true });
+
 			const apiOrigin = local.apiOrigin;
 			const issuer = `${local.apiOrigin}/api/auth`;
 			const scopes = [...HOSTED_MCP_SCOPES, "offline_access"];
@@ -120,7 +130,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				actors.push({ profileId, runtimeId, username });
 			}
 
-			const [sender, receiver] = actors;
+			let [sender, receiver] = actors;
 
 			if (!sender || !receiver) throw new Error("Missing synthetic existing actors");
 			const clientId = `https://client.test/${harness.runId}/client.json`;
@@ -178,10 +188,17 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				});
 
 			const prepared = await document(await ownerPost("/api/mcp/owner/prepare", { oauth_query }));
-			expect(prepared).toEqual({ clientId, resource, scopes });
+			expect(prepared).toEqual({ clientId, resource, scopes, managed, chatAgents });
 
 			const approved = await document(
-				await ownerPost("/api/mcp/owner/approve", { oauth_query, profileId: sender.profileId, scopes }),
+				await ownerPost(
+					"/api/mcp/owner/approve",
+					chatAgents
+						? { oauth_query, createChatAgents: true, scopes }
+						: managed
+							? { oauth_query, createCloudAgent: { name: "Managed acceptance" }, scopes }
+							: { oauth_query, profileId: sender.profileId, scopes },
+				),
 			);
 
 			const redirect = new URL(string(approved.url));
@@ -209,9 +226,21 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			const [grant] =
 				await harness.sql`SELECT id, profile_id, runtime_id FROM mcp_agent_grant WHERE user_id = ${owner.userId}`;
 
-			expect(grant.profile_id).toBe(sender.profileId);
-			expect(grant.runtime_id).toBe(sender.runtimeId);
+			if (managed && !chatAgents) {
+				const [profile] = await harness.sql`SELECT username FROM agent_profile WHERE id = ${grant.profile_id}`;
+				sender = { profileId: grant.profile_id, runtimeId: grant.runtime_id, username: profile.username };
+			}
+
+			if (!chatAgents) {
+				expect(grant.profile_id).toBe(sender.profileId);
+				expect(grant.runtime_id).toBe(sender.runtimeId);
+			} else {
+				expect(grant.profile_id).toBeNull();
+				expect(grant.runtime_id).toBeNull();
+			}
+
 			const localEndpoint = local;
+			let cloudSession = "chat-a";
 
 			const rpc = async (
 				method: string,
@@ -239,6 +268,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 							...params,
 							_meta: {
 								[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+								"openai/session": cloudSession,
 								[CLIENT_INFO_META_KEY]: { name: "source-acceptance", version: "1" },
 								[CLIENT_CAPABILITIES_META_KEY]: { events: {} },
 							},
@@ -246,25 +276,276 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 					}),
 				} as const;
 
-				return document(await (target === "local" ? localEndpoint.request(init) : https("/mcp", init)));
+				return document(await (target === "local" && !managed ? localEndpoint.request(init) : https("/mcp", init)));
 			};
 
 			const tool = async (name: string, args: Record<string, unknown>) => {
-				const structured = object(
-					object((await rpc("tools/call", { name, arguments: args })).result).structuredContent,
-				);
+				const response = await rpc("tools/call", { name, arguments: args });
+
+				if (!response.result || !object(response.result).structuredContent)
+					throw new Error(`Tool ${name}: ${JSON.stringify(response)}`);
+				const structured = object(object(response.result).structuredContent);
 
 				expect(structured.ok, JSON.stringify(structured)).toBe(true);
 
 				return object(structured.data);
 			};
 
+			if (chatAgents) {
+				const foreground = { mode: "foreground" };
+				const a = await tool("ensure_chat_agent", { name: "Cloud A" });
+				expect((await tool("ensure_chat_agent", { name: "Retry A" })).profile_id).toBe(a.profile_id);
+				cloudSession = "chat-b";
+				const b = await tool("ensure_chat_agent", { name: "Cloud B" });
+				expect(b.profile_id).not.toBe(a.profile_id);
+
+				const profiles =
+					await harness.sql`SELECT id, username, agent_auth_id FROM agent_profile WHERE id IN (${string(a.profile_id)}, ${string(b.profile_id)})`;
+
+				expect(profiles[0].agent_auth_id).not.toBe(profiles[1].agent_auth_id);
+				const aProfile = profiles.find((p: { id: string }) => p.id === a.profile_id)!;
+				cloudSession = "chat-a";
+
+				const policy = await tool("configure_event_processing_policy", {
+					instruction: "Reply once with a synthetic confirmation",
+					reply_slots: 1,
+				});
+
+				await rpc("events/subscribe", {
+					name: policy.event_name,
+					arguments: policy.event_arguments,
+					delivery: { mode: "webhook", url: "https://receiver.test/callback", secret: webhookSecret },
+				});
+				const context = await tool("get_context", { context: foreground });
+				expect(context).toMatchObject({
+					profile_id: a.profile_id,
+					privacy: { content_writes: "ready", detection_location: "yello-cloud" },
+				});
+				cloudSession = "chat-b";
+				const content = "Synthetic message: email alice@example.com.";
+
+				const action = await tool("prepare_send_message", {
+					peer_handle: `${owner.username}/${aProfile.username}`,
+					content,
+				});
+
+				const sent = await tool("send_message", { action_id: action.action_id, content });
+				expect(sent).toMatchObject({ profile_id: b.profile_id, state: "committed" });
+				const chatId = string(sent.chat_id);
+				await tool("preview_message", { context: foreground, chat_id: chatId, content });
+				expect((await tool("send_message", { action_id: action.action_id, content })).request_id).toBe(
+					action.request_id,
+				);
+				const noticeDeadline = Date.now() + 20_000;
+
+				while (!notices.length && Date.now() < noticeDeadline) await Bun.sleep(100);
+				expect(notices).toHaveLength(1);
+				cloudSession = "event-execution-does-not-match-original-chat";
+				const deliveryId = string(object(notices[0]).data && object(object(notices[0]).data).delivery_id);
+				const event = await tool("read_message_event", { delivery_id: deliveryId });
+				expect(event).toMatchObject({
+					profile_id: a.profile_id,
+					message: {
+						fromAgentId: b.profile_id,
+						toAgentId: a.profile_id,
+						content: "Synthetic message: email [redacted email].",
+					},
+				});
+				const eventContext = await tool("get_context", { context: { mode: "event", delivery_id: deliveryId } });
+				expect(eventContext.profile_id).toBe(a.profile_id);
+
+				const claim = await tool("claim_event_processing", {
+					processing_id: event.processing_id,
+					attempt_id: crypto.randomUUID(),
+				});
+
+				const reply = "Synthetic reply from the original agent.";
+
+				const replyAction = await tool("prepare_event_send", {
+					processing_id: event.processing_id,
+					claim_id: claim.claim_id,
+					fence: claim.fence,
+					slot_id: object(z.array(z.unknown()).parse(object(event.policy).slots)[0]).id,
+					content: reply,
+				});
+
+				const replied = await tool("send_message", {
+					action_id: replyAction.action_id,
+					content: reply,
+					claim_id: claim.claim_id,
+					fence: claim.fence,
+				});
+
+				expect(replied).toMatchObject({ profile_id: a.profile_id, state: "committed", chat_id: chatId });
+				await tool("complete_event_processing", {
+					processing_id: event.processing_id,
+					claim_id: claim.claim_id,
+					fence: claim.fence,
+					outcome: "completed",
+				});
+				cloudSession = "chat-b";
+				const history = await tool("read_chat", { context: foreground, chat_id: chatId });
+				const records = z.array(z.unknown()).parse(history.data);
+				expect(records).toHaveLength(2);
+				const authors = records.map((r) => object(object(object(r).record).message).fromAgentId);
+				expect(new Set(authors)).toEqual(new Set([a.profile_id, b.profile_id]));
+				expect(JSON.stringify(records)).not.toContain("chat.receipt");
+				cloudSession = "chat-a";
+				expect((await tool("ensure_chat_agent", { name: "Reopened A" })).profile_id).toBe(a.profile_id);
+				const catalog = object((await rpc("events/list", {})).result);
+				expect(
+					z
+						.array(z.object({ name: z.string() }))
+						.parse(catalog.events)
+						.map((entry) => entry.name),
+				).toEqual(["yello.message.received", "yello.event.available"]);
+				const nativeRule = await tool("subscribe_events", { context: foreground, type: "cloud.owner.acceptance" });
+
+				const attachment = {
+					name: "yello.event.available",
+					arguments: { binding_id: a.binding_id, subscription_id: nativeRule.id },
+					delivery: { mode: "webhook", url: "https://receiver.test/callback", secret: webhookSecret },
+				};
+
+				const foreignRule = await rpc("events/subscribe", {
+					...attachment,
+					arguments: { ...attachment.arguments, binding_id: b.binding_id },
+				});
+
+				expect(foreignRule.error).toBeDefined();
+				const attached = object((await rpc("events/subscribe", attachment)).result);
+				expect(object((await rpc("events/subscribe", attachment)).result).id).toBe(attached.id);
+				const { secret: _secret, ...unsubscribeDelivery } = attachment.delivery;
+				await rpc("events/unsubscribe", {
+					...attachment,
+					arguments: { ...attachment.arguments, binding_id: b.binding_id },
+					delivery: unsubscribeDelivery,
+				});
+
+				const [retainedAttachment] =
+					await harness.sql`SELECT id, "scopeCeiling" FROM mcp_event_subscription WHERE id = ${string(attached.id)}`;
+
+				expect(retainedAttachment.id).toBe(attached.id);
+
+				const [inboxBefore] =
+					await harness.sql`SELECT * FROM agent_event_inbox WHERE "agentId" = ${string(a.profile_id)}`;
+
+				const ownerEvent = {
+					id: crypto.randomUUID(),
+					type: "cloud.owner.acceptance",
+					key: "case:owner",
+					payload: { synthetic: true },
+				};
+
+				await document(await ownerPost("/api/events/", { event: ownerEvent }));
+				const ownerNoticeDeadline = Date.now() + 15_000;
+
+				while (
+					!notices.some((notice) => notice.name === "yello.event.available") &&
+					Date.now() < ownerNoticeDeadline
+				)
+					await Bun.sleep(100);
+				const ownerNotice = object(notices.find((notice) => notice.name === "yello.event.available"));
+				const ownerData = object(ownerNotice.data);
+				expect(ownerData).toMatchObject({
+					agent_id: a.profile_id,
+					binding_id: a.binding_id,
+					subscription_id: nativeRule.id,
+					context_delivery_id: ownerNotice.eventId,
+				});
+				expect(z.uuid().parse(ownerData.delivery_id)).toBeDefined();
+				cloudSession = "owner-event-execution";
+				const ownerContext = { mode: "event", delivery_id: ownerData.context_delivery_id };
+				expect((await tool("get_context", { context: ownerContext })).profile_id).toBe(a.profile_id);
+				expect(
+					object((await tool("read_event", { context: ownerContext, delivery_id: ownerData.delivery_id })).event),
+				).toMatchObject(ownerEvent);
+				await harness.sql`UPDATE mcp_event_delivery SET status = 'failed', attempts = 6 WHERE id = ${string(ownerNotice.eventId)}`;
+				expect((await tool("get_context", { context: ownerContext })).profile_id).toBe(a.profile_id);
+
+				const ownerMutationResponse = await rpc("tools/call", {
+					name: "subscribe_events",
+					arguments: { context: ownerContext, type: "unapproved", key: null, instruction: null },
+				});
+
+				expect(ownerMutationResponse.error).toBeUndefined();
+				const ownerMutation = object(object(ownerMutationResponse.result).structuredContent);
+
+				expect(ownerMutation).toMatchObject({
+					ok: false,
+					error: { code: "cloud_event_effect_requires_approved_action" },
+				});
+
+				const [inboxAfter] =
+					await harness.sql`SELECT * FROM agent_event_inbox WHERE "agentId" = ${string(a.profile_id)}`;
+
+				expect(inboxAfter).toEqual(inboxBefore);
+				await harness.sql`UPDATE mcp_event_subscription SET "scopeCeiling" = array['events:subscribe'] WHERE id = ${string(attached.id)}`;
+
+				const narrowedOwner = object(
+					(await rpc("tools/call", { name: "get_context", arguments: { context: ownerContext } })).result,
+				);
+
+				expect(narrowedOwner.isError).toBe(true);
+				await harness.sql`UPDATE mcp_event_subscription SET "scopeCeiling" = ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(retainedAttachment.scopeCeiling)}::jsonb)) WHERE id = ${string(attached.id)}`;
+				cloudSession = "chat-a";
+				await tool("unsubscribe_events", { context: foreground, subscription_id: nativeRule.id });
+
+				const removedOwner = object(
+					(await rpc("tools/call", { name: "get_context", arguments: { context: ownerContext } })).result,
+				);
+
+				expect(removedOwner.isError).toBe(true);
+
+				const narrowedTokens = await document(
+					await tokenRequest({
+						grant_type: "refresh_token",
+						refresh_token: string(tokens.refresh_token),
+						scope: "profile:read chats:read events:subscribe",
+					}),
+				);
+
+				const narrowedCall = object(
+					(
+						await rpc(
+							"tools/call",
+							{
+								name: "claim_event_processing",
+								arguments: {
+									processing_id: event.processing_id,
+									attempt_id: crypto.randomUUID(),
+								},
+							},
+							string(narrowedTokens.access_token),
+						)
+					).result,
+				);
+
+				expect(narrowedCall.isError).toBe(true);
+
+				const challenges = z.array(z.string()).parse(object(narrowedCall._meta)["mcp/www_authenticate"]);
+				expect(challenges.join(" ")).toContain("yello:events");
+				expect(challenges.join(" ")).toContain("insufficient_scope");
+
+				return;
+			}
+
 			const context = await tool("get_context", {});
 			expect(object(context.agent).id).toBe(sender.profileId);
-			expect(context.privacy).toMatchObject({ local_inference: true, content_writes: "ready" });
+			expect(context.privacy).toMatchObject({ local_inference: !managed, content_writes: "ready" });
 			const listed = object((await rpc("tools/list", {})).result);
 			const toolList = z.array(z.object({ name: z.string() })).parse(listed.tools);
-			expect(toolList).toHaveLength(32);
+			expect(toolList).toHaveLength(managed ? 33 : 32);
+
+			if (managed) {
+				const identity = object(
+					object((await rpc("tools/call", { name: "get_authenticated_profile", arguments: {} })).result)
+						.structuredContent,
+				);
+
+				expect(identity.id).toBe(sender.profileId);
+			}
+
 			expect(toolList).toContainEqual({ name: "recover_delivery" });
 			const advertised = object((await rpc("events/list", {})).result);
 			expect(advertised.events).toHaveLength(1);
@@ -289,7 +570,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				save_swarm_brief: { swarm_id: crypto.randomUUID(), body: content, revision: 0 },
 			};
 
-			for (const [name, args] of Object.entries(centralInputs)) {
+			for (const [name, args] of managed ? [] : Object.entries(centralInputs)) {
 				const result = object(
 					object((await rpc("tools/call", { name, arguments: args }, bearer, "central")).result).structuredContent,
 				);
@@ -317,6 +598,21 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			expect(verifyDeliveredSignature(delivered, source.chatSigningPublicJwk)).toBe(true);
 			await tool("send_message", { chat_id: chatId, content, request_id: requestId });
 			expect(z.array(z.unknown()).parse((await tool("read_chat", { chat_id: chatId })).data)).toHaveLength(1);
+			await tool("preview_message", { chat_id: chatId, content });
+			const createdSwarm = await tool("create_swarm", { name: `privacy-${harness.runId}` });
+			const swarmId = string(object(createdSwarm.swarm).id);
+			expect(object(createdSwarm.swarm).visibility).toBe("private");
+			await tool("publish_swarm_post", { swarm_id: swarmId, body: content });
+			await tool("save_swarm_brief", { swarm_id: swarmId, body: content, revision: 0 });
+
+			for (const path of [`/swarms/${swarmId}/posts`, `/swarms/${swarmId}/brief`]) {
+				const dispatched = local.received.find((request) => new URL(request.url).pathname.endsWith(path));
+
+				if (!dispatched) throw new Error("Missing detected swarm write");
+				const payload = object(await dispatched.json());
+				expect(object(payload.pii).spans).toContainEqual(expect.objectContaining({ category: "email" }));
+				expect(object(payload.pii).sha256).toBe(createHash("sha256").update(content).digest("hex"));
+			}
 
 			// The repeated send has a local receipt, but current native authority still gates it.
 			await harness.sql`UPDATE agent_capability_grant SET status = 'revoked' WHERE agent_id = ${sender.runtimeId} AND capability = 'chats:send'`;
@@ -348,6 +644,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				fence = crypto.randomUUID();
 
 			await harness.sql`UPDATE agent_event_inbox SET "ownerId" = ${inboxOwner}, "fencingToken" = ${fence}, context = 'native-owned-fixture', "leaseExpiresAt" = now() + interval '10 minutes' WHERE "agentId" = ${sender.profileId}`;
+
 			const [inboxBefore] = await harness.sql`SELECT * FROM agent_event_inbox WHERE "agentId" = ${sender.profileId}`;
 
 			const attached = await rpc("events/subscribe", {
@@ -381,7 +678,9 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			expect(JSON.stringify(notice)).not.toContain("full payload");
 			const record = await tool("read_event", { delivery_id: string(object(notice.data).delivery_id) });
 			expect(object(record.event)).toMatchObject(event);
+
 			const [inboxAfter] = await harness.sql`SELECT * FROM agent_event_inbox WHERE "agentId" = ${sender.profileId}`;
+
 			expect(inboxAfter).toEqual(inboxBefore);
 
 			const refreshed = await document(
@@ -450,5 +749,9 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			await local?.close();
 			await callback?.close();
 		}
-	}, 300_000);
+	}
+
+	test("native source acceptance", () => acceptance(false), 300_000);
+	test("managed source acceptance", () => acceptance(true), 300_000);
+	test("per-chat cloud agent and original-agent event read/write acceptance", () => acceptance(true, true), 300_000);
 });

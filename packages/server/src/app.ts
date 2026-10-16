@@ -11,6 +11,7 @@ import { siteRoutes } from "@server/http/site";
 import { systemRoutes } from "@server/http/system";
 import type { AppEnv } from "@server/http/types";
 import { webRoutes } from "@server/http/web";
+import { serverSentryPrivacy } from "@server/infra/sentry";
 import { Hono } from "hono";
 import { requestId } from "hono/request-id";
 
@@ -23,7 +24,7 @@ if (process.env.SENTRY_DSN) {
 			environment: process.env.NODE_ENV ?? "development",
 			release: process.env.SENTRY_RELEASE ?? process.env.RAILWAY_GIT_COMMIT_SHA,
 			tracesSampleRate: 1.0,
-			dataCollection: {},
+			...serverSentryPrivacy,
 		}),
 	);
 }

@@ -6,7 +6,34 @@ import {
 	PROTOCOL_VERSION_META_KEY,
 } from "@modelcontextprotocol/server";
 import { afterEach, expect, test, vi } from "vitest";
-import { registerMcpTools } from "./tool-server";
+import { mcpAuthenticationMeta, registerMcpTools } from "./tool-server";
+
+test("OAuth challenges distinguish authorization failures from domain denials", () => {
+	const metadata = "https://fixture.test/.well-known/oauth-protected-resource/mcp";
+
+	for (const code of [
+		"permission_denied",
+		"chat_participant_unavailable",
+		"claim_rejected",
+		"Requires capability unknown",
+	])
+		expect(mcpAuthenticationMeta({ status: 403, code }, metadata, ["chats:send"])).toBeUndefined();
+
+	for (const code of ["hosted_agent_grant_required", "hosted_request_scope_required"])
+		expect(mcpAuthenticationMeta({ status: 403, code }, metadata, ["chats:send"])).toMatchObject({
+			"mcp/www_authenticate": [
+				`Bearer resource_metadata="${metadata}", error="insufficient_scope", scope="chats:send"`,
+			],
+		});
+	expect(mcpAuthenticationMeta({ status: 403, code: "Requires capability chats:read" }, metadata)).toMatchObject({
+		"mcp/www_authenticate": [
+			`Bearer resource_metadata="${metadata}", error="insufficient_scope", scope="chats:read"`,
+		],
+	});
+	expect(mcpAuthenticationMeta({ status: 401, code: "api_error" }, metadata)).toMatchObject({
+		"mcp/www_authenticate": [`Bearer resource_metadata="${metadata}", error="invalid_token"`],
+	});
+});
 
 const cleanup: Array<() => Promise<void>> = [];
 

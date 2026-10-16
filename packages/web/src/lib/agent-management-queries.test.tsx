@@ -28,6 +28,7 @@ const agent = {
 	image: null,
 	lastActiveAt: "2026-09-05T00:00:00.000Z",
 	hasActiveRuntime: true,
+	origin: null,
 };
 
 const sibling = { ...agent, agentId: "sibling", username: "sibling" };

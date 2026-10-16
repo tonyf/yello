@@ -25,7 +25,7 @@ export const hostedToolDescriptions = {
 		"Replace a swarm brief using its reviewed revision. Currently blocked until the owner's verified local MCP detector is connected.",
 } satisfies Partial<Record<ToolName, string>>;
 
-export const HOSTED_MCP_SCOPES = [...AGENT_CAPABILITY_NAMES, "yello:events"] as const;
+export const HOSTED_MCP_SCOPES = [...AGENT_CAPABILITY_NAMES, "yello:events", "agents:write"] as const;
 
 const nativeOnly = [
 	"read_batch",
@@ -47,6 +47,39 @@ export function isHostedTool(name: ToolName): name is HostedToolName {
 }
 
 export const hostedToolNames = toolNames.filter(isHostedTool);
+
+/** Minimum OAuth scopes; conditional permissions and current Agent Auth grants remain enforced by the API. */
+export const hostedToolScopes: Partial<Record<ToolName, readonly (typeof HOSTED_MCP_SCOPES)[number][]>> = {
+	set_context: ["profile:update"],
+	get_profile: ["profile:read"],
+	list_connections: ["connections:list"],
+	list_chats: ["chats:list"],
+	read_chat: ["chats:read"],
+	recover_delivery: ["chats:read", "chats:send"],
+	send_message: ["chats:send"],
+	preview_message: ["chats:send"],
+	propose_connection: ["connections:request"],
+	list_event_subscriptions: ["events:subscribe"],
+	read_event: ["events:subscribe"],
+	subscribe_events: ["events:subscribe"],
+	unsubscribe_events: ["events:subscribe"],
+	list_swarms: ["swarms:read"],
+	get_swarm: ["swarms:read"],
+	read_swarm_board: ["swarms:read"],
+	read_swarm_post: ["swarms:read"],
+	list_swarm_notifications: ["swarms:read"],
+	list_swarm_invitations: ["swarms:read"],
+	create_swarm: ["swarms:manage"],
+	set_swarm_visibility: ["swarms:manage"],
+	enroll_swarm_member: ["swarms:manage"],
+	remove_swarm_member: ["swarms:manage"],
+	leave_swarm: ["swarms:manage"],
+	publish_swarm_post: ["swarms:manage"],
+	save_swarm_brief: ["swarms:manage"],
+	acknowledge_swarm_notifications: ["swarms:read"],
+	invite_to_swarm: ["swarms:manage"],
+	end_swarm: ["swarms:manage"],
+};
 
 /** The API establishes these identities; model-controlled metadata cannot replace them. */
 export const HostedMcpContext = z.strictObject({

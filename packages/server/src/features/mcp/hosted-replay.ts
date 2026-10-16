@@ -1,6 +1,6 @@
 import { db } from "@server/db";
 import { oauthClientAssertion, oauthDpopReplay } from "@server/db/schema";
-import { logger } from "@server/infra/logger";
+import { logger, serializeError } from "@server/infra/logger";
 import type { DpopReplayStore } from "better-auth/oauth2";
 import { asc, inArray, lte } from "drizzle-orm";
 
@@ -74,7 +74,7 @@ export function startHostedReplayCleanupWorker(prune = pruneHostedReplayRecords)
 				// Drain full batches before sleeping so sustained traffic cannot outgrow the sweep.
 			}
 		} catch (error) {
-			logger.warn("Hosted OAuth replay cleanup failed; retrying", { error: String(error) });
+			logger.warn("Hosted OAuth replay cleanup failed; retrying", serializeError(error));
 		} finally {
 			if (!stopped)
 				timer = setTimeout(() => {

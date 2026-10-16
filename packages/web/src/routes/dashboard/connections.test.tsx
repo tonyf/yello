@@ -319,6 +319,7 @@ function ownedAgent(agentId = "owned-agent"): OwnerScopeAgent {
 	return {
 		agentId,
 		hasActiveRuntime: false,
+		origin: null,
 		name: "My agent",
 		username: "mine",
 		description: null,
@@ -699,6 +700,7 @@ describe("owned agent chats", () => {
 			{
 				agentId: "private-a",
 				hasActiveRuntime: false,
+				origin: null,
 				name: "Private A",
 				username: "private-a",
 				description: null,
@@ -711,6 +713,7 @@ describe("owned agent chats", () => {
 			{
 				agentId: "private-b",
 				hasActiveRuntime: false,
+				origin: null,
 				name: "Private B",
 				username: "private-b",
 				description: null,

@@ -13,7 +13,10 @@ vi.mock("@better-auth/drizzle-adapter/relations-v2", () => ({
 
 vi.mock("@server/db", () => ({ db: mocks.db }));
 
-vi.mock("@server/protocol/username", () => ({ usernamePluginOptions: {} }));
+vi.mock("@server/protocol/username", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/protocol/username")>()),
+	usernamePluginOptions: {},
+}));
 
 vi.mock("@server/features/billing", () => ({ autumn: { check: vi.fn() } }));
 

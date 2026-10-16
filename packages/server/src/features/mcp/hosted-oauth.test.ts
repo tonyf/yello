@@ -9,6 +9,8 @@ import { createLocalJWKSet, generateKeyPair, jwtVerify, SignJWT } from "jose";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { roundTripMcpOAuthQuery } from "../../../../web/src/lib/mcp-oauth-query.fixture";
+import { ensureHostProbeActor } from "../../../scripts/host-probe-actor";
+import { ensureHostProbeCredential } from "../../../scripts/host-probe-credential";
 
 vi.mock("@server/db", async () => {
 	const databaseUrl = process.env.HOSTED_OAUTH_TEST_DATABASE_URL;
@@ -44,6 +46,8 @@ vi.mock("@server/features/auth/auth", () => ({ auth: { api: {} } }));
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import type { AuthType } from "@server/features/auth/middleware";
+import { decryptSecret } from "@server/infra/secret-encryption";
+import { Username } from "@server/protocol/username";
 import { guardHostedOAuthCreation } from "./hosted-consent-adapter";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
 import { createHostedOAuthPlugins, HOSTED_OAUTH_DISABLED_PATHS } from "./hosted-oauth";
@@ -315,7 +319,7 @@ async function seed() {
 	return { owner, session, cookie, clientId, profiles };
 }
 
-function ownerApp(agent: AuthType["agent"] = null, agentSession: AuthType["agentSession"] = null) {
+function ownerApp(agent: AuthType["agent"] = null, agentSession: AuthType["agentSession"] = null, managed = true) {
 	return new Hono<{ Variables: AuthType }>()
 		.use("*", async (c, next) => {
 			c.set("user", fixture.owner);
@@ -324,10 +328,10 @@ function ownerApp(agent: AuthType["agent"] = null, agentSession: AuthType["agent
 			c.set("activeOrganizationId", null);
 			await next();
 		})
-		.route("/owner", createHostedOwnerRoutes(auth));
+		.route("/owner", createHostedOwnerRoutes(auth, { managed }));
 }
 
-async function beginFlow(includeScope = true) {
+async function beginFlow(includeScope = true, requestedScopes = scopes) {
 	const verifier = randomBytes(32).toString("base64url");
 
 	const query = new URLSearchParams({
@@ -337,7 +341,7 @@ async function beginFlow(includeScope = true) {
 		code_challenge: createHash("sha256").update(verifier).digest("base64url"),
 		code_challenge_method: "S256",
 		resource,
-		scope: scopes.join(" "),
+		scope: requestedScopes.join(" "),
 		state: crypto.randomUUID(),
 	});
 
@@ -408,7 +412,13 @@ test("owner selection survives real consent, code exchange, refresh and stored a
 	const prepared = await ownerRequest("prepare", { oauth_query: flow.oauth_query });
 
 	expect(prepared.status).toBe(200);
-	expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes });
+	expect(await prepared.json()).toEqual({
+		clientId: fixture.clientId,
+		resource,
+		scopes,
+		managed: true,
+		chatAgents: false,
+	});
 	const profile = fixture.profiles[0];
 
 	if (!profile) throw new Error("Missing actor fixture");
@@ -452,7 +462,13 @@ test("real provider signatures survive router entry, login, legal, and onboardin
 		expect(oauth_query).toBe(flow.oauth_query);
 		const prepared = await ownerRequest("prepare", { oauth_query });
 		expect(prepared.status).toBe(200);
-		expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes });
+		expect(await prepared.json()).toEqual({
+			clientId: fixture.clientId,
+			resource,
+			scopes,
+			managed: true,
+			chatAgents: false,
+		});
 	}
 });
 
@@ -963,4 +979,311 @@ test("missing origin cannot approve a cookie-authenticated owner choice", async 
 
 	expect(response.status).toBe(403);
 	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test("probe credential retries apply the configured password without changing account identity", async () => {
+	const password = "rotated-synthetic-probe-password-123";
+	const [before] = await db.select().from(s.account).where(eq(s.account.userId, fixture.owner.id));
+	await db.transaction((tx) => ensureHostProbeCredential(tx, fixture.owner.id, password));
+	await db.transaction((tx) => ensureHostProbeCredential(tx, fixture.owner.id, password));
+	const [after] = await db.select().from(s.account).where(eq(s.account.userId, fixture.owner.id));
+	expect(after?.id).toBe(before?.id);
+	expect(await db.select().from(s.account)).toHaveLength(1);
+
+	for (const [candidate, status] of [
+		["synthetic-only-password-123", 401],
+		[password, 200],
+	] as const) {
+		const response = await auth.handler(
+			new Request(`${issuer}/sign-in/email`, {
+				method: "POST",
+				headers: { "content-type": "application/json", origin: "https://auth.test" },
+				body: JSON.stringify({ email: fixture.owner.email, password: candidate }),
+			}),
+		);
+
+		expect(response.status).toBe(status);
+	}
+});
+
+test("probe credential seeding rejects a foreign account binding without modifying its password", async () => {
+	const originalOwner = fixture.owner.id;
+	const other = await seed();
+	await db.update(s.account).set({ userId: other.owner.id }).where(eq(s.account.accountId, originalOwner));
+	const [before] = await db.select().from(s.account).where(eq(s.account.accountId, originalOwner));
+	await expect(
+		db.transaction((tx) => ensureHostProbeCredential(tx, originalOwner, "synthetic-probe-password-123")),
+	).rejects.toThrow("Synthetic credential belongs to another actor");
+	const [after] = await db.select().from(s.account).where(eq(s.account.accountId, originalOwner));
+	expect(after?.password).toBe(before?.password);
+	expect(after?.userId).toBe(other.owner.id);
+});
+
+test("the isolated probe actor survives concurrent seed retries without granting capabilities before OAuth consent", async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	await db.delete(s.agentProfile).where(eq(s.agentProfile.userId, fixture.owner.id));
+	await db.delete(s.agentHost).where(eq(s.agentHost.userId, fixture.owner.id));
+
+	const profiles = await Promise.all(
+		[1, 2].map(() => db.transaction((tx) => ensureHostProbeActor(tx, fixture.owner.id, resource))),
+	);
+
+	expect(profiles[0]).toBe(profiles[1]);
+	const [managed] = await db.select().from(s.mcpManagedRuntime);
+	expect(managed?.profileId).toBe(profiles[0]);
+	expect(await db.select().from(s.agentProfile)).toHaveLength(1);
+	expect(await db.select().from(s.agentCapabilityGrant)).toHaveLength(0);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+
+	const requested = [...scopes, "events:subscribe"];
+	await db.update(s.oauthClient).set({ scopes: requested }).where(eq(s.oauthClient.clientId, fixture.clientId));
+	const flow = await beginFlow(true, requested);
+
+	const response = await ownerRequest(
+		"approve",
+		{ oauth_query: flow.oauth_query, profileId: profiles[0], scopes: requested },
+		ownerApp(null, null, false),
+	);
+
+	expect(response.status).toBe(200);
+	expect((await db.select().from(s.agentCapabilityGrant)).map((grant) => grant.capability).sort()).toEqual([
+		"events:subscribe",
+		"profile:read",
+	]);
+	expect((await db.select().from(s.mcpManagedRuntime))[0]?.keys).toBe(managed?.keys);
+});
+
+test("probe seed refuses to replace a revoked actor", async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	await db.delete(s.agentProfile).where(eq(s.agentProfile.userId, fixture.owner.id));
+	await db.delete(s.agentHost).where(eq(s.agentHost.userId, fixture.owner.id));
+	const profileId = await db.transaction((tx) => ensureHostProbeActor(tx, fixture.owner.id, resource));
+	const [managed] = await db.select().from(s.mcpManagedRuntime);
+	await db
+		.update(s.agentAuth)
+		.set({ status: "revoked" })
+		.where(eq(s.agentAuth.id, z.string().parse(managed?.runtimeId)));
+	await expect(db.transaction((tx) => ensureHostProbeActor(tx, fixture.owner.id, resource))).rejects.toThrow(
+		"Synthetic probe actor changed; inspect before replacing it",
+	);
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(0);
+	expect((await db.select().from(s.agentProfile))[0]?.id).toBe(profileId);
+});
+
+test("a cloud-only owner creates one private persistent identity through real consent and retains it through refresh and reconnect", async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	await db.delete(s.agentProfile).where(eq(s.agentProfile.userId, fixture.owner.id));
+	await db.delete(s.agentHost).where(eq(s.agentHost.userId, fixture.owner.id));
+	const flow = await beginFlow();
+	const body = { oauth_query: flow.oauth_query, createCloudAgent: { name: "Cloud research" }, scopes };
+	const response = await ownerRequest("approve", body);
+	expect(response.status).toBe(200);
+	const code = new URL((await response.json()).url).searchParams.get("code");
+
+	const tokensResponse = await token({
+		grant_type: "authorization_code",
+		code: z.string().parse(code),
+		code_verifier: flow.verifier,
+		redirect_uri: "https://client.test/callback",
+	});
+
+	expect(tokensResponse.status).toBe(200);
+	const tokens = await tokensResponse.json();
+	const [managed] = await db.select().from(s.mcpManagedRuntime);
+	expect(managed).toBeDefined();
+	const [profile] = await db.select().from(s.agentProfile);
+	expect(profile).toMatchObject({
+		id: managed?.profileId,
+		name: "Cloud research",
+		visibility: "private",
+		kind: "persistent",
+		organizationId: null,
+	});
+	expect(Username.parse(profile?.username)).toBe(profile?.username);
+	const keys = JSON.parse(await decryptSecret(z.string().parse(managed?.keys)));
+	expect(keys.host.kty).toBe("OKP");
+	expect(keys.agent.d).toBeTruthy();
+	expect(managed?.keys).not.toContain(keys.agent.d);
+	const grants = await db.select().from(s.agentCapabilityGrant);
+	expect(grants.map((grant) => grant.capability)).toEqual(["profile:read"]);
+	const refreshed = await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+	expect(refreshed.status).toBe(200);
+	const claims = await verifyToken((await refreshed.json()).access_token);
+
+	const principal = await resolveHostedAgentPrincipal(
+		z
+			.object({ sub: z.string(), client_id: z.string(), sid: z.string(), mcp_grant: z.string(), scope: z.string() })
+			.parse(claims),
+		resource,
+	);
+
+	expect(principal?.auth.agent.id).toBe(profile?.id);
+	const reconnect = await beginFlow();
+	await approve(reconnect, z.string().parse(profile?.id));
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(1);
+	expect(await db.select().from(s.agentProfile)).toHaveLength(1);
+});
+
+test("repeated cloud approval is idempotent and cannot retarget an existing actor choice", async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	const flow = await beginFlow();
+	const body = { oauth_query: flow.oauth_query, createCloudAgent: { name: "Cloud research" }, scopes };
+	const responses = await Promise.all([ownerRequest("approve", body), ownerRequest("approve", body)]);
+	expect(responses.map((response) => response.status)).toEqual([200, 200]);
+	expect(await db.select().from(s.oauthConsent)).toHaveLength(1);
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(1);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(1);
+	expect(
+		(await ownerRequest("approve", { oauth_query: flow.oauth_query, profileId: fixture.profiles[0]?.id, scopes }))
+			.status,
+	).toBe(409);
+});
+
+test("new cloud consent grants only approved capabilities and renews sharing without extending duplicate approvals", async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	const initialScopes = [...scopes, "profile:publish"];
+	await db
+		.update(s.oauthClient)
+		.set({ scopes: [...initialScopes, "chats:send", "profile:share"] })
+		.where(eq(s.oauthClient.clientId, fixture.clientId));
+	const initial = await beginFlow(true, initialScopes);
+	expect(
+		(
+			await ownerRequest("approve", {
+				oauth_query: initial.oauth_query,
+				createCloudAgent: { name: "Cloud research" },
+				scopes: initialScopes,
+			})
+		).status,
+	).toBe(200);
+	const [managed] = await db.select().from(s.mcpManagedRuntime);
+	const runtimeId = z.string().parse(managed?.runtimeId);
+	const profileId = z.string().parse(managed?.profileId);
+	const expired = new Date(Date.now() - 60_000);
+	await db
+		.update(s.agentCapabilityGrant)
+		.set({ expiresAt: expired })
+		.where(eq(s.agentCapabilityGrant.agentId, runtimeId));
+	const requested = [...initialScopes, "chats:send", "profile:share"];
+	const approved = [...initialScopes, "chats:send"];
+	const reconnect = await beginFlow(true, requested);
+	await approve(reconnect, profileId, approved);
+
+	const grants = (await db.select().from(s.agentCapabilityGrant)).filter(
+		(grant) => grant.agentId === runtimeId && grant.status === "active",
+	);
+
+	expect(grants.map((grant) => grant.capability).sort()).toEqual(["chats:send", "profile:publish", "profile:read"]);
+	const publish = grants.find((grant) => grant.capability === "profile:publish");
+	expect(publish?.expiresAt?.getTime()).toBeGreaterThan(Date.now());
+
+	const [consent] = (await db.select().from(s.mcpAgentGrant)).filter(
+		(grant) => grant.profileId === profileId && grant.approvedScopes.includes("chats:send"),
+	);
+
+	const principal = await resolveHostedAgentPrincipal(
+		{
+			sub: fixture.owner.id,
+			client_id: fixture.clientId,
+			sid: fixture.session.id,
+			mcp_grant: z.string().parse(consent?.id),
+			scope: approved.join(" "),
+		},
+		resource,
+	);
+
+	expect(principal?.auth.agentSession.agent.capabilityGrants.map((grant) => grant.capability).sort()).toEqual([
+		"chats:send",
+		"profile:publish",
+		"profile:read",
+	]);
+	const snapshot = JSON.stringify(await db.select().from(s.agentCapabilityGrant));
+	await approve(reconnect, profileId, approved);
+	expect(JSON.stringify(await db.select().from(s.agentCapabilityGrant))).toBe(snapshot);
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(1);
+});
+
+test("consent for a native profile cannot create runtime capability grants", async () => {
+	const approved = [...scopes, "chats:send"];
+	await db.update(s.oauthClient).set({ scopes: approved }).where(eq(s.oauthClient.clientId, fixture.clientId));
+	const flow = await beginFlow(true, approved);
+	await approve(flow, z.string().parse(fixture.profiles[0]?.id), approved);
+	expect((await db.select().from(s.agentCapabilityGrant)).map((grant) => grant.capability)).toEqual([
+		"profile:read",
+		"profile:read",
+	]);
+});
+
+test("invalid or denied cloud consent cannot provision identity or signing material", async () => {
+	const flow = await beginFlow();
+	const body = { oauth_query: flow.oauth_query, createCloudAgent: { name: "Cloud research" }, scopes };
+	expect((await ownerRequest("approve", { ...body, profileId: fixture.profiles[0]?.id })).status).toBe(400);
+	expect((await ownerRequest("approve", { ...body, scopes: [...scopes, "chats:send"] })).status).toBe(400);
+	expect((await ownerRequest("deny", { oauth_query: flow.oauth_query })).status).toBe(200);
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(0);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+});
+
+test("cloud creation is unavailable without managed routing while existing native selection works", async () => {
+	const flow = await beginFlow();
+	const app = ownerApp(null, null, false);
+	const prepared = await ownerRequest("prepare", { oauth_query: flow.oauth_query }, app);
+	expect(prepared.status).toBe(200);
+	expect(await prepared.json()).toMatchObject({ managed: false });
+
+	const response = await ownerRequest(
+		"approve",
+		{
+			oauth_query: flow.oauth_query,
+			createCloudAgent: { name: "Unavailable cloud" },
+			scopes,
+		},
+		app,
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toEqual({ error: "hosted_cloud_unavailable" });
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(0);
+	expect(await db.select().from(s.mcpAgentGrant)).toHaveLength(0);
+	expect(
+		(
+			await ownerRequest(
+				"approve",
+				{
+					oauth_query: flow.oauth_query,
+					profileId: fixture.profiles[0]?.id,
+					scopes,
+				},
+				app,
+			)
+		).status,
+	).toBe(200);
+});
+
+test("cloud revocation removes signing material and invalidates issued principals", async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	const flow = await beginFlow();
+
+	const response = await ownerRequest("approve", {
+		oauth_query: flow.oauth_query,
+		createCloudAgent: { name: "Cloud research" },
+		scopes,
+	});
+
+	expect(response.status).toBe(200);
+	const [managed] = await db.select().from(s.mcpManagedRuntime);
+	const runtimeId = z.string().parse(managed?.runtimeId);
+	await db.update(s.agentAuth).set({ status: "revoked" }).where(eq(s.agentAuth.id, runtimeId));
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(0);
+	const { applyAgentProfileLifecycle } = await import("@server/features/agents/agent-profile-lifecycle");
+	await applyAgentProfileLifecycle({ type: "agent.revoked", agentId: runtimeId });
+	expect(await db.select().from(s.mcpManagedRuntime)).toHaveLength(0);
+
+	const [profile] = await db
+		.select()
+		.from(s.agentProfile)
+		.where(eq(s.agentProfile.id, z.string().parse(managed?.profileId)));
+
+	expect(profile?.agentAuthId).toBeNull();
+	expect(profile?.kind).toBe("persistent");
 });

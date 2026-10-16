@@ -55,6 +55,7 @@ const agent: EditableAgent = {
 	image: null,
 	lastActiveAt: null,
 	hasActiveRuntime: true,
+	origin: null,
 };
 
 const organization: Scope = {

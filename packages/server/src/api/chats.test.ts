@@ -6,6 +6,7 @@ import { DirectionalStore } from "@server/features/chat/directional-store";
 import { apiBodyLimit } from "@server/http/middleware";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { decodeConversationCursor, newDirectionalLayout } from "@server/protocol/directional";
+import { API_BODY_LIMIT_BYTES } from "@server/protocol/limits";
 import { RULE_ERROR_STATUS } from "@server/protocol/outbound-rules";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
@@ -665,7 +666,7 @@ it("checks owner, fence, generation, and active status without exposing credenti
 it("rejects an oversized encoded message before the append handler", async () => {
 	const limited = new Hono().use("*", apiBodyLimit).route("/", app);
 	const input = body();
-	input.message.content = "🦊".repeat(100000);
+	input.message.content = "🦊".repeat(Math.floor(API_BODY_LIMIT_BYTES / 4) + 1);
 
 	const response = await limited.request(`/${chatId}/messages`, {
 		method: "POST",

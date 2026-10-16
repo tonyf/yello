@@ -97,6 +97,18 @@ export async function updateOwnedAgent(agentId: string, userId: string, body: Ow
 			await validateOrganization(tx, userId, profile, body);
 			const next = { ...profile, ...body };
 
+			const [cloudChat] = await tx
+				.select({ id: schema.mcpChatBinding.id })
+				.from(schema.mcpChatBinding)
+				.where(eq(schema.mcpChatBinding.profileId, profile.id));
+
+			if (cloudChat && next.kind !== "persistent")
+				throw new OwnedAgentError(
+					400,
+					"cloud_chat_profile_is_persistent",
+					"Cloud chat agents keep a persistent profile",
+				);
+
 			// Serialize public kind changes with admissions before checking expiry:
 			// an ephemeral identity must not disappear from the count mid-conversion.
 			if (next.kind !== profile.kind && next.visibility === "public") await lockPublicAgentScope(tx, next);

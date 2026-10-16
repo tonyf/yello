@@ -4,6 +4,7 @@ import { isAPIError } from "better-auth/api";
 import { Hono } from "hono";
 import { validator } from "hono-openapi";
 import { z } from "zod";
+import { CloudContextError } from "./cloud-connection";
 import { approveHostedOwnerSelection, type HostedFlowOwner, type HostedOwnerFlow } from "./hosted-owner-flow";
 import { HOSTED_MCP_SCOPES } from "./hosted-principal";
 
@@ -26,17 +27,29 @@ type HostedOwnerAuth = {
 
 const flowBody = z.object({ oauth_query: z.string().min(1).max(16_384) });
 
-const approvalBody = flowBody.extend({
-	profileId: z.uuid(),
-	scopes: z.array(z.enum([...HOSTED_MCP_SCOPES, "offline_access"])).min(1),
-});
+const approvalBody = flowBody
+	.extend({
+		profileId: z.uuid().optional(),
+		createCloudAgent: z.strictObject({ name: z.string().trim().min(1).max(100) }).optional(),
+		createChatAgents: z.literal(true).optional(),
+		scopes: z.array(z.enum([...HOSTED_MCP_SCOPES, "offline_access"])).min(1),
+	})
+	.refine(
+		(value) => [value.profileId, value.createCloudAgent, value.createChatAgents].filter(Boolean).length === 1,
+		"Select one connection mode",
+	);
 
 const knownErrorStatus = z.union([z.literal(400), z.literal(401), z.literal(403), z.literal(404), z.literal(409)]);
 
 /** Mount after normal authentication; hosted agent contexts fail the existing owner guard. */
-export function createHostedOwnerRoutes(auth: HostedOwnerAuth) {
+export function createHostedOwnerRoutes(
+	auth: HostedOwnerAuth,
+	options: { managed: boolean; chatAgents?: boolean } = { managed: false },
+) {
 	return new Hono<{ Variables: AuthenticatedAuthType }>()
 		.onError((error, c) => {
+			if (error instanceof CloudContextError) return c.json({ error: error.code }, error.status);
+
 			if (error instanceof OwnedAgentError)
 				return c.json({ error: error.code, message: error.message }, error.status);
 
@@ -64,6 +77,8 @@ export function createHostedOwnerRoutes(auth: HostedOwnerAuth) {
 				clientId: verified.flow.clientId,
 				resource: verified.flow.resource,
 				scopes: verified.flow.scopes,
+				managed: options.managed,
+				chatAgents: options.chatAgents === true,
 			});
 		})
 		.post("/approve", validator("json", approvalBody), async (c) => {
@@ -78,7 +93,21 @@ export function createHostedOwnerRoutes(auth: HostedOwnerAuth) {
 
 			if (verified.owner.userId !== c.get("user").id) return c.json({ error: "hosted_owner_mismatch" }, 403);
 
-			await approveHostedOwnerSelection(verified.owner, verified.flow, body.profileId, body.scopes);
+			const selection = body.createChatAgents
+				? { createChatAgents: true as const }
+				: (body.profileId ?? (body.createCloudAgent && { createCloudAgent: body.createCloudAgent }));
+
+			if (body.createChatAgents && (!options.managed || !options.chatAgents))
+				return c.json({ error: "hosted_cloud_unavailable" }, 403);
+
+			if (options.chatAgents && !body.createChatAgents)
+				return c.json({ error: "cloud_connection_consent_required" }, 403);
+
+			if (body.createCloudAgent && !options.managed) return c.json({ error: "hosted_cloud_unavailable" }, 403);
+
+			if (!selection) return c.json({ error: "hosted_agent_choice_required" }, 400);
+
+			await approveHostedOwnerSelection(verified.owner, verified.flow, selection, body.scopes);
 
 			return c.json(
 				await auth.api.oauth2Consent({

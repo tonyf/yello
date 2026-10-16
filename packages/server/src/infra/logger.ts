@@ -56,8 +56,21 @@ export const logger = {
 
 export function serializeError(cause: unknown) {
 	if (cause instanceof Error) {
-		return { error: cause.message, stack: cause.stack, name: cause.name };
+		// Driver/parser messages and the first stack line can contain complete input.
+		const name = cause.constructor.name;
+		let current = cause;
+
+		for (let depth = 0; depth < 4; depth++) {
+			const state = z.object({ code: z.string().regex(/^[0-9A-Z]{5}$/) }).safeParse(current);
+
+			if (state.success) return { name, code: state.data.code };
+
+			if (!(current.cause instanceof Error)) break;
+			current = current.cause;
+		}
+
+		return { name, code: null };
 	}
 
-	return { error: String(cause) };
+	return { name: "NonErrorThrown", code: null };
 }

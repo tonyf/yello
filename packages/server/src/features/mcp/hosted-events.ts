@@ -1,27 +1,24 @@
 import { db, type DbTransaction } from "@server/db";
 import {
-	agentAuth,
-	agentCapabilityGrant,
-	agentHost,
 	eventDelivery,
 	eventPublication,
 	eventSubscription,
 	mcpAgentGrant,
 	mcpEventDelivery,
 	mcpEventSubscription,
-	session,
 } from "@server/db/schema";
-import { eventCapabilityCondition } from "@server/features/events/authority";
 import { currentSubscription } from "@server/features/events/publication";
 import { hasAcceptedTerms, legalScope } from "@server/features/legal";
 import { InboxRecord } from "@server/protocol/events";
-import { and, asc, count, eq, gt, isNotNull, lte, notExists, sql } from "drizzle-orm";
+import { and, asc, count, eq, exists, gt, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { hostedEventAuthority, hostedEventRecipient, lockHostedEventParents } from "./hosted-event-authority";
 import {
 	createHostedWebhookTransport,
 	createWebhookSecretStore,
 	HOSTED_EVENT_NAME,
-	HostedEventArguments,
+	HostedEventDefinition,
 	HostedEventData,
 	HostedEventError,
 	HostedEventSubscribe,
@@ -29,7 +26,6 @@ import {
 	hostedDeliveryId,
 	hostedSubscriptionId,
 } from "./hosted-event-protocol";
-import { lockHostedGrantParents, resolveHostedAgentPrincipal } from "./hosted-grants";
 import type { HostedAgentPrincipal, RevalidateHostedPrincipal } from "./hosted-principal";
 import { requestPublicHttps } from "./public-https";
 
@@ -46,6 +42,10 @@ const MAX_ATTEMPTS = 6;
 const ATTEMPT_LEASE_MS = 30_000;
 
 const BATCH_SIZE = 100;
+
+const earlierDelivery = alias(mcpEventDelivery, "earlier_cloud_delivery");
+
+const activeSubscription = alias(mcpEventSubscription, "active_cloud_subscription");
 
 type Subscription = typeof mcpEventSubscription.$inferSelect;
 
@@ -68,8 +68,16 @@ function hasVerifiedCallback(subscription: Subscription | undefined, now = new D
 	return !!subscription && subscription.expiresAt > now && subscription.verifiedUntil > now;
 }
 
-async function authorizeDelivery(tx: DbTransaction, subscription: Subscription, job: Delivery) {
-	const authority = await grantAuthority(tx, subscription.grantId, subscription.scopeCeiling);
+export async function authorizeHostedOwnerDelivery(tx: DbTransaction, subscription: Subscription, job: Delivery) {
+	if (!subscription.ruleId || !job.deliveryId) return { authority: null, retire: true };
+
+	const authority = await hostedEventAuthority(
+		tx,
+		subscription.grantId,
+		subscription.scopeCeiling,
+		false,
+		subscription.bindingId,
+	);
 
 	if (!authority || subscription.expiresAt <= new Date()) return { authority: null, retire: true };
 
@@ -91,6 +99,7 @@ async function authorizeDelivery(tx: DbTransaction, subscription: Subscription, 
 				eq(eventDelivery.agentId, authority.principal.auth.agent.id),
 				eq(eventDelivery.userId, authority.principal.auth.user.id),
 				eq(eventDelivery.subscriptionId, subscription.ruleId),
+				isNotNull(eventDelivery.position),
 				gt(eventPublication.expiresAt, new Date()),
 			),
 		);
@@ -143,6 +152,9 @@ async function recordAttemptResult(
 
 	if (status === 410)
 		await tx.update(mcpEventSubscription).set({ expiresAt: now }).where(eq(mcpEventSubscription.id, subscription.id));
+
+	if (subscription.policyId && state === "failed")
+		await tx.update(mcpEventSubscription).set({ pausedAt: now }).where(eq(mcpEventSubscription.id, subscription.id));
 }
 
 function denied(): never {
@@ -188,73 +200,17 @@ async function requireRule(
 	return rule;
 }
 
-/** Grant locks serialize refresh/revocation with a delivery; this never treats stored OAuth as a bearer. */
-async function grantAuthority(tx: DbTransaction, grantId: string, scopes: readonly string[], exclusive = false) {
-	if (!(await lockHostedGrantParents(tx, grantId))) return null;
-	const query = tx.select().from(mcpAgentGrant).where(eq(mcpAgentGrant.id, grantId));
-	const [grant] = await query.for(exclusive ? "update" : "share");
-
-	if (!grant) return null;
-
-	const principal = await resolveHostedAgentPrincipal(
-		{
-			sub: grant.userId,
-			client_id: grant.clientId,
-			sid: grant.sessionId,
-			mcp_grant: grant.id,
-			scope: scopes.join(" "),
-		},
-		grant.resource,
-		{ database: tx, lock: true },
-	);
-
-	if (!principal) return null;
-
-	const [lifetime] = await tx
-		.select({
-			sessionExpires: session.expiresAt,
-			runtimeExpires: agentAuth.expiresAt,
-			hostExpires: agentHost.expiresAt,
-		})
-		.from(session)
-		.innerJoin(agentAuth, eq(agentAuth.id, grant.runtimeId))
-		.innerJoin(agentHost, eq(agentHost.id, agentAuth.hostId))
-		.where(eq(session.id, grant.sessionId));
-
-	if (!lifetime) return null;
-
-	const eventGrants = await tx
-		.select({ expiresAt: agentCapabilityGrant.expiresAt })
-		.from(agentCapabilityGrant)
-		.where(eventCapabilityCondition(grant.runtimeId));
-
-	if (!eventGrants.length) return null;
-
-	const eventExpiresAt = Math.max(...eventGrants.map((entry) => entry.expiresAt?.getTime() ?? Infinity));
-
-	const expiresAt = new Date(
-		Math.min(
-			grant.expiresAt.getTime(),
-			lifetime.sessionExpires.getTime(),
-			lifetime.runtimeExpires?.getTime() ?? Infinity,
-			lifetime.hostExpires?.getTime() ?? Infinity,
-			eventExpiresAt,
-		),
-	);
-
-	if (expiresAt <= new Date()) return null;
-
-	return { principal, expiresAt };
-}
-
 /** Reconciliation holds cascade parents and validates the selected subscription incarnation before enqueue. */
 async function enqueueDelivery(
 	subscription: Subscription,
 	delivery: typeof eventDelivery.$inferSelect,
 	startedAt: string,
 ) {
+	if (!subscription.ruleId) return;
+	const ruleId = subscription.ruleId;
+
 	return db.transaction(async (tx) => {
-		if (!(await lockHostedGrantParents(tx, subscription.grantId))) return;
+		if (!(await lockHostedEventParents(tx, subscription.grantId, subscription.bindingId))) return;
 
 		const [grant] = await tx
 			.select()
@@ -263,6 +219,10 @@ async function enqueueDelivery(
 			.for("share");
 
 		if (!grant) return;
+
+		const profileId = await hostedEventRecipient(tx, grant, subscription.bindingId);
+
+		if (!profileId) return;
 
 		const [publication] = await tx
 			.select({ id: eventPublication.id })
@@ -283,7 +243,7 @@ async function enqueueDelivery(
 		const [rule] = await tx
 			.select({ id: eventSubscription.id })
 			.from(eventSubscription)
-			.where(eq(eventSubscription.id, subscription.ruleId))
+			.where(eq(eventSubscription.id, ruleId))
 			.for("share");
 
 		if (!rule) return;
@@ -303,11 +263,11 @@ async function enqueueDelivery(
 				and(
 					eq(mcpEventSubscription.id, subscription.id),
 					eq(mcpEventSubscription.grantId, grant.id),
-					eq(mcpEventSubscription.ruleId, subscription.ruleId),
+					eq(mcpEventSubscription.ruleId, ruleId),
 					eq(mcpEventSubscription.startedAt, sql`${startedAt}::timestamptz`),
 					gt(mcpEventSubscription.expiresAt, new Date()),
 					gt(eventPublication.expiresAt, new Date()),
-					eq(eventDelivery.agentId, grant.profileId),
+					eq(eventDelivery.agentId, profileId),
 					eq(eventDelivery.userId, grant.userId),
 					eq(eventDelivery.subscriptionId, mcpEventSubscription.ruleId),
 					isNotNull(eventDelivery.position),
@@ -320,15 +280,22 @@ async function enqueueDelivery(
 		const record = InboxRecord.parse(current.delivery.record);
 		const id = hostedDeliveryId(current.subscription.id, current.delivery.id);
 
+		const data = HostedEventData.parse({
+			agent_id: current.delivery.agentId,
+			subscription_id: current.delivery.subscriptionId,
+			delivery_id: current.delivery.id,
+		});
+
+		if (subscription.bindingId) {
+			data.context_delivery_id = id;
+			data.binding_id = subscription.bindingId;
+		}
+
 		const body = JSON.stringify({
 			eventId: id,
 			name: HOSTED_EVENT_NAME,
 			timestamp: record.event.occurredAt ?? record.matchedAt,
-			data: HostedEventData.parse({
-				agent_id: current.delivery.agentId,
-				subscription_id: current.delivery.subscriptionId,
-				delivery_id: current.delivery.id,
-			}),
+			data,
 			cursor: null,
 		});
 
@@ -346,7 +313,10 @@ async function enqueueDelivery(
 }
 
 /** Trusted source configuration; no endpoint or background worker is activated by importing this module. */
-export function createHostedEvents(config: { encryptionKey: string; transport?: typeof requestPublicHttps }) {
+export function createHostedCallbackLifecycle(config: {
+	encryptionKey: string;
+	transport?: typeof requestPublicHttps;
+}) {
 	const secrets = createWebhookSecretStore(config.encryptionKey);
 	const webhook = createHostedWebhookTransport(config.transport);
 
@@ -420,6 +390,40 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 		return keys;
 	}
 
+	return { secrets, webhook, rotation, cachedVerification, needsVerification, signingKeys };
+}
+
+export type HostedMessageSource = {
+	enqueue(): Promise<number>;
+	prune?(): Promise<number>;
+	lockParents(tx: DbTransaction, subscription: Subscription): Promise<boolean>;
+	authorize(
+		tx: DbTransaction,
+		subscription: Subscription,
+		job: Delivery,
+	): Promise<{ authority: { expiresAt: Date; publicationExpiresAt: Date } | null; retire: boolean }>;
+};
+
+async function authorizeHostedJob(
+	tx: DbTransaction,
+	subscription: Subscription,
+	job: Delivery,
+	messages?: HostedMessageSource,
+) {
+	if (subscription.policyId)
+		return (await messages?.authorize(tx, subscription, job)) ?? { authority: null, retire: true };
+
+	return authorizeHostedOwnerDelivery(tx, subscription, job);
+}
+
+export function createHostedEvents(config: {
+	encryptionKey: string;
+	transport?: typeof requestPublicHttps;
+	messages?: HostedMessageSource;
+}) {
+	const { secrets, webhook, rotation, cachedVerification, needsVerification, signingKeys } =
+		createHostedCallbackLifecycle(config);
+
 	return {
 		list: async (principal: HostedAgentPrincipal) => {
 			try {
@@ -430,16 +434,7 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			}
 
 			return {
-				events: [
-					{
-						name: HOSTED_EVENT_NAME,
-						description:
-							"A new owner-routed event is available for this agent's existing subscription. Use read_event with the delivery_id to retrieve the record. Webhook receipt does not acknowledge the native inbox.",
-						delivery: ["webhook"],
-						inputSchema: z.json().parse(z.toJSONSchema(HostedEventArguments)),
-						payloadSchema: z.json().parse(z.toJSONSchema(HostedEventData)),
-					},
-				],
+				events: [HostedEventDefinition],
 			};
 		},
 
@@ -448,6 +443,7 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			raw: z.infer<typeof HostedEventSubscribe>,
 			revalidate: RevalidateHostedPrincipal,
 			signal: AbortSignal,
+			bindingId?: string,
 		) => {
 			const input = HostedEventSubscribe.parse(raw);
 			await requireRule(principal, input.arguments.subscription_id);
@@ -484,7 +480,7 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 				denied();
 
 			return db.transaction(async (tx) => {
-				const authority = await grantAuthority(tx, current.grantId, current.consentedScopes, true);
+				const authority = await hostedEventAuthority(tx, current.grantId, current.consentedScopes, true, bindingId);
 
 				if (!authority) denied();
 				await requireRule(authority.principal, input.arguments.subscription_id, { database: tx, lock: true });
@@ -510,7 +506,7 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 					? existing.scopeCeiling.filter((scope) => current.consentedScopes.includes(scope))
 					: current.consentedScopes;
 
-				const narrowed = await grantAuthority(tx, current.grantId, scopeCeiling);
+				const narrowed = await hostedEventAuthority(tx, current.grantId, scopeCeiling, false, bindingId);
 
 				if (!narrowed) denied();
 				await requireRule(narrowed.principal, input.arguments.subscription_id, { database: tx, lock: true });
@@ -543,6 +539,7 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 					id,
 					grantId: current.grantId,
 					ruleId: input.arguments.subscription_id,
+					bindingId,
 					scopeCeiling,
 					callbackUrl: input.delivery.url,
 					secret: sealed,
@@ -573,19 +570,32 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			principal: HostedAgentPrincipal,
 			raw: z.infer<typeof HostedEventUnsubscribe>,
 			signal: AbortSignal,
+			bindingId?: string,
 		) => {
 			const input = HostedEventUnsubscribe.parse(raw);
 			const id = hostedSubscriptionId(principal.grantId, principal.resource, input);
 
 			return db.transaction(async (tx) => {
-				const authority = await grantAuthority(tx, principal.grantId, principal.consentedScopes, true);
+				const authority = await hostedEventAuthority(
+					tx,
+					principal.grantId,
+					principal.consentedScopes,
+					true,
+					bindingId,
+				);
 
 				if (!authority) denied();
 				requireEventScopes(authority.principal);
 				signal.throwIfAborted();
 				await tx
 					.delete(mcpEventSubscription)
-					.where(and(eq(mcpEventSubscription.id, id), eq(mcpEventSubscription.grantId, principal.grantId)));
+					.where(
+						and(
+							eq(mcpEventSubscription.id, id),
+							eq(mcpEventSubscription.grantId, principal.grantId),
+							bindingId ? eq(mcpEventSubscription.bindingId, bindingId) : undefined,
+						),
+					);
 
 				if (authority.expiresAt <= new Date()) denied();
 
@@ -595,6 +605,8 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 
 		/** Reconcile bounded batches from the durable router journal, independently of Redis or process memory. */
 		enqueue: async () => {
+			const messageCount = (await config.messages?.enqueue()) ?? 0;
+
 			const rows = await db
 				.select({
 					subscription: mcpEventSubscription,
@@ -629,7 +641,7 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			for (const { subscription, delivery, startedAt } of rows)
 				await enqueueDelivery(subscription, delivery, startedAt);
 
-			return rows.length;
+			return rows.length + messageCount;
 		},
 
 		deliverOne: async (signal: AbortSignal) => {
@@ -642,26 +654,52 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 				const [job] = await tx
 					.select()
 					.from(mcpEventDelivery)
-					.where(and(eq(mcpEventDelivery.status, "pending"), lte(mcpEventDelivery.nextAttemptAt, now)))
+					.where(
+						and(
+							eq(mcpEventDelivery.status, "pending"),
+							lte(mcpEventDelivery.nextAttemptAt, now),
+							or(
+								isNull(mcpEventDelivery.unitId),
+								and(
+									notExists(
+										tx
+											.select({ id: earlierDelivery.id })
+											.from(earlierDelivery)
+											.where(
+												and(
+													eq(earlierDelivery.subscriptionId, mcpEventDelivery.subscriptionId),
+													lt(earlierDelivery.journalPosition, mcpEventDelivery.journalPosition),
+													sql`${earlierDelivery.status} not in ('delivered','retired')`,
+												),
+											),
+									),
+									exists(
+										tx
+											.select({ id: activeSubscription.id })
+											.from(activeSubscription)
+											.where(
+												and(
+													eq(activeSubscription.id, mcpEventDelivery.subscriptionId),
+													isNull(activeSubscription.pausedAt),
+												),
+											),
+									),
+								),
+							),
+						),
+					)
 					.orderBy(asc(mcpEventDelivery.nextAttemptAt), asc(mcpEventDelivery.id))
 					.limit(1)
 					.for("update", { skipLocked: true });
 
 				if (!job) return null;
 
-				if (job.attempts >= MAX_ATTEMPTS) {
-					await tx
-						.update(mcpEventDelivery)
-						.set({ status: "failed", completedAt: now })
-						.where(eq(mcpEventDelivery.id, job.id));
-
-					return null;
-				}
+				const exhausted = job.attempts >= MAX_ATTEMPTS;
 
 				const [value] = await tx
 					.update(mcpEventDelivery)
 					.set({
-						attempts: job.attempts + 1,
+						attempts: exhausted ? job.attempts : job.attempts + 1,
 						leaseToken: crypto.randomUUID(),
 						leaseExpiresAt: new Date(now.getTime() + ATTEMPT_LEASE_MS),
 						nextAttemptAt: new Date(now.getTime() + ATTEMPT_LEASE_MS),
@@ -669,7 +707,7 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 					.where(eq(mcpEventDelivery.id, job.id))
 					.returning();
 
-				return value ?? null;
+				return value ? { ...value, exhausted } : null;
 			});
 
 			if (!claimed) return false;
@@ -685,7 +723,12 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			if (!binding) return true;
 			await db.transaction(async (tx) => {
 				// Match cascading owner/client/session/host/runtime/profile deletion before locking their child grant.
-				if (!(await lockHostedGrantParents(tx, binding.subscription.grantId))) return;
+				if (binding.subscription.policyId) {
+					if (!config.messages || !(await config.messages.lockParents(tx, binding.subscription))) return;
+				} else if (
+					!(await lockHostedEventParents(tx, binding.subscription.grantId, binding.subscription.bindingId))
+				)
+					return;
 				await tx
 					.select({ id: mcpAgentGrant.id })
 					.from(mcpAgentGrant)
@@ -693,11 +736,12 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 					.for("share");
 
 				// Native unsubscribe locks this parent before cascading into the webhook child.
-				await tx
-					.select({ id: eventSubscription.id })
-					.from(eventSubscription)
-					.where(eq(eventSubscription.id, binding.subscription.ruleId))
-					.for("share");
+				if (binding.subscription.ruleId)
+					await tx
+						.select({ id: eventSubscription.id })
+						.from(eventSubscription)
+						.where(eq(eventSubscription.id, binding.subscription.ruleId))
+						.for("share");
 
 				const [subscription] = await tx
 					.select()
@@ -712,7 +756,16 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 					.for("update");
 
 				if (!subscription || !job || !job.leaseExpiresAt || job.leaseExpiresAt <= new Date()) return;
-				const authorization = await authorizeDelivery(tx, subscription, job);
+
+				if (claimed.exhausted) {
+					// Final-attempt crash recovery uses the same parent locks and pause transition as dispatch.
+					await recordAttemptResult(tx, subscription, job, null);
+
+					return;
+				}
+
+				const authorization = await authorizeHostedJob(tx, subscription, job, config.messages);
+
 				const { authority } = authorization;
 
 				if (!authority) {
@@ -765,8 +818,10 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			return true;
 		},
 
-		prune: async () =>
-			db.transaction(async (tx) => {
+		prune: async () => {
+			const cloudPruned = (await config.messages?.prune?.()) ?? 0;
+
+			return db.transaction(async (tx) => {
 				const retired = await tx
 					.select({ id: mcpEventSubscription.id })
 					.from(mcpEventSubscription)
@@ -783,13 +838,14 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 				const expired = await tx
 					.select({ id: mcpEventSubscription.id })
 					.from(mcpEventSubscription)
-					.where(lte(mcpEventSubscription.expiresAt, new Date()))
+					.where(and(lte(mcpEventSubscription.expiresAt, new Date()), isNotNull(mcpEventSubscription.ruleId)))
 					.limit(BATCH_SIZE)
 					.for("update", { skipLocked: true });
 
 				for (const row of expired) await tx.delete(mcpEventSubscription).where(eq(mcpEventSubscription.id, row.id));
 
-				return expired.length;
-			}),
+				return expired.length + cloudPruned;
+			});
+		},
 	};
 }

@@ -1,11 +1,23 @@
 import { db, type DbTransaction } from "@server/db";
-import { eventDeliveryAttempt } from "@server/db/schema";
+import { eventDelivery, eventDeliveryAttempt } from "@server/db/schema";
 import { eq } from "drizzle-orm";
+import { EventError } from "./errors";
 
 /** Commit independently before the append transaction; a rollback cannot erase this evidence. */
 export async function journalDeliveryAttempt(deliveryId: string) {
 	const id = crypto.randomUUID();
-	await db.insert(eventDeliveryAttempt).values({ id, deliveryId });
+	await db.transaction(async (tx) => {
+		// A cascade may remove the reservation after it commits. This transaction takes
+		// only the delivery lock, so it cannot reverse the authority lock order.
+		const [delivery] = await tx
+			.select({ id: eventDelivery.id })
+			.from(eventDelivery)
+			.where(eq(eventDelivery.id, deliveryId))
+			.for("key share");
+
+		if (!delivery) throw new EventError("delivery_changed");
+		await tx.insert(eventDeliveryAttempt).values({ id, deliveryId });
+	});
 
 	return id;
 }

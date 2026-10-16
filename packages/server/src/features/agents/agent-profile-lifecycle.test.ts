@@ -45,7 +45,7 @@ describe("agent profile lifecycle", () => {
 	it("deletes an ephemeral profile and unbinds a persistent profile when a runtime is revoked", async () => {
 		await applyAgentProfileLifecycle({ type: "agent.revoked", agentId: crypto.randomUUID() });
 
-		expect(mocks.deleteWhere).toHaveBeenCalledOnce();
+		expect(mocks.deleteWhere).toHaveBeenCalledTimes(2);
 		expect(mocks.updateWhere).toHaveBeenCalledOnce();
 	});
 
@@ -55,7 +55,7 @@ describe("agent profile lifecycle", () => {
 			metadata: { agentIds: [crypto.randomUUID()] },
 		});
 
-		expect(mocks.deleteWhere).toHaveBeenCalledOnce();
+		expect(mocks.deleteWhere).toHaveBeenCalledTimes(2);
 		expect(mocks.updateWhere).not.toHaveBeenCalled();
 	});
 
@@ -65,7 +65,7 @@ describe("agent profile lifecycle", () => {
 		await applyAgentProfileLifecycle({ type: "host.revoked", hostId: crypto.randomUUID() });
 
 		expect(mocks.selectWhere).toHaveBeenCalledOnce();
-		expect(mocks.deleteWhere).toHaveBeenCalledOnce();
+		expect(mocks.deleteWhere).toHaveBeenCalledTimes(2);
 		expect(mocks.updateWhere).toHaveBeenCalledOnce();
 	});
 });

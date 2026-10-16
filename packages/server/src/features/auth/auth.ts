@@ -4,6 +4,7 @@ import { hostedMcpConfig } from "@server/features/mcp/hosted-config";
 import { createHostedOAuthPlugins, HOSTED_OAUTH_DISABLED_PATHS } from "@server/features/mcp/hosted-oauth";
 // import { inArray } from "drizzle-orm";
 import { organizationCreationAccess } from "@server/features/organization-billing";
+import { serverAuthDiagnostics } from "@server/infra/auth-diagnostics";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import {
 	sendChangeEmailConfirmationEmail,
@@ -31,6 +32,7 @@ import { seatAwareAdapter } from "./seat-adapter";
 import { recordAccountCreation, validateSignupLegalAcceptance } from "./signup-legal";
 
 export const auth = betterAuth({
+	...serverAuthDiagnostics,
 	appName: "yello",
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,

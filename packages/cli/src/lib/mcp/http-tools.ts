@@ -13,6 +13,7 @@ import { requestScope } from "@/lib/request";
 import { toolDescriptions, toolInputs, type ToolName } from "./contract";
 import { ToolEffects } from "./effects";
 import { LocalMcpClient, localMcpContextKey } from "./http-client";
+import { ManagedWriterPool } from "./managed-writers";
 import { toolError } from "./operations";
 import { jsonData, type ToolArguments } from "./result";
 
@@ -32,7 +33,16 @@ const backendToolResult = z.object({
 export class LocalMcpTools {
 	private readonly calls = new AsyncLocalStorage<Call>();
 	private readonly writers = new Map<string, Promise<DeliveryCoordinator>>();
-	constructor(private readonly detector: PiiDetector = detectLocalPii) {}
+	private readonly managedWriters: ManagedWriterPool | undefined;
+	constructor(
+		private readonly detector: PiiDetector = detectLocalPii,
+		private readonly privacy: { location: "local" | "yello-cloud"; status: () => Promise<{ ready: boolean }> } = {
+			location: "local",
+			status: privacyStatus,
+		},
+	) {
+		if (privacy.location === "yello-cloud") this.managedWriters = new ManagedWriterPool();
+	}
 	private current() {
 		const call = this.calls.getStore();
 
@@ -108,12 +118,11 @@ export class LocalMcpTools {
 						case "recover_delivery": {
 							const value = toolInputs.recover_delivery.parse(input);
 
-							const writer = await this.writer(value.chat_id, {
-								owner: value.reviewed_owner,
-								tail: value.reviewed_tail,
-							});
-
-							data = { chat_id: value.chat_id, inspection: writer.inspection };
+							data = await this.withWriter(
+								value.chat_id,
+								{ owner: value.reviewed_owner, tail: value.reviewed_tail },
+								async (writer) => ({ chat_id: value.chat_id, inspection: writer.inspection }),
+							);
 							break;
 						}
 
@@ -135,9 +144,10 @@ export class LocalMcpTools {
 								data = {
 									...z.record(z.string(), z.json()).parse(data),
 									privacy: {
-										local_inference: true,
-										content_writes: (await privacyStatus()).ready ? "ready" : "blocked",
-										setup_command: "yello privacy setup",
+										local_inference: this.privacy.location === "local",
+										detection_location: this.privacy.location,
+										content_writes: (await this.privacy.status()).ready ? "ready" : "blocked",
+										setup_command: this.privacy.location === "local" ? "yello privacy setup" : undefined,
 									},
 								};
 						}
@@ -184,9 +194,12 @@ export class LocalMcpTools {
 		const receipt = { chat_id: chatId, request_id: requestId };
 
 		try {
-			const writer = await this.writer(chatId);
-			await call.client.requireScopes(call.context, ["chats:send"]);
-			const result = await writer.send(content, requestId, call.signal);
+			const result = await this.withWriter(chatId, undefined, async (writer) => {
+				await call.client.requireScopes(call.context, ["chats:send"]);
+
+				return writer.send(content, requestId, call.signal);
+			});
+
 			this.effect("send_message", receipt).committed({ ...receipt, result });
 
 			return { ...receipt, result };
@@ -195,6 +208,26 @@ export class LocalMcpTools {
 				throw new CliError(error.message, error.code, error.status, { ...receipt, cause: error.details });
 			throw error;
 		}
+	}
+	private async withWriter<T>(
+		chatId: string,
+		review: WriterReview | undefined,
+		run: (writer: DeliveryCoordinator) => Promise<T>,
+	) {
+		const context = this.current().context;
+		const contextKey = localMcpContextKey(context);
+		const key = JSON.stringify([contextKey, chatId]);
+
+		if (this.managedWriters)
+			return this.managedWriters.use(
+				key,
+				context.agentId,
+				!!review,
+				() => this.createWriter(chatId, contextKey, review),
+				run,
+			);
+
+		return run(await this.writer(chatId, review));
 	}
 	private writer(chatId: string, review?: WriterReview) {
 		const contextKey = localMcpContextKey(this.current().context);
@@ -206,6 +239,20 @@ export class LocalMcpTools {
 		if (!previous && this.writers.size >= 500)
 			throw new CliError("Local MCP writer capacity reached. Inspect and restart the process.", "writer_capacity");
 
+		const pending = (async () => {
+			if (previous) await (await previous).settled();
+
+			return this.createWriter(chatId, contextKey, review);
+		})().catch((error) => {
+			if (this.writers.get(key) === pending) this.writers.delete(key);
+			throw error;
+		});
+
+		this.writers.set(key, pending);
+
+		return pending;
+	}
+	private createWriter(chatId: string, contextKey: string, review?: WriterReview) {
 		const currentApi = () => {
 			const call = this.current();
 
@@ -235,32 +282,20 @@ export class LocalMcpTools {
 			detectPii: (...args) => currentApi().detectPii(...args),
 		};
 
-		const pending = (async () => {
-			if (previous) await (await previous).settled();
-
-			const writer = await initializeCoordinator({
-				chatId,
-				contextKey,
-				api,
-				commandPrefix: "",
-				receivingAllowed: () => false,
-				assertCurrent: () => {
-					currentApi();
-				},
-				review,
-			});
-
-			return writer;
-		})().catch((error) => {
-			if (this.writers.get(key) === pending) this.writers.delete(key);
-			throw error;
+		return initializeCoordinator({
+			chatId,
+			contextKey,
+			api,
+			commandPrefix: "",
+			receivingAllowed: () => false,
+			assertCurrent: () => {
+				currentApi();
+			},
+			review,
 		});
-
-		this.writers.set(key, pending);
-
-		return pending;
 	}
 	async close() {
+		await this.managedWriters?.close();
 		await Promise.allSettled([...this.writers.values()].map(async (entry) => (await entry).settled()));
 		this.writers.clear();
 	}

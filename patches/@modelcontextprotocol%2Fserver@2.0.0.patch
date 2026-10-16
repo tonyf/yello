@@ -52,3 +52,25 @@ index cf5cbacc42becea62c32f3aa83a5748aebcb33c0..08594369c986e61d38a507661be7c304
  		experimental: sharedServerCapabilityShape.experimental,
  		logging: sharedServerCapabilityShape.logging,
  		completions: sharedServerCapabilityShape.completions,
+diff --git a/dist/mcp-DXXb3Vv3.mjs b/dist/mcp-DXXb3Vv3.mjs
+--- a/dist/mcp-DXXb3Vv3.mjs
++++ b/dist/mcp-DXXb3Vv3.mjs
+@@ -1386,6 +1386,7 @@
+ 				annotations: tool.annotations,
+ 				icons: tool.icons,
+ 				execution: tool.execution,
++				securitySchemes: tool._meta?.securitySchemes,
+ 				_meta: tool._meta
+ 			};
+ 			if (tool.outputSchema) toolDefinition.outputSchema = standardSchemaToJsonSchema(tool.outputSchema, "output");
+diff --git a/dist/mcp-D7GmuPnv.cjs b/dist/mcp-D7GmuPnv.cjs
+--- a/dist/mcp-D7GmuPnv.cjs
++++ b/dist/mcp-D7GmuPnv.cjs
+@@ -1388,6 +1388,7 @@
+ 				annotations: tool.annotations,
+ 				icons: tool.icons,
+ 				execution: tool.execution,
++				securitySchemes: tool._meta?.securitySchemes,
+ 				_meta: tool._meta
+ 			};
+ 			if (tool.outputSchema) toolDefinition.outputSchema = require_src.standardSchemaToJsonSchema(tool.outputSchema, "output");

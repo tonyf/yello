@@ -12,7 +12,21 @@ export const HostedEventData = z.strictObject({
 	agent_id: z.uuid(),
 	subscription_id: z.uuid(),
 	delivery_id: z.uuid(),
+	context_delivery_id: z
+		.string()
+		.regex(/^evt_[a-f0-9]{64}$/)
+		.optional(),
+	binding_id: z.uuid().optional(),
 });
+
+export const HostedEventDefinition = {
+	name: HOSTED_EVENT_NAME,
+	description:
+		"A new owner-routed event is available for this agent's existing subscription. Use read_event with data.delivery_id to retrieve the record. Webhook receipt does not acknowledge the native inbox.",
+	delivery: ["webhook"],
+	inputSchema: z.json().parse(z.toJSONSchema(HostedEventArguments)),
+	payloadSchema: z.json().parse(z.toJSONSchema(HostedEventData)),
+};
 
 const callbackUrl = z
 	.url()

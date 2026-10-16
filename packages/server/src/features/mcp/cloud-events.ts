@@ -181,7 +181,8 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 			const [grant] = await tx
 				.select({ connectionId: mcpAgentGrant.connectionId })
 				.from(mcpAgentGrant)
-				.where(eq(mcpAgentGrant.id, subscription.grantId));
+				.where(eq(mcpAgentGrant.id, subscription.grantId))
+				.for("share");
 
 			const [policy] = await tx.select().from(mcpCloudPolicy).where(eq(mcpCloudPolicy.id, subscription.policyId));
 

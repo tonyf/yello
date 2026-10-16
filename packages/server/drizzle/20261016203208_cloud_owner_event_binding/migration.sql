@@ -1,0 +1,2 @@
+ALTER TABLE "mcp_event_subscription" ADD COLUMN "bindingId" uuid;--> statement-breakpoint
+ALTER TABLE "mcp_event_subscription" ADD CONSTRAINT "mcp_event_subscription_bindingId_mcp_chat_binding_id_fkey" FOREIGN KEY ("bindingId") REFERENCES "mcp_chat_binding"("id") ON DELETE CASCADE;

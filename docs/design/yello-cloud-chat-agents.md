@@ -548,6 +548,16 @@ existing owner sharing approvals.
 
 ## Message event contract
 
+The Events catalog retains `yello.event.available` alongside message events.
+For a connection grant, an owner-event attachment explicitly names its chat
+binding and native rule. Its callback retains the native UUID `data.delivery_id`
+for `read_event` and adds `data.context_delivery_id`, the canonical transport
+reference used to recover the original acting agent. The source validates the
+stored attachment, current connection/runtime and scope ceiling, committed native
+record, publication routing, current rule, and retention. Callback HTTP status
+does not decide whether the event can be read. These owner-event callbacks are
+advisory and read-only; they do not allocate message-processing effect slots.
+
 Add `yello.message.received` to the catalog alongside the existing owner-event
 type. Its required filter is the opaque chat-agent binding returned by setup.
 Optional Yello conversation filters can narrow monitoring without changing the

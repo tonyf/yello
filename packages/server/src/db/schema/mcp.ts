@@ -325,6 +325,7 @@ export const mcpEventSubscription = pgTable(
 			.references(() => mcpAgentGrant.id, { onDelete: "cascade" }),
 		ruleId: uuid().references(() => eventSubscription.id, { onDelete: "cascade" }),
 		policyId: uuid().references(() => mcpCloudPolicy.id, { onDelete: "cascade" }),
+		bindingId: uuid().references(() => mcpChatBinding.id, { onDelete: "cascade" }),
 		scopeCeiling: text().array().notNull(),
 		callbackUrl: text().notNull(),
 		secret: text().notNull(),

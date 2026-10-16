@@ -18,7 +18,7 @@ native delivery regression, rendered standard shadcn UI, and real two-chat
 OpenAI read/write receipts with distinct profiles/runtimes. These outcomes are
 pending; the earlier probe is not evidence of their implementation.
 
-Local implementation checkpoint (2026-10-16 20:30 UTC):
+Local implementation checkpoint (2026-10-16 20:42 UTC):
 
 - Added opt-in connection consent and persistent per-chat private profiles/runtimes.
   Account identification remains separate from the operation's acting identity.
@@ -60,16 +60,39 @@ Local implementation checkpoint (2026-10-16 20:30 UTC):
 - A new private custom-MCP test connection requests the required provisioning,
   message and event scopes against the isolated synthetic owner. Provider OAuth
   consent is handed to the owner; no per-chat OpenAI tool acceptance is claimed.
+- Owner-event monitoring is now composed alongside message events. Connection
+  attachments retain an explicit chat binding and use the existing native rule,
+  publication and callback pipeline. Native `delivery_id` remains a UUID for
+  `read_event`; `context_delivery_id` recovers the original acting chat agent.
+  Advisory owner callbacks permit reads and cannot allocate automatic write slots.
+- Latest real source acceptance passes native, fixed managed and per-chat cloud
+  cases (3 tests, 315 assertions). The new case covers both catalogs, binding/rule
+  isolation, callback idempotency, actual publication/S2/webhook/read, failed
+  callback readability, unchanged native ACK state, narrowed ceilings and rule
+  removal. All 49 cloud PostgreSQL cases pass, including controlled grant/binding
+  lock ordering and stale-outbox rejection across callback replacement.
+- The final affected MCP suite passes all 382 cases across 14 files, with native
+  PostgreSQL and real Bearer/DPoP detector cases enabled. Server/CLI typechecks
+  and repository lint/format checks pass.
+- Adversarial owner-event review found and cleared grant/binding lock inversion,
+  wrong-binding unsubscribe and stale outbox context after parent-lock waits.
+  Real runtime regression also caught premature authority checks preventing
+  revoked callback retirement; enqueue now uses retained recipient identity while
+  dispatch still requires live authority. Fresh GitHub review remains required.
+- All five GitHub checks pass on pushed recovery commit `238b93e4`; its isolated
+  source deployment `5a62dca6-be79-49cb-acfd-d5ee6a0e239f` is healthy. Owner-event
+  changes are not yet deployed. Production was rechecked at 20:41 UTC: successful
+  deployment `89764d64-1c29-42fb-8e4f-3332560a198d`, branch `main`, commit
+  `69e9ebcf`, with both MCP resource and chat-agent flags unset.
 - All 357 affected MCP tests pass, including native PostgreSQL Events/tools and
   real Bearer/DPoP detector cases. All 41 owner-management PostgreSQL tests pass.
   Repository lint/format and all workspace typechecks pass.
 
 Still required: current required checks/review; retained-source expiry and callback
-replay qualification; private Railway container/deployment evidence; real OpenAI
+replay qualification; final isolated Railway container/deployment evidence; real OpenAI
 OAuth, separate chat identity and original-agent read/write receipts, including
-reconnect/fork behavior. The chat-agent Events catalog currently exposes message
-monitoring; preservation of automatic owner-event notifications needs integration
-verification before claiming the complete older Events catalog. Production and
+reconnect/fork behavior. The chat-agent Events catalog preserves message and
+owner-event monitoring; real host acceptance remains unrecorded. Production and
 marketplace publication remain disabled. Release authorization has not been given.
 
 Updated: 2026-10-14 06:00 UTC.

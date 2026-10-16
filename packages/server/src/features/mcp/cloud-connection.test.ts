@@ -101,7 +101,9 @@ import {
 import { createCloudMessageEvents } from "./cloud-events";
 import { cloudGatewayApi, dispatchCloudSend } from "./cloud-gateway";
 import { cloudStore, cloudSourceIdentity, reconcileCloudMessages } from "./cloud-intake";
+import { resolveCloudEventAgent } from "./cloud-owner-events";
 import { cloudDeliveryContext, cloudDigest, configureCloudPolicy } from "./cloud-policy";
+import { hostedEventAuthority } from "./hosted-event-authority";
 import { hostedDeliveryId } from "./hosted-event-protocol";
 import { createHostedEvents } from "./hosted-events";
 import { resolveHostedAgentPrincipal } from "./hosted-grants";
@@ -324,6 +326,137 @@ test("new explicit consent restores the same chat namespace without restoring na
 });
 
 const signal = () => AbortSignal.timeout(10_000);
+
+async function waitingForDatabaseLock() {
+	await vi.waitFor(
+		async () => {
+			const [waiting] = await db
+				.select({ value: sql<number>`count(*)::int` })
+				.from(sql`pg_stat_activity`)
+				.where(sql`datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`);
+
+			expect(waiting!.value).toBeGreaterThan(0);
+		},
+		{ timeout: 3000, interval: 10 },
+	);
+}
+
+test.skipIf(!process.env.CLOUD_MCP_TEST_DATABASE_URL)(
+	"owner subscription changes lock the grant before the chat binding",
+	async () => {
+		const a = await ensureCloudChatAgent(fixture.principal, { "openai/session": "a" }, "A");
+		let subscription: Promise<unknown> | undefined;
+		await db.transaction(async (tx) => {
+			await tx.select().from(s.mcpAgentGrant).where(eq(s.mcpAgentGrant.id, fixture.grant.id)).for("share");
+			subscription = db.transaction((other) =>
+				hostedEventAuthority(other, fixture.grant.id, fixture.scopes, true, a.bindingId),
+			);
+			await waitingForDatabaseLock();
+			const principal = await resolveCloudAgent(fixture.principal, a.bindingId, { database: tx, lock: true });
+			expect(principal.auth.agent.id).toBe(a.auth.agent.id);
+		});
+		expect(await subscription).toMatchObject({ principal: { auth: { agent: { id: a.auth.agent.id } } } });
+	},
+);
+
+async function ownerEventFixture() {
+	const a = await ensureCloudChatAgent(fixture.principal, { "openai/session": "a" }, "A");
+
+	const [rule] = await db
+		.insert(s.eventSubscription)
+		.values({ agentId: a.auth.agent.id, type: "test.owner" })
+		.returning();
+
+	const event = { id: crypto.randomUUID(), type: "test.owner", key: "synthetic", payload: {} };
+
+	const [publication] = await db
+		.insert(s.eventPublication)
+		.values({
+			userId: fixture.owner.userId,
+			eventType: event.type,
+			eventId: event.id,
+			input: toJsonb({ event, subscriptionId: rule!.id }),
+			routing: toJsonb([
+				{
+					subscriptionId: rule!.id,
+					agentId: a.auth.agent.id,
+					runtimeId: a.auth.agentSession.agent.id,
+					type: event.type,
+					key: null,
+					instruction: null,
+					outcome: "matches" as const,
+					blockedReason: null,
+					evaluationAttempts: 0,
+				},
+			]),
+		})
+		.returning();
+
+	const nativeId = crypto.randomUUID();
+	await db.insert(s.eventDelivery).values({
+		id: nativeId,
+		publicationId: publication!.id,
+		userId: fixture.owner.userId,
+		agentId: a.auth.agent.id,
+		subscriptionId: rule!.id,
+		eventType: event.type,
+		eventId: event.id,
+		generation: crypto.randomUUID(),
+		position: 0,
+		record: toJsonb({
+			v: 1 as const,
+			type: "event.delivery" as const,
+			deliveryId: nativeId,
+			agentId: a.auth.agent.id,
+			subscriptionId: rule!.id,
+			instruction: null,
+			event,
+			matchedAt: new Date().toISOString(),
+		}),
+	});
+
+	const [subscription] = await db
+		.insert(s.mcpEventSubscription)
+		.values({
+			id: `sub_${crypto.randomUUID()}`,
+			grantId: fixture.grant.id,
+			bindingId: a.bindingId,
+			ruleId: rule!.id,
+			scopeCeiling: fixture.scopes,
+			callbackUrl: "https://receiver.test/callback",
+			secret: "not-read-by-context",
+			expiresAt: new Date(Date.now() + 60_000),
+			verifiedUntil: new Date(Date.now() + 60_000),
+		})
+		.returning();
+
+	const id = hostedDeliveryId(subscription!.id, nativeId);
+	await db
+		.insert(s.mcpEventDelivery)
+		.values({ id, subscriptionId: subscription!.id, deliveryId: nativeId, body: "{}" });
+
+	return { a, subscription: subscription!, id };
+}
+
+test.skipIf(!process.env.CLOUD_MCP_TEST_DATABASE_URL)(
+	"owner event context rejects an outbox replaced while waiting for its binding",
+	async () => {
+		const e = await ownerEventFixture();
+		expect((await resolveCloudEventAgent(fixture.principal, e.id)).auth.agent.id).toBe(e.a.auth.agent.id);
+		let context: Promise<unknown> | undefined;
+		await db.transaction(async (tx) => {
+			await tx.select().from(s.mcpChatBinding).where(eq(s.mcpChatBinding.id, e.a.bindingId)).for("update");
+			context = resolveCloudEventAgent(fixture.principal, e.id).then(
+				() => "unexpected success",
+				(error: Error) => error.message,
+			);
+			await waitingForDatabaseLock();
+			await tx.delete(s.mcpEventSubscription).where(eq(s.mcpEventSubscription.id, e.subscription.id));
+			await tx.insert(s.mcpEventSubscription).values({ ...e.subscription, startedAt: new Date() });
+		});
+		expect(await context).toBe("cloud_event_context_unavailable");
+	},
+);
 
 const gatewayConfig = {
 	issuer: "https://cloud.test/api/auth",

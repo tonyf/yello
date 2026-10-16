@@ -392,6 +392,110 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				expect(JSON.stringify(records)).not.toContain("chat.receipt");
 				cloudSession = "chat-a";
 				expect((await tool("ensure_chat_agent", { name: "Reopened A" })).profile_id).toBe(a.profile_id);
+				const catalog = object((await rpc("events/list", {})).result);
+				expect(
+					z
+						.array(z.object({ name: z.string() }))
+						.parse(catalog.events)
+						.map((entry) => entry.name),
+				).toEqual(["yello.message.received", "yello.event.available"]);
+				const nativeRule = await tool("subscribe_events", { context: foreground, type: "cloud.owner.acceptance" });
+
+				const attachment = {
+					name: "yello.event.available",
+					arguments: { binding_id: a.binding_id, subscription_id: nativeRule.id },
+					delivery: { mode: "webhook", url: "https://receiver.test/callback", secret: webhookSecret },
+				};
+
+				const foreignRule = await rpc("events/subscribe", {
+					...attachment,
+					arguments: { ...attachment.arguments, binding_id: b.binding_id },
+				});
+
+				expect(foreignRule.error).toBeDefined();
+				const attached = object((await rpc("events/subscribe", attachment)).result);
+				expect(object((await rpc("events/subscribe", attachment)).result).id).toBe(attached.id);
+				const { secret: _secret, ...unsubscribeDelivery } = attachment.delivery;
+				await rpc("events/unsubscribe", {
+					...attachment,
+					arguments: { ...attachment.arguments, binding_id: b.binding_id },
+					delivery: unsubscribeDelivery,
+				});
+
+				const [retainedAttachment] =
+					await harness.sql`SELECT id, "scopeCeiling" FROM mcp_event_subscription WHERE id = ${string(attached.id)}`;
+
+				expect(retainedAttachment.id).toBe(attached.id);
+
+				const [inboxBefore] =
+					await harness.sql`SELECT * FROM agent_event_inbox WHERE "agentId" = ${string(a.profile_id)}`;
+
+				const ownerEvent = {
+					id: crypto.randomUUID(),
+					type: "cloud.owner.acceptance",
+					key: "case:owner",
+					payload: { synthetic: true },
+				};
+
+				await document(await ownerPost("/api/events/", { event: ownerEvent }));
+				const ownerNoticeDeadline = Date.now() + 15_000;
+
+				while (
+					!notices.some((notice) => notice.name === "yello.event.available") &&
+					Date.now() < ownerNoticeDeadline
+				)
+					await Bun.sleep(100);
+				const ownerNotice = object(notices.find((notice) => notice.name === "yello.event.available"));
+				const ownerData = object(ownerNotice.data);
+				expect(ownerData).toMatchObject({
+					agent_id: a.profile_id,
+					binding_id: a.binding_id,
+					subscription_id: nativeRule.id,
+					context_delivery_id: ownerNotice.eventId,
+				});
+				expect(z.uuid().parse(ownerData.delivery_id)).toBeDefined();
+				cloudSession = "owner-event-execution";
+				const ownerContext = { mode: "event", delivery_id: ownerData.context_delivery_id };
+				expect((await tool("get_context", { context: ownerContext })).profile_id).toBe(a.profile_id);
+				expect(
+					object((await tool("read_event", { context: ownerContext, delivery_id: ownerData.delivery_id })).event),
+				).toMatchObject(ownerEvent);
+				await harness.sql`UPDATE mcp_event_delivery SET status = 'failed', attempts = 6 WHERE id = ${string(ownerNotice.eventId)}`;
+				expect((await tool("get_context", { context: ownerContext })).profile_id).toBe(a.profile_id);
+
+				const ownerMutationResponse = await rpc("tools/call", {
+					name: "subscribe_events",
+					arguments: { context: ownerContext, type: "unapproved", key: null, instruction: null },
+				});
+
+				expect(ownerMutationResponse.error).toBeUndefined();
+				const ownerMutation = object(object(ownerMutationResponse.result).structuredContent);
+
+				expect(ownerMutation).toMatchObject({
+					ok: false,
+					error: { code: "cloud_event_effect_requires_approved_action" },
+				});
+
+				const [inboxAfter] =
+					await harness.sql`SELECT * FROM agent_event_inbox WHERE "agentId" = ${string(a.profile_id)}`;
+
+				expect(inboxAfter).toEqual(inboxBefore);
+				await harness.sql`UPDATE mcp_event_subscription SET "scopeCeiling" = array['events:subscribe'] WHERE id = ${string(attached.id)}`;
+
+				const narrowedOwner = object(
+					(await rpc("tools/call", { name: "get_context", arguments: { context: ownerContext } })).result,
+				);
+
+				expect(narrowedOwner.isError).toBe(true);
+				await harness.sql`UPDATE mcp_event_subscription SET "scopeCeiling" = ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(retainedAttachment.scopeCeiling)}::jsonb)) WHERE id = ${string(attached.id)}`;
+				cloudSession = "chat-a";
+				await tool("unsubscribe_events", { context: foreground, subscription_id: nativeRule.id });
+
+				const removedOwner = object(
+					(await rpc("tools/call", { name: "get_context", arguments: { context: ownerContext } })).result,
+				);
+
+				expect(removedOwner.isError).toBe(true);
 
 				const narrowedTokens = await document(
 					await tokenRequest({

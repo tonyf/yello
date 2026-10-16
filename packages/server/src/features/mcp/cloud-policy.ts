@@ -20,7 +20,7 @@ import {
 	type CloudConnectionPrincipal,
 	type CloudConversationMeta,
 } from "./cloud-connection";
-import { cloudActivationBoundary, resumeCloudSources } from "./cloud-intake";
+import { cloudActivationBoundary, cloudClosingBoundary, resumeCloudSources } from "./cloud-intake";
 
 export const CLOUD_MESSAGE_EVENT = "yello.message.received";
 
@@ -216,7 +216,7 @@ async function cloudPolicyEndBoundary(
 
 	if (previous.chatId === (chatId ?? null)) return starts;
 
-	return cloudActivationBoundary(tx, agent, signal, previous.chatId ?? undefined, starts);
+	return cloudClosingBoundary(tx, agent, signal, previous.chatId ?? undefined, starts);
 }
 
 async function consumeCloudSetupReservation(

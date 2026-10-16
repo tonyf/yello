@@ -14,7 +14,7 @@ Implementation preserves fixed-agent consent and native stdio, introduces explic
 connection consent and stable child bindings, and resolves operation context
 independently. The managed gateway retains detection and fenced writers.
 
-Current qualification checkpoint (2026-10-16 21:09 UTC):
+Current qualification checkpoint (2026-10-16 21:22 UTC):
 
 - Each foreground OpenAI chat provisions one private persistent profile and real
   delegated host/runtime under a stable account/client/resource namespace. OAuth
@@ -33,14 +33,18 @@ Current qualification checkpoint (2026-10-16 21:09 UTC):
   Single-chat activation now filters before the all-conversation bound and rejects
   foreign/missing chats. Changed policies retain the predecessor's source window;
   shared streams reuse one cutoff so overlapping filters cannot duplicate a unit.
+- Established all-chat policies close through keyset pages without reapplying the
+  new-monitor activation cap, so an owner can narrow after conversation growth.
+  Automated provenance matches source chat and decoded author as well as request
+  ID. Tests cover 202-conversation narrowing, cross-chat/cross-author UUID reuse,
+  and genuine automated-loop detection. Independent review clears these fixes.
 - Profile revalidation races return the hosted OAuth tool-error convention without
   violating the profile output schema. Conditional scope challenges include the
   actual selected operation's requirements. Matching last claim attempts recover
   their retained receipt after lease/source/callback expiry without renewal or
   new effect authority; fresh attempts still require current eligibility.
-- Native PostgreSQL cloud suite: 59 cases pass. Affected MCP suite: 390 pass;
-  the two detector cases skipped by that invocation also pass in a separate
-  50-case native PostgreSQL tool run with the verified runtime/model configured.
+- Native PostgreSQL cloud suite: 62 cases pass. All 395 affected MCP cases pass
+  across 14 files with native PostgreSQL and real Bearer/DPoP detection enabled.
   Real source OAuth/PostgreSQL/Redis/S2/F16 acceptance passes native, fixed managed
   and per-chat cloud (3 cases, 315 assertions). Distinct profiles/runtimes and
   original-agent event reads/writes are proven locally, not by the OpenAI host.
@@ -49,8 +53,8 @@ Current qualification checkpoint (2026-10-16 21:09 UTC):
   PostgreSQL checks (41), affected web checks (49), and native writer checks passed.
   Standard shadcn consent/management UI was rendered at 1440px and 390px with no
   overflow or page errors; keyboard approval reaches completion.
-- All five GitHub checks passed on `61e80264`. That commit is healthy in isolated
-  Railway source deployment `3aacec9d-6bbd-4846-a471-845962ad4575`; protected-resource
+- All five GitHub checks passed on `f80f6f53`. That commit is healthy in isolated
+  Railway source deployment `637059f5-41b0-4ebc-95b4-46a9943e7954`; protected-resource
   discovery, issuer metadata, JWKS and readiness return 200, while MCP returns the
   expected unauthenticated 401 challenge. Latest focused fixes await deployment.
 - Isolated gateway `2891cb9f` is healthy in deployment
@@ -72,7 +76,7 @@ receipts, including reconnect/fork behavior. Human OAuth remains the host-testin
 gate. Production and marketplace publication remain disabled. Release authorization
 has not been given.
 
-Updated: 2026-10-16 21:09 UTC.
+Updated: 2026-10-16 21:22 UTC.
 
 ## Follow-up: original binding recovered through event context
 

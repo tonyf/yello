@@ -1024,14 +1024,13 @@ test("report-only completion needs no reply action and does not create native re
 	expect(await db.select().from(s.chatWriter)).toHaveLength(0);
 });
 
-test("a specific conversation can be monitored beyond the all-conversation capacity, and foreign chats fail", async () => {
-	const c = await conversation();
+async function historicalConversations(agentId: string, total: number) {
 	const now = new Date();
 
 	const peers = await db
 		.insert(s.agentProfile)
 		.values(
-			Array.from({ length: 100 }, () => ({
+			Array.from({ length: total }, () => ({
 				name: "Historical peer",
 				username: crypto.randomUUID(),
 				userId: fixture.owner.userId,
@@ -1045,7 +1044,7 @@ test("a specific conversation can be monitored beyond the all-conversation capac
 	await db.insert(s.chat).values(
 		peers.map((peer) => {
 			const id = crypto.randomUUID(),
-				ids = [c.a.auth.agent.id, peer.id].sort();
+				ids = [agentId, peer.id].sort();
 
 			return {
 				id,
@@ -1055,6 +1054,11 @@ test("a specific conversation can be monitored beyond the all-conversation capac
 			};
 		}),
 	);
+}
+
+test("a specific conversation can be monitored beyond the all-conversation capacity, and foreign chats fail", async () => {
+	const c = await conversation();
+	await historicalConversations(c.a.auth.agent.id, 100);
 	await expect(
 		configureCloudPolicy(fixture.principal, { "openai/session": "a" }, { instruction: "All" }, signal()),
 	).rejects.toMatchObject({ code: "cloud_monitor_conversation_capacity" });
@@ -1089,6 +1093,41 @@ test("a specific conversation can be monitored beyond the all-conversation capac
 		.where(eq(s.mcpCloudPolicy.id, configured.event_arguments.policy_version_id));
 
 	expect(Object.keys(policy!.startPositions)).toHaveLength(1);
+});
+
+test("an established all-chat monitor can be narrowed after growing beyond its activation cap", async () => {
+	const c = await conversation();
+
+	const first = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "All chats" },
+		signal(),
+	);
+
+	await historicalConversations(c.a.auth.agent.id, 201);
+
+	const next = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{
+			instruction: "One chat",
+			chat_id: c.id,
+			predecessor_id: first.configuration_id,
+			reviewed_revision: first.revision,
+			transition_id: crypto.randomUUID(),
+		},
+		signal(),
+	);
+
+	const policies = await db.select().from(s.mcpCloudPolicy);
+	const old = policies.find((p) => p.id === first.event_arguments.policy_version_id)!;
+	const narrowed = policies.find((p) => p.id === next.event_arguments.policy_version_id)!;
+	expect(Object.keys(old.endPositions!)).toHaveLength(202);
+	expect(Object.keys(narrowed.startPositions)).toHaveLength(1);
+	expect(next.event_arguments.logical_subscription_id).toBe(first.event_arguments.logical_subscription_id);
+	const key = Object.keys(narrowed.startPositions)[0]!;
+	expect(old.endPositions![key]).toBe(narrowed.startPositions[key]);
 });
 
 test("changing a monitor's conversation preserves the old stream's unqueued source window", async () => {
@@ -1764,6 +1803,7 @@ test("old completed units retain fresh reply provenance until the outgoing reten
 				record: {
 					type: "chat.message",
 					operationId: requestId,
+					authorAgentId: e.a.auth.agent.id,
 					message: { toAgentId: e.b.auth.agent.id, fromAgentId: e.a.auth.agent.id, content: "reply" },
 				},
 			},
@@ -1776,6 +1816,79 @@ test("old completed units retain fresh reply provenance until the outgoing reten
 	await events.backend.prune!();
 	expect(await db.select().from(s.mcpCloudAction).where(eq(s.mcpCloudAction.id, action!.id))).toHaveLength(0);
 });
+
+test.each(["different chat", "different author"])(
+	"reused event-action request ID in a %s is not automated provenance",
+	async (mismatch) => {
+		const e = await eventFixture();
+		const requestId = crypto.randomUUID();
+		await db.insert(s.mcpCloudAction).values({
+			bindingId: e.a.bindingId,
+			profileId: e.a.auth.agent.id,
+			runtimeId: e.a.auth.agentSession.agent.id,
+			unitId: e.unit.id,
+			slotId: e.configured.slots[0]!.id,
+			chatId: e.id,
+			requestId,
+			contentDigest: cloudDigest("Original automated reply"),
+			state: "committed",
+		});
+
+		let recipient = e.a,
+			author = e.b,
+			chatId = e.id,
+			layout = e.layout,
+			position = "1";
+
+		if (mismatch === "different chat") {
+			recipient = await ensureCloudChatAgent(fixture.principal, { "openai/session": "third" }, "Third");
+			author = e.a;
+			chatId = crypto.randomUUID();
+			const ids = [recipient.auth.agent.id, author.auth.agent.id].sort();
+			layout = newDirectionalLayout(chatId, ids[0]!, ids[1]!);
+			await db.insert(s.chat).values({ id: chatId, agentAId: ids[0]!, agentBId: ids[1]!, storage: toJsonb(layout) });
+			await configureCloudPolicy(
+				fixture.principal,
+				{ "openai/session": "third" },
+				{ instruction: "Report", chat_id: chatId },
+				signal(),
+			);
+			position = "0";
+		} else
+			await db
+				.update(s.mcpChatBinding)
+				.set({ journalPosition: 1 })
+				.where(eq(s.mcpChatBinding.id, recipient.bindingId));
+		const source = layout.directions.find((d) => d.agentId === author.auth.agent.id)!;
+		streams.set(source.streamId, {
+			tail: String(Number(position) + 1),
+			records: [
+				{
+					position,
+					timestamp: new Date().toISOString(),
+					record: {
+						type: "chat.message",
+						operationId: requestId,
+						authorAgentId: author.auth.agent.id,
+						message: {
+							toAgentId: recipient.auth.agent.id,
+							fromAgentId: author.auth.agent.id,
+							content: "Legitimate source message",
+						},
+					},
+				},
+			],
+		});
+		await reconcileCloudMessages(fixture.principal, recipient, signal());
+
+		const [message] = await db
+			.select()
+			.from(s.mcpCloudMessage)
+			.where(and(eq(s.mcpCloudMessage.bindingId, recipient.bindingId), eq(s.mcpCloudMessage.position, position)));
+
+		expect(message).toMatchObject({ chatId, automated: false });
+	},
+);
 
 test("new future-only approval resumes a gapped source and retains the skipped range", async () => {
 	const c = await conversation();

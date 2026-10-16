@@ -44,39 +44,81 @@ export async function cloudStore(agent: CloudAgentPrincipal, chatId: string, dat
 	return new DirectionalStore(getS2Basin(), conversation.id, layout.data);
 }
 
-/** Save a source-position activation boundary, including streams not yet journaled. */
+/** New all-conversation monitors retain the activation capacity bound. */
 export async function cloudActivationBoundary(
 	tx: DbTransaction,
 	agent: CloudAgentPrincipal,
 	signal: AbortSignal,
 	chatId?: string,
-	captured: Record<string, string> = {},
 ) {
-	const conversations = await tx
+	return captureCloudBoundary(tx, agent, signal, chatId, {}, 100);
+}
+
+/** Close established policies in bounded pages without applying a new activation cap. */
+export async function cloudClosingBoundary(
+	tx: DbTransaction,
+	agent: CloudAgentPrincipal,
+	signal: AbortSignal,
+	chatId: string | undefined,
+	captured: Record<string, string>,
+) {
+	return captureCloudBoundary(tx, agent, signal, chatId, captured);
+}
+
+async function captureCloudBoundary(
+	tx: DbTransaction,
+	agent: CloudAgentPrincipal,
+	signal: AbortSignal,
+	chatId: string | undefined,
+	captured: Record<string, string>,
+	activationCapacity?: number,
+) {
+	const positions: Record<string, string> = {};
+	let after: string | undefined;
+	const pageSize = activationCapacity ? activationCapacity + 1 : 100;
+
+	while (true) {
+		signal.throwIfAborted();
+
+		const conversations = await cloudConversationPage(tx, agent, after, pageSize, chatId);
+
+		if (chatId && !after && !conversations.length) throw new CloudContextError("cloud_chat_unavailable", 404);
+
+		if (activationCapacity && conversations.length > activationCapacity)
+			throw new CloudContextError("cloud_monitor_conversation_capacity", 429);
+
+		for (const conversation of conversations) {
+			signal.throwIfAborted();
+			const store = await cloudStore(agent, conversation.id, tx);
+			const incoming = store.peer(agent.auth.agent.id);
+			const key = cloudSourceIdentity(incoming.streamId, incoming.generation);
+			positions[key] = captured[key] ?? (await store.tail(incoming, signal));
+		}
+
+		if (activationCapacity || conversations.length < pageSize) return positions;
+		after = conversations.at(-1)?.id;
+	}
+}
+
+function cloudConversationPage(
+	tx: DbTransaction,
+	agent: CloudAgentPrincipal,
+	after: string | undefined,
+	pageSize: number,
+	chatId?: string,
+) {
+	return tx
 		.select({ id: chat.id })
 		.from(chat)
 		.where(
 			and(
 				or(eq(chat.agentAId, agent.auth.agent.id), eq(chat.agentBId, agent.auth.agent.id)),
 				chatId ? eq(chat.id, chatId) : undefined,
+				after ? gt(chat.id, after) : undefined,
 			),
 		)
 		.orderBy(asc(chat.id))
-		.limit(101);
-
-	if (chatId && !conversations.length) throw new CloudContextError("cloud_chat_unavailable", 404);
-
-	if (conversations.length > 100) throw new CloudContextError("cloud_monitor_conversation_capacity", 429);
-	const positions: Record<string, string> = {};
-
-	for (const conversation of conversations) {
-		const store = await cloudStore(agent, conversation.id, tx);
-		const incoming = store.peer(agent.auth.agent.id);
-		const key = cloudSourceIdentity(incoming.streamId, incoming.generation);
-		positions[key] = captured[key] ?? (await store.tail(incoming, signal));
-	}
-
-	return positions;
+		.limit(pageSize);
 }
 
 /** An explicitly approved future-only policy can resume intake; the skipped range remains visible. */
@@ -346,7 +388,13 @@ async function journalCloudRecord(
 	const [automatic] = await tx
 		.select({ unitId: mcpCloudAction.unitId })
 		.from(mcpCloudAction)
-		.where(eq(mcpCloudAction.requestId, entry.record.operationId));
+		.where(
+			and(
+				eq(mcpCloudAction.requestId, entry.record.operationId),
+				eq(mcpCloudAction.chatId, checkpoint.chatId),
+				eq(mcpCloudAction.profileId, entry.record.authorAgentId),
+			),
+		);
 
 	if (journalPosition >= 2_000_000_000) throw new CloudContextError("cloud_journal_capacity", 429);
 	await tx.insert(mcpCloudMessage).values({

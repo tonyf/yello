@@ -20,7 +20,7 @@ import {
 	type CloudConnectionPrincipal,
 	type CloudConversationMeta,
 } from "./cloud-connection";
-import { cloudActivationBoundary } from "./cloud-intake";
+import { cloudActivationBoundary, resumeCloudSources } from "./cloud-intake";
 
 export const CLOUD_MESSAGE_EVENT = "yello.message.received";
 
@@ -114,7 +114,7 @@ export async function configureCloudPolicy(
 				)[0]
 			: undefined;
 
-		const recovered = await recoverCloudConfiguration(tx, existing, input, digest, locked.monitorHeadId);
+		const recovered = await recoverCloudConfiguration(tx, existing, input, digest, binding.id);
 
 		if (recovered) return recovered;
 
@@ -129,7 +129,8 @@ export async function configureCloudPolicy(
 		const monitorId = crypto.randomUUID(),
 			policyId = crypto.randomUUID();
 
-		const logicalId = existing && !input.new_monitor ? existing.logicalId : monitorId;
+		const continuing = existing && !input.new_monitor;
+		const logicalId = continuing ? existing.logicalId : monitorId;
 
 		const [monitor] = await tx
 			.insert(mcpCloudMonitor)
@@ -139,7 +140,9 @@ export async function configureCloudPolicy(
 				bindingId: binding.id,
 				intentDigest: digest,
 				policyId,
-				predecessorId: existing?.id,
+				predecessorId: continuing ? existing.id : undefined,
+				setupPredecessorId: existing?.id,
+				setupRevision: existing?.revision,
 				transitionId: input.transition_id,
 			})
 			.returning();
@@ -167,22 +170,31 @@ export async function configureCloudPolicy(
 			.returning();
 
 		if (!monitor || !policy) throw new Error("Cloud policy was not committed");
+		await resumeCloudSources(tx, binding.id, policy.id, input.chat_id, startPositions);
 
-		if (existing && !input.new_monitor)
+		if (continuing)
 			await tx
 				.update(mcpCloudPolicy)
 				.set({ endPositions: toJsonb(startPositions) })
 				.where(eq(mcpCloudPolicy.id, existing.policyId));
 
-		if (existing)
-			await tx
-				.update(mcpCloudMonitor)
-				.set({ successorId: monitor.id, revision: existing.revision + 1 })
-				.where(eq(mcpCloudMonitor.id, existing.id));
+		await consumeCloudSetupReservation(tx, existing, continuing ? monitor.id : null);
 		await tx.update(mcpChatBinding).set({ monitorHeadId: monitor.id }).where(eq(mcpChatBinding.id, binding.id));
 
 		return cloudPolicyResult(monitor, policy);
 	});
+}
+
+async function consumeCloudSetupReservation(
+	tx: DbTransaction,
+	previous: typeof mcpCloudMonitor.$inferSelect | undefined,
+	policySuccessor: string | null,
+) {
+	if (!previous) return;
+	await tx
+		.update(mcpCloudMonitor)
+		.set({ successorId: policySuccessor ?? previous.successorId, revision: previous.revision + 1 })
+		.where(eq(mcpCloudMonitor.id, previous.id));
 }
 
 export async function authorizeCloudPolicy(
@@ -334,8 +346,12 @@ async function recoverCloudConfiguration(
 	existing: typeof mcpCloudMonitor.$inferSelect | undefined,
 	input: z.output<typeof CloudPolicyInput>,
 	digest: string,
-	head: string | null,
+	bindingId: string,
 ) {
+	const replay = await recoverCloudTransition(tx, bindingId, input, digest);
+
+	if (replay) return replay;
+
 	if (!existing) {
 		if (input.predecessor_id || input.transition_id || input.reviewed_revision !== undefined)
 			throw new CloudContextError("cloud_policy_transition_conflict", 409);
@@ -353,19 +369,10 @@ async function recoverCloudConfiguration(
 		if (!input.transition_id || input.reviewed_revision === undefined)
 			throw new CloudContextError("cloud_policy_transition_required", 409);
 
-		if (existing.successorId) {
-			const [successor] = await tx
-				.select()
-				.from(mcpCloudMonitor)
-				.where(eq(mcpCloudMonitor.id, existing.successorId));
+		if (existing.successorId && !input.new_monitor)
+			throw new CloudContextError("cloud_policy_revision_conflict", 409);
 
-			if (!successor || successor.transitionId !== input.transition_id || successor.intentDigest !== digest)
-				throw new CloudContextError("cloud_policy_transition_conflict", 409);
-
-			return storedCloudConfiguration(tx, successor);
-		}
-
-		if (existing.revision !== input.reviewed_revision || head !== existing.id)
+		if (existing.revision !== input.reviewed_revision)
 			throw new CloudContextError("cloud_policy_revision_conflict", 409);
 	}
 
@@ -378,4 +385,29 @@ async function storedCloudConfiguration(tx: DbTransaction, monitor: typeof mcpCl
 	if (!policy) throw new CloudContextError("cloud_policy_unavailable", 409);
 
 	return cloudPolicyResult(monitor, policy);
+}
+
+async function recoverCloudTransition(
+	tx: DbTransaction,
+	bindingId: string,
+	input: z.output<typeof CloudPolicyInput>,
+	digest: string,
+) {
+	if (!input.transition_id) return null;
+
+	const [prior] = await tx
+		.select()
+		.from(mcpCloudMonitor)
+		.where(and(eq(mcpCloudMonitor.bindingId, bindingId), eq(mcpCloudMonitor.transitionId, input.transition_id)));
+
+	if (!prior) return null;
+
+	if (
+		prior.intentDigest !== digest ||
+		prior.setupPredecessorId !== input.predecessor_id ||
+		prior.setupRevision !== input.reviewed_revision
+	)
+		throw new CloudContextError("cloud_policy_transition_conflict", 409);
+
+	return storedCloudConfiguration(tx, prior);
 }

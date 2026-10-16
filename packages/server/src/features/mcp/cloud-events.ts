@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { db, type DbTransaction } from "@server/db";
 import {
 	mcpChatBinding,
+	mcpAgentGrant,
 	mcpCloudAction,
 	mcpCloudMessage,
 	mcpCloudPolicy,
@@ -16,6 +17,7 @@ import { z } from "zod";
 import {
 	CloudContextError,
 	lockCloudGrantParents,
+	lockCloudBindingParents,
 	requireCloudScopes,
 	resolveCloudAgent,
 	storedCloudConnection,
@@ -30,6 +32,7 @@ import {
 	cloudDeliveryContext,
 } from "./cloud-policy";
 import { pruneExpiredCloudMessages, retireExpiredCloudUnits } from "./cloud-retention";
+import { cloudPolicyMessageRange } from "./cloud-source-policy";
 import { HostedEventSubscribe, HostedEventUnsubscribe, hostedDeliveryId } from "./hosted-event-protocol";
 import { createHostedCallbackLifecycle, type HostedMessageSource } from "./hosted-events";
 import type { requestPublicHttps } from "./public-https";
@@ -118,7 +121,7 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 						and(
 							isNull(mcpCloudProcessing.messageId),
 							lte(mcpCloudProcessing.createdAt, horizon),
-							sql`${mcpCloudProcessing.state} in ('completed', 'refused')`,
+							sql`${mcpCloudProcessing.state} in ('completed', 'refused', 'partial')`,
 							// A fresh outgoing reply outlives the incoming event. Its action proves automated origin.
 							notExists(
 								tx
@@ -175,23 +178,16 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 		lockParents: async (tx, subscription) => {
 			if (!subscription.policyId || !(await lockCloudGrantParents(tx, subscription.grantId))) return false;
 
-			const connection = await storedCloudConnection(subscription.grantId, subscription.scopeCeiling, {
-				database: tx,
-				lock: true,
-			});
+			const [grant] = await tx
+				.select({ connectionId: mcpAgentGrant.connectionId })
+				.from(mcpAgentGrant)
+				.where(eq(mcpAgentGrant.id, subscription.grantId));
 
 			const [policy] = await tx.select().from(mcpCloudPolicy).where(eq(mcpCloudPolicy.id, subscription.policyId));
 
-			if (!connection || !policy) return false;
+			if (!grant?.connectionId || !policy) return false;
 
-			try {
-				await resolveCloudAgent(connection, policy.bindingId, { database: tx, lock: true });
-
-				return true;
-			} catch (error) {
-				if (error instanceof CloudContextError) return false;
-				throw error;
-			}
+			return lockCloudBindingParents(tx, policy.bindingId, grant.connectionId);
 		},
 		authorize: async (tx, subscription, job) => {
 			const connection = await storedCloudConnection(subscription.grantId, subscription.scopeCeiling, {
@@ -436,7 +432,10 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 
 				if (input.cursor) await replayCloudMessages(tx, id, requestedPosition);
 
-				const replay = await cloudReplayStatus(tx, id, binding.id, requestedPosition, binding.prunedThrough);
+				const [retainedPolicy] = await tx.select().from(mcpCloudPolicy).where(eq(mcpCloudPolicy.id, policy.id));
+
+				if (!retainedPolicy) throw new CloudContextError("cloud_policy_unavailable");
+				const replay = await cloudReplayStatus(tx, id, requestedPosition, retainedPolicy.prunedThrough);
 
 				return {
 					id,
@@ -545,18 +544,13 @@ async function queueCloudPolicyMessages(
 	if (room.attachments <= 0) return 0;
 
 	const messages = await tx
-		.select()
+		.select({ message: mcpCloudMessage })
 		.from(mcpCloudMessage)
+		.innerJoin(mcpCloudPolicy, eq(mcpCloudPolicy.id, policy.id))
 		.where(
 			and(
-				eq(mcpCloudMessage.bindingId, policy.bindingId),
-				gt(mcpCloudMessage.journalPosition, policy.activationPosition),
+				cloudPolicyMessageRange(),
 				gt(mcpCloudMessage.expiresAt, new Date()),
-				policy.chatId ? eq(mcpCloudMessage.chatId, policy.chatId) : undefined,
-				sql`${mcpCloudMessage.position}::numeric >= coalesce(${JSON.stringify(policy.startPositions)}::jsonb ->> ${mcpCloudMessage.streamKey}, '0')::numeric`,
-				policy.endPositions
-					? sql`${mcpCloudMessage.position}::numeric < (${JSON.stringify(policy.endPositions)}::jsonb ->> ${mcpCloudMessage.streamKey})::numeric`
-					: undefined,
 				notExists(
 					tx
 						.select({ id: mcpEventDelivery.id })
@@ -577,7 +571,7 @@ async function queueCloudPolicyMessages(
 
 	let enqueued = 0;
 
-	for (const message of messages) {
+	for (const { message } of messages) {
 		const result = await queueCloudMessage(tx, subscription, policy, message, cursor, room.newUnits > 0);
 		enqueued += result.enqueued;
 
@@ -640,27 +634,14 @@ async function queueCloudMessage(
 	return { enqueued: inserted.length, newUnit: !existing };
 }
 
-async function cloudReplayStatus(
-	tx: DbTransaction,
-	id: string,
-	bindingId: string,
-	requestedPosition: number,
-	prunedThrough: number,
-) {
-	const [oldest] = await tx
-		.select({ position: mcpCloudMessage.journalPosition })
-		.from(mcpCloudMessage)
-		.where(eq(mcpCloudMessage.bindingId, bindingId))
-		.orderBy(asc(mcpCloudMessage.journalPosition))
-		.limit(1);
-
+async function cloudReplayStatus(tx: DbTransaction, id: string, requestedPosition: number, prunedThrough: number) {
 	const [gap] = await tx
 		.select({ count: count() })
 		.from(mcpEventDelivery)
 		.where(and(eq(mcpEventDelivery.subscriptionId, id), eq(mcpEventDelivery.status, "retired")));
 
 	return {
-		truncated: requestedPosition < Math.max(prunedThrough, oldest ? oldest.position - 1 : 0) || (gap?.count ?? 0) > 0,
+		truncated: requestedPosition < prunedThrough || (gap?.count ?? 0) > 0,
 		retired: { reason: "source_expired" as const, count: gap?.count ?? 0, pruned_through: prunedThrough },
 	};
 }

@@ -1,4 +1,5 @@
 import { db, type DbTransaction } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import {
 	chat,
 	mcpChatBinding,
@@ -62,6 +63,57 @@ export async function cloudActivationBoundary(tx: DbTransaction, agent: CloudAge
 	}
 
 	return positions;
+}
+
+/** An explicitly approved future-only policy can resume intake; the skipped range remains visible. */
+export async function resumeCloudSources(
+	tx: DbTransaction,
+	bindingId: string,
+	policyId: string,
+	chatId: string | undefined,
+	starts: Record<string, string>,
+) {
+	const checkpoints = await tx
+		.select()
+		.from(mcpCloudCheckpoint)
+		.where(
+			and(
+				eq(mcpCloudCheckpoint.bindingId, bindingId),
+				eq(mcpCloudCheckpoint.status, "gap"),
+				chatId ? eq(mcpCloudCheckpoint.chatId, chatId) : undefined,
+			),
+		)
+		.for("update");
+
+	for (const checkpoint of checkpoints) {
+		const through = starts[cloudSourceIdentity(checkpoint.streamId, checkpoint.generation)];
+
+		if (through === undefined) continue;
+
+		if (BigInt(through) < BigInt(checkpoint.position))
+			throw new CloudContextError("cloud_source_generation_changed", 409);
+		const evidence = [...checkpoint.gapEvidence];
+		const previous = evidence.at(-1);
+
+		const gap =
+			previous?.through === null
+				? previous
+				: {
+						from: checkpoint.position,
+						through: null,
+						at: new Date().toISOString(),
+						resumedByPolicyId: null,
+					};
+
+		if (previous?.through === null) evidence.pop();
+
+		if (evidence.length >= 100) throw new CloudContextError("cloud_source_gap_capacity", 429);
+		evidence.push({ ...gap, through, resumedByPolicyId: policyId });
+		await tx
+			.update(mcpCloudCheckpoint)
+			.set({ status: "active", position: through, gapEvidence: toJsonb(evidence), updatedAt: new Date() })
+			.where(eq(mcpCloudCheckpoint.id, checkpoint.id));
+	}
 }
 
 /** One binding lock serializes source checkpoints, journal positions and activation snapshots. */
@@ -228,9 +280,23 @@ async function scanCloudSource(
 		if (error instanceof CloudContextError && error.status === 429) throw error;
 
 		if (!(error instanceof CloudContextError) && !asDirectionalError(error)) throw error;
+
+		if (checkpoint.gapEvidence.length >= 100) throw new CloudContextError("cloud_source_gap_capacity", 429);
 		await tx
 			.update(mcpCloudCheckpoint)
-			.set({ status: "gap", updatedAt: new Date() })
+			.set({
+				status: "gap",
+				updatedAt: new Date(),
+				gapEvidence: toJsonb([
+					...checkpoint.gapEvidence,
+					{
+						from: checkpoint.position,
+						through: null,
+						at: new Date().toISOString(),
+						resumedByPolicyId: null,
+					},
+				]),
+			})
 			.where(eq(mcpCloudCheckpoint.id, checkpoint.id));
 	}
 

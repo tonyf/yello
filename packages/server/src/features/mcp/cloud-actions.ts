@@ -395,7 +395,7 @@ export async function claimCloudProcessing(
 	return db.transaction(async (tx) => {
 		const retained = await cloudProcessingContext(connection, unitId, tx, false);
 
-		if (["completed", "refused"].includes(retained.unit.state))
+		if (["completed", "refused", "partial"].includes(retained.unit.state))
 			return {
 				processing_id: retained.unit.id,
 				state: retained.unit.state,
@@ -404,7 +404,7 @@ export async function claimCloudProcessing(
 			};
 		const { unit } = await cloudProcessingContext(connection, unitId, tx, true);
 
-		if (["completed", "refused"].includes(unit.state))
+		if (["completed", "refused", "partial"].includes(unit.state))
 			return { processing_id: unit.id, state: unit.state, outcome: unit.outcome, fence: unit.fence };
 
 		if (unit.claimAttemptId === attemptId && unit.leaseExpiresAt && unit.leaseExpiresAt > new Date())
@@ -536,21 +536,28 @@ export async function prepareCloudEventSend(
 
 export async function completeCloudProcessing(
 	connection: CloudConnectionPrincipal,
-	input: { processing_id: string; claim_id: string; fence: number; outcome: "completed" | "refused" },
+	input: { processing_id: string; claim_id: string; fence: number; outcome: "completed" | "refused" | "partial" },
 	signal: AbortSignal,
 ) {
 	return db.transaction(async (tx) => {
 		const { unit, agent } = await cloudProcessingContext(connection, input.processing_id, tx, false);
 
-		if (["completed", "refused"].includes(unit.state))
+		if (["completed", "refused", "partial"].includes(unit.state))
 			return { processing_id: unit.id, state: unit.state, outcome: unit.outcome, fence: unit.fence };
 		requireProcessingClaim(unit, input.claim_id, input.fence);
 		const actions = await tx.select().from(mcpCloudAction).where(eq(mcpCloudAction.unitId, unit.id)).for("update");
 		const outcomes = await settleProcessingActions(tx, actions, agent, signal);
 		const allCommitted = outcomes.every((action) => action.state === "committed");
+		const anyCommitted = outcomes.some((action) => action.state === "committed");
 
-		if (input.outcome === "completed" && !allCommitted)
-			throw new CloudContextError("cloud_processing_outcome_conflict", 409);
+		const consistent =
+			input.outcome === "completed"
+				? allCommitted
+				: input.outcome === "refused"
+					? !anyCommitted
+					: anyCommitted && !allCommitted;
+
+		if (!consistent) throw new CloudContextError("cloud_processing_outcome_conflict", 409);
 		const outcome = { actions: outcomes, result: input.outcome, report_only: outcomes.length === 0 };
 		await tx
 			.update(mcpCloudProcessing)

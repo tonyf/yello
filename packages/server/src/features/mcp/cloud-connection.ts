@@ -236,6 +236,41 @@ export async function cloudForegroundBinding(
 	return binding;
 }
 
+/** Structural locks remain available after expiry/revocation so advisory jobs can terminate. */
+export async function lockCloudBindingParents(database: Database, bindingId: string, connectionId: string) {
+	const [snapshot] = await database
+		.select({ binding: mcpChatBinding, hostId: agentAuth.hostId })
+		.from(mcpChatBinding)
+		.leftJoin(agentAuth, eq(agentAuth.id, mcpChatBinding.runtimeId))
+		.where(and(eq(mcpChatBinding.id, bindingId), eq(mcpChatBinding.connectionId, connectionId)));
+
+	if (!snapshot) return false;
+
+	if (snapshot.hostId)
+		await database.select({ id: agentHost.id }).from(agentHost).where(eq(agentHost.id, snapshot.hostId)).for("share");
+
+	if (snapshot.binding.runtimeId)
+		await database
+			.select({ id: agentAuth.id })
+			.from(agentAuth)
+			.where(eq(agentAuth.id, snapshot.binding.runtimeId))
+			.for("share");
+
+	if (snapshot.binding.profileId)
+		await database
+			.select({ id: agentProfile.id })
+			.from(agentProfile)
+			.where(eq(agentProfile.id, snapshot.binding.profileId))
+			.for("share");
+	await database
+		.select({ id: mcpChatBinding.id })
+		.from(mcpChatBinding)
+		.where(eq(mcpChatBinding.id, bindingId))
+		.for("update");
+
+	return true;
+}
+
 export async function resolveCloudAgent(
 	principal: CloudConnectionPrincipal,
 	bindingId: string,
@@ -252,34 +287,8 @@ export async function resolveCloudAgent(
 	if (!current || current.connectionId !== principal.connectionId)
 		throw new CloudContextError("hosted_agent_grant_required");
 
-	if (options.lock) {
-		const [snapshot] = await database
-			.select({ binding: mcpChatBinding, hostId: agentAuth.hostId })
-			.from(mcpChatBinding)
-			.innerJoin(agentAuth, eq(agentAuth.id, mcpChatBinding.runtimeId))
-			.where(and(eq(mcpChatBinding.id, bindingId), eq(mcpChatBinding.connectionId, current.connectionId)));
-
-		if (!snapshot?.binding.profileId || !snapshot.binding.runtimeId)
-			throw new CloudContextError("cloud_chat_agent_unavailable");
-		// Match lifecycle deletion: host -> runtime -> profile -> binding. Serialize child
-		// mutations before taking its snapshot, with no SHARE-to-UPDATE lock upgrade.
-		await database.select({ id: agentHost.id }).from(agentHost).where(eq(agentHost.id, snapshot.hostId)).for("share");
-		await database
-			.select({ id: agentAuth.id })
-			.from(agentAuth)
-			.where(eq(agentAuth.id, snapshot.binding.runtimeId))
-			.for("share");
-		await database
-			.select({ id: agentProfile.id })
-			.from(agentProfile)
-			.where(eq(agentProfile.id, snapshot.binding.profileId))
-			.for("share");
-		await database
-			.select({ id: mcpChatBinding.id })
-			.from(mcpChatBinding)
-			.where(eq(mcpChatBinding.id, bindingId))
-			.for("update");
-	}
+	if (options.lock && !(await lockCloudBindingParents(database, bindingId, current.connectionId)))
+		throw new CloudContextError("cloud_chat_agent_unavailable");
 
 	const now = new Date();
 

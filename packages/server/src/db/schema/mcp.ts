@@ -131,6 +131,10 @@ export const mcpCloudCheckpoint = pgTable(
 		generation: text().notNull(),
 		position: text().notNull(),
 		status: text().$type<"active" | "gap">().default("active").notNull(),
+		gapEvidence: jsonb()
+			.$type<{ from: string; through: string | null; at: string; resumedByPolicyId: string | null }[]>()
+			.default([])
+			.notNull(),
 		updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 	},
 	(t) => [unique("mcp_cloud_checkpoint_source").on(t.bindingId, t.chatId, t.streamId, t.generation)],
@@ -161,20 +165,29 @@ export const mcpCloudMessage = pgTable(
 );
 
 /** Logical monitor/configuration and immutable versions survive transport replacement. */
-export const mcpCloudMonitor = pgTable("mcp_cloud_monitor", {
-	logicalId: uuid().notNull(),
-	id: uuid().defaultRandom().primaryKey(),
-	bindingId: uuid()
-		.notNull()
-		.references(() => mcpChatBinding.id, { onDelete: "cascade" }),
-	revision: integer().default(1).notNull(),
-	intentDigest: text().notNull(),
-	policyId: uuid().notNull(),
-	predecessorId: uuid().unique(),
-	transitionId: uuid(),
-	successorId: uuid(),
-	createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
-});
+export const mcpCloudMonitor = pgTable(
+	"mcp_cloud_monitor",
+	{
+		logicalId: uuid().notNull(),
+		id: uuid().defaultRandom().primaryKey(),
+		bindingId: uuid()
+			.notNull()
+			.references(() => mcpChatBinding.id, { onDelete: "cascade" }),
+		revision: integer().default(1).notNull(),
+		intentDigest: text().notNull(),
+		policyId: uuid().notNull(),
+		predecessorId: uuid().unique(),
+		setupPredecessorId: uuid(),
+		setupRevision: integer(),
+		transitionId: uuid(),
+		successorId: uuid(),
+		createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+	},
+	(t) => [
+		unique("mcp_cloud_monitor_transition").on(t.bindingId, t.transitionId),
+		unique("mcp_cloud_monitor_setup_reservation").on(t.setupPredecessorId, t.setupRevision),
+	],
+);
 
 export const mcpCloudPolicy = pgTable("mcp_cloud_policy", {
 	id: uuid().primaryKey(),
@@ -192,6 +205,7 @@ export const mcpCloudPolicy = pgTable("mcp_cloud_policy", {
 	endPositions: jsonb().$type<Record<string, string>>(),
 	slots: jsonb().$type<{ id: string; kind: "send_message"; chatId: string | null }[]>().notNull(),
 	activationPosition: integer().notNull(),
+	prunedThrough: integer().default(0).notNull(),
 	createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 	revokedAt: timestamp({ withTimezone: true }),
 });
@@ -212,10 +226,13 @@ export const mcpCloudProcessing = pgTable(
 		claimAttemptId: uuid(),
 		fence: integer().default(0).notNull(),
 		leaseExpiresAt: timestamp({ withTimezone: true }),
-		state: text().$type<"pending" | "processing" | "completed" | "refused">().default("pending").notNull(),
+		state: text()
+			.$type<"pending" | "processing" | "completed" | "refused" | "partial">()
+			.default("pending")
+			.notNull(),
 		outcome: jsonb().$type<{
 			actions: { action_id: string; state: string }[];
-			result: "completed" | "refused";
+			result: "completed" | "refused" | "partial";
 			report_only: boolean;
 			reason?: "source_expired";
 		}>(),

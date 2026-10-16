@@ -455,8 +455,10 @@ claim or receipt. Lease expiry after an uncertain write requires inspection of
 that write; it does not authorize another send. Completion records must refer to
 the exact retrieved messages and recorded action outcomes: committed write
 receipts for effects, or trusted terminal no-write outcomes for refused actions.
-An uncertain action cannot be recorded as completed. Report a refusal as a
-refusal, not a successful reply; automatic retries do not allocate another action
+Use `completed` when every recorded action committed, `refused` when none
+committed, and `partial` when committed and terminal no-write outcomes are mixed.
+An uncertain action prevents all terminal completion outcomes. Report a refusal
+as a refusal, not a successful reply; automatic retries do not allocate another action
 slot. The server must enforce this relationship instead of relying on the model
 to reuse an arbitrary request ID consistently.
 

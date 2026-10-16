@@ -16,7 +16,7 @@ import {
 import { logger, serializeError } from "@server/infra/logger";
 import { hostedToolNames, hostedToolScopes } from "@server/protocol/hosted-mcp";
 import { toolDescriptions, toolInputs, type ToolName } from "@server/protocol/mcp-tools";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import type { JWTPayload } from "jose";
 import { z } from "zod";
 import {
@@ -374,9 +374,28 @@ function registerCloudIdentity({ server, current, register, resolveOperation, co
 				.limit(100);
 
 			const gaps = await db
-				.select({ chat_id: mcpCloudCheckpoint.chatId })
+				.select({
+					chat_id: mcpCloudCheckpoint.chatId,
+					status: mcpCloudCheckpoint.status,
+					evidence: mcpCloudCheckpoint.gapEvidence,
+				})
 				.from(mcpCloudCheckpoint)
-				.where(and(eq(mcpCloudCheckpoint.bindingId, agent.bindingId), eq(mcpCloudCheckpoint.status, "gap")))
+				.where(
+					and(
+						eq(mcpCloudCheckpoint.bindingId, agent.bindingId),
+						or(
+							eq(mcpCloudCheckpoint.status, "gap"),
+							sql`jsonb_array_length(${mcpCloudCheckpoint.gapEvidence}) > 0`,
+						),
+					),
+				)
+				.limit(100);
+
+			const configurations = await db
+				.select({ monitor: mcpCloudMonitor, policy: mcpCloudPolicy })
+				.from(mcpCloudMonitor)
+				.innerJoin(mcpCloudPolicy, eq(mcpCloudPolicy.id, mcpCloudMonitor.policyId))
+				.where(and(eq(mcpCloudMonitor.bindingId, agent.bindingId), isNull(mcpCloudMonitor.successorId)))
 				.limit(100);
 
 			const activeAction = chatBinding?.foregroundActionId
@@ -395,6 +414,7 @@ function registerCloudIdentity({ server, current, register, resolveOperation, co
 					},
 				},
 				configuration: monitor ? cloudPolicyResult(monitor.monitor, monitor.policy) : null,
+				configurations: configurations.map((entry) => cloudPolicyResult(entry.monitor, entry.policy)),
 				foreground_action: activeAction
 					? await cloudActionResult(activeAction.action, activeAction.agent, context.mcpReq.signal)
 					: null,
@@ -452,7 +472,7 @@ function registerCloudProcessing({ register, meta }: CloudToolSession) {
 			attempt_id: z.uuid(),
 			reviewed_fence: z.number().int().nonnegative().optional(),
 		}),
-		["events:subscribe", "chats:read"],
+		["events:subscribe", "yello:events", "chats:read"],
 		false,
 		(connection, input) =>
 			claimCloudProcessing(connection, input.processing_id, input.attempt_id, input.reviewed_fence),
@@ -480,20 +500,20 @@ function registerCloudProcessing({ register, meta }: CloudToolSession) {
 			slot_id: z.uuid(),
 			content: z.string().trim().min(1).max(262144),
 		}),
-		["chats:send", "events:subscribe"],
+		["chats:send", "events:subscribe", "yello:events", "chats:read"],
 		false,
 		(connection, input, context) => prepareCloudEventSend(connection, input, context.mcpReq.signal),
 	);
 	register(
 		"complete_event_processing",
-		"Complete or refuse an active processing claim against its actual action outcomes. Uncertain admitted writes prevent completion. Completion abandons unused drafts, closes remaining slots, and never acknowledges native delivery.",
+		"Finish an active processing claim against its recorded action outcomes: completed when all actions committed, refused when none committed, or partial for mixed terminal outcomes. Uncertain admitted writes prevent completion. Finishing abandons unused drafts, closes remaining slots, and never acknowledges native delivery.",
 		z.strictObject({
 			processing_id: z.uuid(),
 			claim_id: z.uuid(),
 			fence: z.number().int().nonnegative(),
-			outcome: z.enum(["completed", "refused"]),
+			outcome: z.enum(["completed", "refused", "partial"]),
 		}),
-		["events:subscribe", "chats:read"],
+		["events:subscribe", "yello:events", "chats:read"],
 		false,
 		(connection, input, context) => completeCloudProcessing(connection, input, context.mcpReq.signal),
 	);

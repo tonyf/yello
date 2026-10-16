@@ -4,10 +4,12 @@ import {
 	mcpChatBinding,
 	mcpCloudAction,
 	mcpCloudMessage,
+	mcpCloudPolicy,
 	mcpCloudProcessing,
 	mcpEventDelivery,
 } from "@server/db/schema";
 import { and, eq, exists, isNull, lte, notExists, or, sql } from "drizzle-orm";
+import { cloudPolicyMessageRange } from "./cloud-source-policy";
 
 /** Keep a durable missing-range boundary even after all journal/outbox metadata expires. */
 export async function pruneExpiredCloudMessages(tx: DbTransaction) {
@@ -39,6 +41,11 @@ export async function pruneExpiredCloudMessages(tx: DbTransaction) {
 			.update(mcpChatBinding)
 			.set({ prunedThrough: Math.max(binding.prunedThrough, message.journalPosition) })
 			.where(eq(mcpChatBinding.id, binding.id));
+		await tx
+			.update(mcpCloudPolicy)
+			.set({ prunedThrough: sql`greatest(${mcpCloudPolicy.prunedThrough}, ${mcpCloudMessage.journalPosition})` })
+			.from(mcpCloudMessage)
+			.where(and(eq(mcpCloudMessage.id, message.id), cloudPolicyMessageRange()));
 		await tx.delete(mcpCloudMessage).where(eq(mcpCloudMessage.id, message.id));
 		removed++;
 	}
@@ -107,21 +114,22 @@ export async function retireExpiredCloudUnits(tx: DbTransaction) {
 				and(eq(mcpEventDelivery.unitId, unit.id), sql`${mcpEventDelivery.status} not in ('delivered','retired')`),
 			);
 
-		if (["completed", "refused"].includes(unit.state)) {
+		if (["completed", "refused", "partial"].includes(unit.state)) {
 			retired++;
 			continue;
 		}
 
 		await abandonExpiredDrafts(tx, actions);
+		const result = expiredProcessingResult(actions);
 
 		await tx
 			.update(mcpCloudProcessing)
 			.set({
-				state: "refused",
+				state: result,
 				fence: unit.fence + 1,
 				leaseExpiresAt: null,
 				outcome: toJsonb({
-					result: "refused",
+					result,
 					report_only: actions.length === 0,
 					reason: "source_expired",
 					actions: actions.map((action) => ({
@@ -135,6 +143,14 @@ export async function retireExpiredCloudUnits(tx: DbTransaction) {
 	}
 
 	return retired;
+}
+
+function expiredProcessingResult(actions: (typeof mcpCloudAction.$inferSelect)[]) {
+	const committed = actions.filter((action) => action.state === "committed").length;
+
+	if (committed === 0) return "refused";
+
+	return committed === actions.length ? "completed" : "partial";
 }
 
 async function abandonExpiredDrafts(tx: DbTransaction, actions: (typeof mcpCloudAction.$inferSelect)[]) {

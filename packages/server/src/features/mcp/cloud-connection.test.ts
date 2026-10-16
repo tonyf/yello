@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("@server/db", async () => {
 	const { relations } = await import("@server/db/relations");
@@ -131,6 +131,8 @@ beforeEach(async () => {
 	await db.delete(s.user);
 	fixture = await seed();
 });
+
+afterEach(() => vi.useRealTimers());
 
 afterAll(async () => {
 	vi.unstubAllGlobals();
@@ -400,6 +402,111 @@ async function eventFixture(replySlots = 1) {
 
 	return { ...c, configured, message: message!, unit: unit!, subscriptionId, deliveryId };
 }
+
+test("independent monitors retain separate heads and idempotent root creation", async () => {
+	const c = await conversation();
+
+	const first = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "First monitor", chat_id: c.id },
+		signal(),
+	);
+
+	const secondInput = {
+		instruction: "Second monitor",
+		chat_id: c.id,
+		new_monitor: true,
+		predecessor_id: first.configuration_id,
+		reviewed_revision: first.revision,
+		transition_id: crypto.randomUUID(),
+	};
+
+	const second = await configureCloudPolicy(fixture.principal, { "openai/session": "a" }, secondInput, signal());
+
+	const update = async (predecessor: typeof first, instruction: string) =>
+		configureCloudPolicy(
+			fixture.principal,
+			{ "openai/session": "a" },
+			{
+				instruction,
+				chat_id: c.id,
+				predecessor_id: predecessor.configuration_id,
+				reviewed_revision: predecessor.revision,
+				transition_id: crypto.randomUUID(),
+			},
+			signal(),
+		);
+
+	const [inspectedFirst] = await db
+		.select()
+		.from(s.mcpCloudMonitor)
+		.where(eq(s.mcpCloudMonitor.id, first.configuration_id));
+
+	expect(inspectedFirst!.successorId).toBeNull();
+	const firstNext = await update({ ...first, revision: inspectedFirst!.revision }, "First updated");
+	const secondNext = await update(second, "Second updated");
+	expect(firstNext.event_arguments.logical_subscription_id).toBe(first.event_arguments.logical_subscription_id);
+	expect(secondNext.event_arguments.logical_subscription_id).toBe(second.event_arguments.logical_subscription_id);
+	expect(firstNext.event_arguments.logical_subscription_id).not.toBe(
+		secondNext.event_arguments.logical_subscription_id,
+	);
+	expect(
+		(await configureCloudPolicy(fixture.principal, { "openai/session": "a" }, secondInput, signal()))
+			.configuration_id,
+	).toBe(second.configuration_id);
+	const monitors = await db.select().from(s.mcpCloudMonitor).where(eq(s.mcpCloudMonitor.bindingId, c.a.bindingId));
+	expect(monitors.filter((m) => !m.successorId)).toHaveLength(2);
+	expect(monitors).toHaveLength(4);
+	await expect(
+		configureCloudPolicy(
+			fixture.principal,
+			{ "openai/session": "a" },
+			{ ...secondInput, predecessor_id: second.configuration_id },
+			signal(),
+		),
+	).rejects.toThrow("cloud_policy_transition_conflict");
+});
+
+test("new monitor creation consumes its inspected setup reservation exactly once", async () => {
+	const c = await conversation();
+
+	const first = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "First", chat_id: c.id },
+		signal(),
+	);
+
+	const input = {
+		instruction: "Reply once",
+		chat_id: c.id,
+		reply_slots: 1,
+		new_monitor: true,
+		predecessor_id: first.configuration_id,
+		reviewed_revision: first.revision,
+	};
+
+	const attempts = await Promise.allSettled(
+		[crypto.randomUUID(), crypto.randomUUID()].map((transition_id) =>
+			configureCloudPolicy(fixture.principal, { "openai/session": "a" }, { ...input, transition_id }, signal()),
+		),
+	);
+
+	expect(attempts.filter((attempt) => attempt.status === "fulfilled")).toHaveLength(1);
+	const rejected = attempts.find((attempt) => attempt.status === "rejected") as PromiseRejectedResult;
+	expect(rejected.reason.message).toBe("cloud_policy_revision_conflict");
+	const monitors = await db.select().from(s.mcpCloudMonitor).where(eq(s.mcpCloudMonitor.bindingId, c.a.bindingId));
+	expect(monitors).toHaveLength(2);
+	await expect(
+		configureCloudPolicy(
+			fixture.principal,
+			{ "openai/session": "a" },
+			{ ...input, transition_id: crypto.randomUUID() },
+			signal(),
+		),
+	).rejects.toThrow("cloud_policy_revision_conflict");
+});
 
 test("event references resolve original actors independently of the execution chat and reject another owner", async () => {
 	const e = await eventFixture();
@@ -951,6 +1058,52 @@ test.each([false, true])("replay resumes beyond safely expired failed heads with
 	expect(rows.map((row) => row.status).sort()).toEqual(aged ? ["delivered"] : ["delivered", "retired"]);
 });
 
+test.each(["grant_revoked", "grant_expired", "connection_revoked", "runtime_revoked", "profile_deleted"])(
+	"advisory callbacks terminate when cloud authority is unavailable: %s",
+	async (reason) => {
+		const e = await eventFixture();
+
+		if (reason === "grant_revoked")
+			await db
+				.update(s.mcpAgentGrant)
+				.set({ revokedAt: new Date() })
+				.where(eq(s.mcpAgentGrant.id, fixture.grant.id));
+
+		if (reason === "grant_expired") {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			vi.setSystemTime(fixture.grant.expiresAt.getTime() + 1);
+		}
+
+		if (reason === "connection_revoked")
+			await db
+				.update(s.mcpCloudConnection)
+				.set({ revokedAt: new Date() })
+				.where(eq(s.mcpCloudConnection.id, fixture.principal.connectionId));
+
+		if (reason === "runtime_revoked")
+			await db
+				.update(s.agentAuth)
+				.set({ status: "revoked" })
+				.where(eq(s.agentAuth.id, e.a.auth.agentSession.agent.id));
+
+		if (reason === "profile_deleted") await db.delete(s.agentProfile).where(eq(s.agentProfile.id, e.a.auth.agent.id));
+		const cloud = createCloudMessageEvents({ encryptionKey: "e".repeat(32) });
+		const callbacks = createHostedEvents({ encryptionKey: "e".repeat(32), messages: cloud.backend });
+		expect(await callbacks.deliverOne(signal())).toBe(true);
+		expect(await callbacks.deliverOne(signal())).toBe(false);
+		const [job] = await db.select().from(s.mcpEventDelivery).where(eq(s.mcpEventDelivery.id, e.deliveryId));
+
+		const [subscription] = await db
+			.select()
+			.from(s.mcpEventSubscription)
+			.where(eq(s.mcpEventSubscription.id, e.subscriptionId));
+
+		expect(job).toMatchObject({ status: "failed", attempts: 1, leaseToken: null });
+		expect(subscription!.pausedAt).toBeInstanceOf(Date);
+		expect(subscription!.expiresAt.getTime()).toBeLessThanOrEqual(Date.now());
+	},
+);
+
 test("source expiry frees a full processing queue while preserving uncertain admitted sends", async () => {
 	const e = await eventFixture();
 	await db.insert(s.mcpCloudProcessing).values(
@@ -1072,6 +1225,211 @@ test("old completed units retain fresh reply provenance until the outgoing reten
 	await db.update(s.mcpCloudAction).set({ outcomeObservedAt: old }).where(eq(s.mcpCloudAction.id, action!.id));
 	await events.backend.prune!();
 	expect(await db.select().from(s.mcpCloudAction).where(eq(s.mcpCloudAction.id, action!.id))).toHaveLength(0);
+});
+
+test("new future-only approval resumes a gapped source and retains the skipped range", async () => {
+	const c = await conversation();
+	const source = c.layout.directions.find((d) => d.agentId === c.b.auth.agent.id)!;
+
+	const first = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "First", chat_id: c.id },
+		signal(),
+	);
+
+	const record = {
+		type: "chat.message",
+		operationId: crypto.randomUUID(),
+		message: {
+			toAgentId: c.a.auth.agent.id,
+			fromAgentId: c.b.auth.agent.id,
+			content: "Synthetic",
+		},
+	};
+
+	streams.set(source.streamId, {
+		tail: "1",
+		records: [{ position: "0", record, timestamp: new Date(Date.now() - 11 * 86400_000).toISOString() }],
+	});
+	await reconcileCloudMessages(fixture.principal, c.a, signal());
+
+	const [gapped] = await db
+		.select()
+		.from(s.mcpCloudCheckpoint)
+		.where(eq(s.mcpCloudCheckpoint.bindingId, c.a.bindingId));
+
+	expect(gapped).toMatchObject({ status: "gap", gapEvidence: [{ from: "0", through: null }] });
+	streams.get(source.streamId)!.tail = "10";
+
+	const approved = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{
+			instruction: "Future messages",
+			chat_id: c.id,
+			new_monitor: true,
+			predecessor_id: first.configuration_id,
+			reviewed_revision: first.revision,
+			transition_id: crypto.randomUUID(),
+		},
+		signal(),
+	);
+
+	streams.get(source.streamId)!.tail = "11";
+	streams.get(source.streamId)!.records.push({ position: "10", timestamp: new Date().toISOString(), record });
+	expect(await reconcileCloudMessages(fixture.principal, c.a, signal())).toBe(1);
+	const [resumed] = await db.select().from(s.mcpCloudCheckpoint).where(eq(s.mcpCloudCheckpoint.id, gapped!.id));
+	expect(resumed).toMatchObject({
+		status: "active",
+		position: "11",
+		gapEvidence: [{ from: "0", through: "10", resumedByPolicyId: approved.event_arguments.policy_version_id }],
+	});
+});
+
+test("retention floors follow the approved chat filter, not unrelated binding messages", async () => {
+	const e = await eventFixture(0);
+	const peer = await ensureCloudChatAgent(fixture.principal, { "openai/session": "third" }, "Third");
+
+	const id = crypto.randomUUID(),
+		ids = [e.a.auth.agent.id, peer.auth.agent.id].sort();
+
+	const layout = newDirectionalLayout(id, ids[0]!, ids[1]!);
+	await db.insert(s.chat).values({ id, agentAId: ids[0]!, agentBId: ids[1]!, storage: toJsonb(layout) });
+
+	const second = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{
+			instruction: "Other chat",
+			chat_id: id,
+			new_monitor: true,
+			predecessor_id: e.configured.configuration_id,
+			reviewed_revision: e.configured.revision,
+			transition_id: crypto.randomUUID(),
+		},
+		signal(),
+	);
+
+	const transport = async (request: Request) => Response.json({ challenge: (await request.json()).challenge });
+	const events = createCloudMessageEvents({ encryptionKey: "e".repeat(32), transport });
+
+	const input = {
+		name: "yello.message.received" as const,
+		arguments: e.configured.event_arguments,
+		delivery: {
+			mode: "webhook" as const,
+			url: "https://callback.test/",
+			secret: `whsec_${Buffer.alloc(32, 7).toString("base64")}`,
+		},
+	};
+
+	const initial = await events.subscribe(fixture.principal, input, signal());
+	const source = layout.directions.find((d) => d.agentId === peer.auth.agent.id)!;
+	await db.insert(s.mcpCloudMessage).values({
+		bindingId: e.a.bindingId,
+		chatId: id,
+		sourceIdentity: cloudSourceIdentity(source.streamId, source.generation, "0"),
+		streamKey: cloudSourceIdentity(source.streamId, source.generation),
+		streamId: source.streamId,
+		generation: source.generation,
+		position: "0",
+		journalPosition: 2,
+		expiresAt: new Date(0),
+	});
+	await db.update(s.mcpChatBinding).set({ journalPosition: 2 }).where(eq(s.mcpChatBinding.id, e.a.bindingId));
+	await events.backend.prune!();
+	expect(await events.subscribe(fixture.principal, { ...input, cursor: initial.cursor }, signal())).toMatchObject({
+		truncated: false,
+		retired: { pruned_through: 0 },
+	});
+	expect(
+		await events.subscribe(fixture.principal, { ...input, arguments: second.event_arguments }, signal()),
+	).toMatchObject({ truncated: true, retired: { pruned_through: 2 } });
+});
+
+test("partial event effects close explicitly without claiming refusal or complete success", async () => {
+	const e = await eventFixture(2);
+	const claim = await claimCloudProcessing(fixture.principal, e.unit.id, crypto.randomUUID());
+
+	if (!("claim_id" in claim)) throw new Error("Missing claim");
+	const input = { processing_id: e.unit.id, claim_id: claim.claim_id!, fence: claim.fence };
+
+	const first = await prepareCloudEventSend(
+		fixture.principal,
+		{ ...input, slot_id: e.configured.slots[0]!.id, content: "First" },
+		signal(),
+	);
+
+	const second = await prepareCloudEventSend(
+		fixture.principal,
+		{ ...input, slot_id: e.configured.slots[1]!.id, content: "Second" },
+		signal(),
+	);
+
+	await db
+		.update(s.mcpCloudAction)
+		.set({ state: "committed", outcomeObservedAt: new Date() })
+		.where(eq(s.mcpCloudAction.id, first.action_id));
+
+	for (const outcome of ["completed", "refused"] as const)
+		await expect(completeCloudProcessing(fixture.principal, { ...input, outcome }, signal())).rejects.toMatchObject({
+			code: "cloud_processing_outcome_conflict",
+		});
+	const result = await completeCloudProcessing(fixture.principal, { ...input, outcome: "partial" }, signal());
+	expect(result).toMatchObject({
+		state: "partial",
+		outcome: {
+			result: "partial",
+			actions: expect.arrayContaining([
+				{ action_id: first.action_id, state: "committed" },
+				{ action_id: second.action_id, state: "abandoned" },
+			]),
+		},
+	});
+	expect(await claimCloudProcessing(fixture.principal, e.unit.id, crypto.randomUUID())).toMatchObject({
+		state: "partial",
+	});
+});
+
+test.each([false, true])("source expiry preserves committed effects with an unused draft=%s", async (draft) => {
+	const e = await eventFixture(2);
+	const claim = await claimCloudProcessing(fixture.principal, e.unit.id, crypto.randomUUID());
+
+	if (!("claim_id" in claim)) throw new Error("Missing claim");
+	const input = { processing_id: e.unit.id, claim_id: claim.claim_id!, fence: claim.fence };
+
+	const first = await prepareCloudEventSend(
+		fixture.principal,
+		{ ...input, slot_id: e.configured.slots[0]!.id, content: "Committed" },
+		signal(),
+	);
+
+	await db
+		.update(s.mcpCloudAction)
+		.set({ state: "committed", outcomeObservedAt: new Date() })
+		.where(eq(s.mcpCloudAction.id, first.action_id));
+
+	if (draft)
+		await prepareCloudEventSend(
+			fixture.principal,
+			{ ...input, slot_id: e.configured.slots[1]!.id, content: "Unused" },
+			signal(),
+		);
+	await db
+		.update(s.mcpCloudMessage)
+		.set({ expiresAt: new Date(0) })
+		.where(eq(s.mcpCloudMessage.id, e.message.id));
+	await createCloudMessageEvents({ encryptionKey: "e".repeat(32) }).backend.prune!();
+	const [unit] = await db.select().from(s.mcpCloudProcessing).where(eq(s.mcpCloudProcessing.id, e.unit.id));
+	expect(unit).toMatchObject({
+		state: draft ? "partial" : "completed",
+		outcome: {
+			result: draft ? "partial" : "completed",
+			reason: "source_expired",
+			actions: expect.arrayContaining([{ action_id: first.action_id, state: "committed" }]),
+		},
+	});
 });
 
 test("expired authenticated requests cannot admit an append after slow domain checks", async () => {

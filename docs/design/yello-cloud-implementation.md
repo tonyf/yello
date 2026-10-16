@@ -18,7 +18,7 @@ native delivery regression, rendered standard shadcn UI, and real two-chat
 OpenAI read/write receipts with distinct profiles/runtimes. These outcomes are
 pending; the earlier probe is not evidence of their implementation.
 
-Local implementation checkpoint (2026-10-16 19:40 UTC):
+Local implementation checkpoint (2026-10-16 20:30 UTC):
 
 - Added opt-in connection consent and persistent per-chat private profiles/runtimes.
   Account identification remains separate from the operation's acting identity.
@@ -42,6 +42,24 @@ Local implementation checkpoint (2026-10-16 19:40 UTC):
 - Adversarial reviews found and prompted fixes for narrowed runtime/subscription
   permissions, append proof, expiry, source discovery, policy boundaries,
   completion truthfulness and scheduling fairness. Fresh final review is pending.
+- Recovery follow-up: policy-scoped retention floors share delivery's exact
+  filter/source range; independent logical monitors retain separate policy heads
+  while consuming inspected setup reservations. Explicit future-only policy
+  approval can resume a gapped source without discarding its skipped-range
+  evidence. Revoked callbacks terminate under structural parent locks.
+- All 47 native PostgreSQL cloud cases pass. The affected 14-file MCP suite passed
+  377 cases before the final setup-reservation and expiry-outcome regressions were
+  added. Real Bun/PostgreSQL/Redis/S2/F16 source acceptance passes all three cases
+  with 277 assertions, including a managed preview and narrowed-scope challenge.
+  These remain protocol/runtime tests, not OpenAI host acceptance.
+- The isolated managed gateway container is healthy at commit `2891cb9f`, Railway
+  deployment `76fe8ff8-5d5f-4a3f-ba3c-fa7e54c0dcb6`, with one replica, 8 GB memory,
+  no sleeping, and model verification/inference readiness. Source `6a013980` is
+  healthy in deployment `8bb6e724-e780-4465-b3ba-299915fc23ef`. Later recovery
+  changes are not yet deployed. Production remains cloud-disabled.
+- A new private custom-MCP test connection requests the required provisioning,
+  message and event scopes against the isolated synthetic owner. Provider OAuth
+  consent is handed to the owner; no per-chat OpenAI tool acceptance is claimed.
 - All 357 affected MCP tests pass, including native PostgreSQL Events/tools and
   real Bearer/DPoP detector cases. All 41 owner-management PostgreSQL tests pass.
   Repository lint/format and all workspace typechecks pass.

@@ -332,6 +332,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				const sent = await tool("send_message", { action_id: action.action_id, content });
 				expect(sent).toMatchObject({ profile_id: b.profile_id, state: "committed" });
 				const chatId = string(sent.chat_id);
+				await tool("preview_message", { context: foreground, chat_id: chatId, content });
 				expect((await tool("send_message", { action_id: action.action_id, content })).request_id).toBe(
 					action.request_id,
 				);
@@ -391,6 +392,36 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				expect(JSON.stringify(records)).not.toContain("chat.receipt");
 				cloudSession = "chat-a";
 				expect((await tool("ensure_chat_agent", { name: "Reopened A" })).profile_id).toBe(a.profile_id);
+
+				const narrowedTokens = await document(
+					await tokenRequest({
+						grant_type: "refresh_token",
+						refresh_token: string(tokens.refresh_token),
+						scope: "profile:read chats:read events:subscribe",
+					}),
+				);
+
+				const narrowedCall = object(
+					(
+						await rpc(
+							"tools/call",
+							{
+								name: "claim_event_processing",
+								arguments: {
+									processing_id: event.processing_id,
+									attempt_id: crypto.randomUUID(),
+								},
+							},
+							string(narrowedTokens.access_token),
+						)
+					).result,
+				);
+
+				expect(narrowedCall.isError).toBe(true);
+
+				const challenges = z.array(z.string()).parse(object(narrowedCall._meta)["mcp/www_authenticate"]);
+				expect(challenges.join(" ")).toContain("yello:events");
+				expect(challenges.join(" ")).toContain("insufficient_scope");
 
 				return;
 			}

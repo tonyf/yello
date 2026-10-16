@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { getOAuthProviderState } from "@better-auth/oauth-provider";
-import { db } from "@server/db";
+import { db, type DbTransaction } from "@server/db";
 import {
 	agentHost,
 	agentAuth,
@@ -17,14 +17,16 @@ import { lockOwnedAgent } from "@server/features/agents/owned-agent-management";
 import { APIError } from "better-auth/api";
 import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import { approveCloudConnection } from "./cloud-connection";
 import { HOSTED_MCP_SCOPES } from "./hosted-principal";
 import { createManagedCloudAgent, grantManagedCloudCapabilities } from "./managed-agent";
 
-export type HostedAgentSelection = string | { createCloudAgent: { name: string } };
+export type HostedAgentSelection = string | { createCloudAgent: { name: string } } | { createChatAgents: true };
 
 const selectionSchema = z.union([
 	z.uuid().transform((profileId) => ({ profileId })),
 	z.strictObject({ createCloudAgent: z.strictObject({ name: z.string().trim().min(1).max(100) }) }),
+	z.strictObject({ createChatAgents: z.literal(true) }),
 ]);
 
 const ownerSchema = z.object({ userId: z.uuid(), sessionId: z.uuid() });
@@ -165,24 +167,18 @@ export async function approveHostedOwnerSelection(
 		if (!authority) throw new APIError("FORBIDDEN", { code: "hosted_owner_authority_required" });
 
 		const [prior] = await tx.select().from(mcpAgentGrant).where(eq(mcpAgentGrant.authorizationKey, authorizationKey));
-		let profileId: string;
 
-		if ("profileId" in choice) profileId = choice.profileId;
-		else if (prior) {
-			const [managed] = await tx
-				.select()
-				.from(mcpManagedRuntime)
-				.where(
-					and(
-						eq(mcpManagedRuntime.authorizationKey, authorizationKey),
-						eq(mcpManagedRuntime.runtimeId, prior.runtimeId),
-					),
-				);
-
-			if (!managed) throw new APIError("CONFLICT", { code: "hosted_owner_choice_immutable" });
-			profileId = managed.profileId;
-		} else
-			profileId = await createManagedCloudAgent(tx, owner.userId, authorizationKey, choice.createCloudAgent.name);
+		if ("createChatAgents" in choice)
+			return approveCloudConnection(tx, {
+				authorizationKey,
+				userId: owner.userId,
+				clientId: flow.clientId,
+				sessionId: owner.sessionId,
+				resource: flow.resource,
+				scopes,
+				expiresAt: authority.expiresAt,
+			});
+		const profileId = await selectFixedProfile(tx, owner, choice, prior, authorizationKey);
 
 		// Host revocation/deletion locks the parent before its runtimes. Match that order.
 		const [host] = await tx
@@ -263,4 +259,35 @@ export async function approveHostedOwnerSelection(
 
 		return existing;
 	});
+}
+
+async function selectFixedProfile(
+	tx: DbTransaction,
+	owner: HostedFlowOwner,
+	choice: Exclude<z.output<typeof selectionSchema>, { createChatAgents: true }>,
+	prior: typeof mcpAgentGrant.$inferSelect | undefined,
+	authorizationKey: string,
+) {
+	let profileId: string;
+
+	if ("profileId" in choice) profileId = choice.profileId;
+	else if (prior) {
+		if (!prior.runtimeId || !prior.profileId || prior.connectionId)
+			throw new APIError("CONFLICT", { code: "hosted_owner_choice_immutable" });
+
+		const [managed] = await tx
+			.select()
+			.from(mcpManagedRuntime)
+			.where(
+				and(
+					eq(mcpManagedRuntime.authorizationKey, authorizationKey),
+					eq(mcpManagedRuntime.runtimeId, prior.runtimeId),
+				),
+			);
+
+		if (!managed) throw new APIError("CONFLICT", { code: "hosted_owner_choice_immutable" });
+		profileId = managed.profileId;
+	} else profileId = await createManagedCloudAgent(tx, owner.userId, authorizationKey, choice.createCloudAgent.name);
+
+	return profileId;
 }

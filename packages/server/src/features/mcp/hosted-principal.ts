@@ -10,6 +10,15 @@ const claimsSchema = z.object({
 	sid: z.uuid(),
 	mcp_grant: z.uuid(),
 	scope: z.string().max(4096),
+	mcp_binding: z.uuid().optional(),
+	mcp_action: z.uuid().optional(),
+	mcp_attempt: z.uuid().optional(),
+	mcp_fence: z.number().int().nonnegative().optional(),
+	mcp_tool: z.string().max(64).optional(),
+	mcp_content: z
+		.string()
+		.regex(/^[a-f0-9]{64}$/)
+		.optional(),
 });
 
 export type HostedGrantClaims = z.infer<typeof claimsSchema>;
@@ -31,20 +40,25 @@ import { HOSTED_MCP_SCOPES } from "@server/protocol/hosted-mcp";
 
 type HostedResourceConfig = { issuer: string; resource: string; jwksUrl: string };
 
-type ResolvePrincipal = (claims: HostedGrantClaims, resource: string) => Promise<HostedAgentPrincipal | null>;
+type RequestPrincipal = Pick<HostedAgentPrincipal, "grantId" | "resource" | "consentedScopes"> & {
+	auth?: AgentAuthType;
+	connectionId?: string;
+};
 
-type HandlePrincipal = (
+type ResolvePrincipal<P extends RequestPrincipal> = (claims: HostedGrantClaims, resource: string) => Promise<P | null>;
+
+type HandlePrincipal<P extends RequestPrincipal> = (
 	request: Request,
-	principal: HostedAgentPrincipal,
-	revalidate: RevalidateHostedPrincipal,
+	principal: P,
+	revalidate: () => Promise<P | null>,
 	verified: JWTPayload,
 ) => Promise<Response>;
 
 /** Shared stored-grant checks for already cryptographically verified OAuth or private exchange claims. */
-export function createHostedVerifiedRequestHandler(
+export function createHostedVerifiedRequestHandler<P extends RequestPrincipal>(
 	config: HostedResourceConfig,
-	resolve: ResolvePrincipal,
-	handle: HandlePrincipal,
+	resolve: ResolvePrincipal<P>,
+	handle: HandlePrincipal<P>,
 ) {
 	return async (request: Request, verified: JWTPayload) => {
 		const tokenExpiresAt = z.number().int().positive().parse(verified.exp) * 1_000;
@@ -55,7 +69,7 @@ export function createHostedVerifiedRequestHandler(
 			return Response.json({ error: "hosted_agent_grant_required" }, { status: 403 });
 		const scopeCeiling = principal.consentedScopes.join(" ");
 
-		const revalidate: RevalidateHostedPrincipal = async () => {
+		const revalidate = async () => {
 			if (!claims.success || tokenExpiresAt <= Date.now()) return null;
 			const current = await resolve({ ...claims.data, scope: scopeCeiling }, config.resource);
 
@@ -63,8 +77,9 @@ export function createHostedVerifiedRequestHandler(
 				!current ||
 				tokenExpiresAt <= Date.now() ||
 				current.grantId !== principal.grantId ||
-				current.auth.agent.id !== principal.auth.agent.id ||
-				current.auth.agentSession.agent.id !== principal.auth.agentSession.agent.id
+				current.connectionId !== principal.connectionId ||
+				current.auth?.agent.id !== principal.auth?.agent.id ||
+				current.auth?.agentSession.agent.id !== principal.auth?.agentSession.agent.id
 			)
 				return null;
 
@@ -75,10 +90,10 @@ export function createHostedVerifiedRequestHandler(
 	};
 }
 
-export function createHostedResourceHandler(
+export function createHostedResourceHandler<P extends RequestPrincipal>(
 	config: { issuer: string; resource: string; jwksUrl: string },
-	resolve: ResolvePrincipal,
-	handle: HandlePrincipal,
+	resolve: ResolvePrincipal<P>,
+	handle: HandlePrincipal<P>,
 ) {
 	return createMcpProtectedRequestHandler(
 		{

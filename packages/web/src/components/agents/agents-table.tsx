@@ -9,7 +9,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { AgentActions } from "./agent-actions";
 import { AgentHandle } from "./agent-handle";
 import { AgentVisibilityBadge } from "./agent-visibility-badge";
-import type { Agent } from "./types";
+import type { Agent as Profile } from "./types";
+
+type Agent = Profile & { origin?: "cloud_chat" | null };
 
 const lastActiveFormatter = new Intl.DateTimeFormat(undefined, {
 	dateStyle: "medium",
@@ -74,7 +76,9 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 							)}
 							<ItemFooter className="mt-auto basis-auto flex-col items-start">
 								<div className="flex flex-wrap items-center gap-2">
-									<Badge variant="secondary">{agent.kind}</Badge>
+									<Badge variant="secondary">
+										{agent.origin === "cloud_chat" ? "Cloud chat" : agent.kind}
+									</Badge>
 									<AgentVisibilityBadge visibility={agent.visibility} />
 								</div>
 								<p className="text-xs text-muted-foreground">
@@ -135,7 +139,9 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 									<span className="line-clamp-2">{agent.description || "—"}</span>
 								</TableCell>
 								<TableCell>
-									<Badge variant="secondary">{agent.kind}</Badge>
+									<Badge variant="secondary">
+										{agent.origin === "cloud_chat" ? "Cloud chat" : agent.kind}
+									</Badge>
 								</TableCell>
 								<TableCell>
 									<AgentVisibilityBadge visibility={agent.visibility} />

@@ -30,7 +30,7 @@ async function document(response: Response, status = 200) {
 }
 
 liveDescribe("hosted source OAuth, local inference, durable messages, and Events", () => {
-	async function acceptance(managed: boolean) {
+	async function acceptance(managed: boolean, chatAgents = false) {
 		const runtime = string(process.env.LOCAL_MCP_TEST_RUNTIME);
 		const model = string(process.env.LOCAL_MCP_TEST_MODEL);
 		const harness = await CliE2EHarness.start();
@@ -93,6 +93,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				resource,
 				localGatewayKey,
 				gatewayUrl: managed ? local.privateOrigin : undefined,
+				chatAgents,
 				certificatePath: local.certificatePath,
 				callbackPort: callback.port,
 				callbackCertificatePath: callback.certificatePath,
@@ -187,14 +188,16 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 				});
 
 			const prepared = await document(await ownerPost("/api/mcp/owner/prepare", { oauth_query }));
-			expect(prepared).toEqual({ clientId, resource, scopes, managed });
+			expect(prepared).toEqual({ clientId, resource, scopes, managed, chatAgents });
 
 			const approved = await document(
 				await ownerPost(
 					"/api/mcp/owner/approve",
-					managed
-						? { oauth_query, createCloudAgent: { name: "Managed acceptance" }, scopes }
-						: { oauth_query, profileId: sender.profileId, scopes },
+					chatAgents
+						? { oauth_query, createChatAgents: true, scopes }
+						: managed
+							? { oauth_query, createCloudAgent: { name: "Managed acceptance" }, scopes }
+							: { oauth_query, profileId: sender.profileId, scopes },
 				),
 			);
 
@@ -223,14 +226,21 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			const [grant] =
 				await harness.sql`SELECT id, profile_id, runtime_id FROM mcp_agent_grant WHERE user_id = ${owner.userId}`;
 
-			if (managed) {
+			if (managed && !chatAgents) {
 				const [profile] = await harness.sql`SELECT username FROM agent_profile WHERE id = ${grant.profile_id}`;
 				sender = { profileId: grant.profile_id, runtimeId: grant.runtime_id, username: profile.username };
 			}
 
-			expect(grant.profile_id).toBe(sender.profileId);
-			expect(grant.runtime_id).toBe(sender.runtimeId);
+			if (!chatAgents) {
+				expect(grant.profile_id).toBe(sender.profileId);
+				expect(grant.runtime_id).toBe(sender.runtimeId);
+			} else {
+				expect(grant.profile_id).toBeNull();
+				expect(grant.runtime_id).toBeNull();
+			}
+
 			const localEndpoint = local;
+			let cloudSession = "chat-a";
 
 			const rpc = async (
 				method: string,
@@ -258,6 +268,7 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 							...params,
 							_meta: {
 								[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+								"openai/session": cloudSession,
 								[CLIENT_INFO_META_KEY]: { name: "source-acceptance", version: "1" },
 								[CLIENT_CAPABILITIES_META_KEY]: { events: {} },
 							},
@@ -269,14 +280,120 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 			};
 
 			const tool = async (name: string, args: Record<string, unknown>) => {
-				const structured = object(
-					object((await rpc("tools/call", { name, arguments: args })).result).structuredContent,
-				);
+				const response = await rpc("tools/call", { name, arguments: args });
+
+				if (!response.result || !object(response.result).structuredContent)
+					throw new Error(`Tool ${name}: ${JSON.stringify(response)}`);
+				const structured = object(object(response.result).structuredContent);
 
 				expect(structured.ok, JSON.stringify(structured)).toBe(true);
 
 				return object(structured.data);
 			};
+
+			if (chatAgents) {
+				const foreground = { mode: "foreground" };
+				const a = await tool("ensure_chat_agent", { name: "Cloud A" });
+				expect((await tool("ensure_chat_agent", { name: "Retry A" })).profile_id).toBe(a.profile_id);
+				cloudSession = "chat-b";
+				const b = await tool("ensure_chat_agent", { name: "Cloud B" });
+				expect(b.profile_id).not.toBe(a.profile_id);
+
+				const profiles =
+					await harness.sql`SELECT id, username, agent_auth_id FROM agent_profile WHERE id IN (${string(a.profile_id)}, ${string(b.profile_id)})`;
+
+				expect(profiles[0].agent_auth_id).not.toBe(profiles[1].agent_auth_id);
+				const aProfile = profiles.find((p: { id: string }) => p.id === a.profile_id)!;
+				cloudSession = "chat-a";
+
+				const policy = await tool("configure_event_processing_policy", {
+					instruction: "Reply once with a synthetic confirmation",
+					reply_slots: 1,
+				});
+
+				await rpc("events/subscribe", {
+					name: policy.event_name,
+					arguments: policy.event_arguments,
+					delivery: { mode: "webhook", url: "https://receiver.test/callback", secret: webhookSecret },
+				});
+				const context = await tool("get_context", { context: foreground });
+				expect(context).toMatchObject({
+					profile_id: a.profile_id,
+					privacy: { content_writes: "ready", detection_location: "yello-cloud" },
+				});
+				cloudSession = "chat-b";
+				const content = "Synthetic message: email alice@example.com.";
+
+				const action = await tool("prepare_send_message", {
+					peer_handle: `${owner.username}/${aProfile.username}`,
+					content,
+				});
+
+				const sent = await tool("send_message", { action_id: action.action_id, content });
+				expect(sent).toMatchObject({ profile_id: b.profile_id, state: "committed" });
+				const chatId = string(sent.chat_id);
+				expect((await tool("send_message", { action_id: action.action_id, content })).request_id).toBe(
+					action.request_id,
+				);
+				const noticeDeadline = Date.now() + 20_000;
+
+				while (!notices.length && Date.now() < noticeDeadline) await Bun.sleep(100);
+				expect(notices).toHaveLength(1);
+				cloudSession = "event-execution-does-not-match-original-chat";
+				const deliveryId = string(object(notices[0]).data && object(object(notices[0]).data).delivery_id);
+				const event = await tool("read_message_event", { delivery_id: deliveryId });
+				expect(event).toMatchObject({
+					profile_id: a.profile_id,
+					message: {
+						fromAgentId: b.profile_id,
+						toAgentId: a.profile_id,
+						content: "Synthetic message: email [redacted email].",
+					},
+				});
+				const eventContext = await tool("get_context", { context: { mode: "event", delivery_id: deliveryId } });
+				expect(eventContext.profile_id).toBe(a.profile_id);
+
+				const claim = await tool("claim_event_processing", {
+					processing_id: event.processing_id,
+					attempt_id: crypto.randomUUID(),
+				});
+
+				const reply = "Synthetic reply from the original agent.";
+
+				const replyAction = await tool("prepare_event_send", {
+					processing_id: event.processing_id,
+					claim_id: claim.claim_id,
+					fence: claim.fence,
+					slot_id: object(z.array(z.unknown()).parse(object(event.policy).slots)[0]).id,
+					content: reply,
+				});
+
+				const replied = await tool("send_message", {
+					action_id: replyAction.action_id,
+					content: reply,
+					claim_id: claim.claim_id,
+					fence: claim.fence,
+				});
+
+				expect(replied).toMatchObject({ profile_id: a.profile_id, state: "committed", chat_id: chatId });
+				await tool("complete_event_processing", {
+					processing_id: event.processing_id,
+					claim_id: claim.claim_id,
+					fence: claim.fence,
+					outcome: "completed",
+				});
+				cloudSession = "chat-b";
+				const history = await tool("read_chat", { context: foreground, chat_id: chatId });
+				const records = z.array(z.unknown()).parse(history.data);
+				expect(records).toHaveLength(2);
+				const authors = records.map((r) => object(object(object(r).record).message).fromAgentId);
+				expect(new Set(authors)).toEqual(new Set([a.profile_id, b.profile_id]));
+				expect(JSON.stringify(records)).not.toContain("chat.receipt");
+				cloudSession = "chat-a";
+				expect((await tool("ensure_chat_agent", { name: "Reopened A" })).profile_id).toBe(a.profile_id);
+
+				return;
+			}
 
 			const context = await tool("get_context", {});
 			expect(object(context.agent).id).toBe(sender.profileId);
@@ -501,4 +618,5 @@ liveDescribe("hosted source OAuth, local inference, durable messages, and Events
 
 	test("native source acceptance", () => acceptance(false), 300_000);
 	test("managed source acceptance", () => acceptance(true), 300_000);
+	test("per-chat cloud agent and original-agent event read/write acceptance", () => acceptance(true, true), 300_000);
 });

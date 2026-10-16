@@ -412,7 +412,13 @@ test("owner selection survives real consent, code exchange, refresh and stored a
 	const prepared = await ownerRequest("prepare", { oauth_query: flow.oauth_query });
 
 	expect(prepared.status).toBe(200);
-	expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes, managed: true });
+	expect(await prepared.json()).toEqual({
+		clientId: fixture.clientId,
+		resource,
+		scopes,
+		managed: true,
+		chatAgents: false,
+	});
 	const profile = fixture.profiles[0];
 
 	if (!profile) throw new Error("Missing actor fixture");
@@ -456,7 +462,13 @@ test("real provider signatures survive router entry, login, legal, and onboardin
 		expect(oauth_query).toBe(flow.oauth_query);
 		const prepared = await ownerRequest("prepare", { oauth_query });
 		expect(prepared.status).toBe(200);
-		expect(await prepared.json()).toEqual({ clientId: fixture.clientId, resource, scopes, managed: true });
+		expect(await prepared.json()).toEqual({
+			clientId: fixture.clientId,
+			resource,
+			scopes,
+			managed: true,
+			chatAgents: false,
+		});
 	}
 });
 

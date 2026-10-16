@@ -69,7 +69,11 @@ export class LocalMcpClient {
 		private readonly token: string,
 		private readonly signal: AbortSignal,
 		fetchFn: typeof fetch = fetch,
-		private readonly authentication: { scheme: "Bearer" | "DPoP"; proof?: string; method: string } = {
+		private readonly authentication: {
+			scheme: "Bearer" | "DPoP" | typeof HOSTED_MCP_EXCHANGE_SCHEME;
+			proof?: string;
+			method: string;
+		} = {
 			scheme: "Bearer",
 			method: "POST",
 		},

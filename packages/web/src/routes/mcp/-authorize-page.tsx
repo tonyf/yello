@@ -8,7 +8,8 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldContent, FieldDescription, FieldGroup, FieldTitle } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { Wordmark } from "@/components/wordmark";
 import { api, parseApiResponse } from "@/lib/api-client";
@@ -23,7 +24,11 @@ type Viewer = { id: string; email: string; username?: string | null };
 
 type ConsentState = "idle" | "approving" | "denying" | "approved" | "denied" | "failed";
 
-type Approval = { scopes: PreparedFlow["scopes"] } & ({ profileId: string } | { createCloudAgent: { name: string } });
+type Approval = { scopes: PreparedFlow["scopes"] } & (
+	| { profileId: string }
+	| { createCloudAgent: { name: string } }
+	| { createChatAgents: true }
+);
 
 async function prepareFlow(oauthQuery: string, signal: AbortSignal) {
 	return parseApiResponse(api.mcp.owner.prepare.$post({ json: { oauth_query: oauthQuery } }, { init: { signal } }));
@@ -39,7 +44,7 @@ export function McpAuthorization({ oauthQuery, viewer }: { oauthQuery: string; v
 	});
 
 	const [agentSearch, setAgentSearch] = useState("");
-	const agents = useOwnedAgents(viewer.id, { enabled: flow.isSuccess, search: agentSearch });
+	const agents = useOwnedAgents(viewer.id, { enabled: flow.isSuccess && !flow.data.chatAgents, search: agentSearch });
 	const controller = useRef<AbortController>(undefined);
 	const submitting = useRef(false);
 	const [state, setState] = useState<ConsentState>("idle");
@@ -92,23 +97,90 @@ export function McpAuthorization({ oauthQuery, viewer }: { oauthQuery: string; v
 				) : flow.isPending ? (
 					<PageLoading label="Checking connection request" />
 				) : (
-					<McpConsentForm
+					<McpPreparedConsent
 						flow={flow.data}
-						agents={agents.data ?? []}
-						loading={agents.isFetching && !agents.isFetchingNextPage}
-						onAgentSearch={setAgentSearch}
-						agentError={agents.isError}
-						retry={() => void agents.refetch()}
 						state={state}
-						onApprove={(profileId, scopes) => void submit({ profileId, scopes })}
-						onCreate={(name, scopes) => void submit({ createCloudAgent: { name }, scopes })}
-						onDeny={() => void submit()}
-						more={<LoadMoreAgents agents={agents} />}
+						agents={agents}
+						submit={submit}
+						setAgentSearch={setAgentSearch}
 					/>
 				)}
 				<p className="break-all text-sm text-muted-foreground">Signed in as {viewer.email}</p>
 			</div>
 		</main>
+	);
+}
+
+export function McpCloudConsentForm({
+	flow,
+	state,
+	onApprove,
+	onDeny,
+}: {
+	flow: PreparedFlow;
+	state: ConsentState;
+	onApprove(scopes: PreparedFlow["scopes"]): void;
+	onDeny(): void;
+}) {
+	const [approved, setApproved] = useState(false);
+	const [scopes, setScopes] = useState(flow.scopes);
+	const busy = state !== "idle";
+
+	if (state === "approved" || state === "denied" || state === "failed")
+		return <McpConsentResult state={state} account />;
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>{consentClientName(flow.clientId)} wants to connect</CardTitle>
+				<CardDescription>
+					Connect your Yello account once. Each cloud chat can create its own private agent, with a persistent
+					profile and conversation history.
+				</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<FieldGroup>
+					<Field orientation="horizontal" data-disabled={busy}>
+						<Checkbox
+							id="cloud-agent-consent"
+							checked={approved}
+							disabled={busy}
+							onCheckedChange={(value) => setApproved(value === true)}
+							aria-describedby="cloud-agent-consent-description"
+						/>
+						<FieldContent>
+							<FieldLabel htmlFor="cloud-agent-consent">Allow private agents for my cloud chats</FieldLabel>
+							<FieldDescription id="cloud-agent-consent-description">
+								Yello creates an agent only when you set it up in a chat. Existing agents keep their identity.
+								Publishing and organization sharing still require your approval.
+							</FieldDescription>
+						</FieldContent>
+					</Field>
+					<McpConsentPermissions requested={flow.scopes} selected={scopes} disabled={busy} onChange={setScopes} />
+					<Alert>
+						<ShieldCheckIcon aria-hidden="true" />
+						<AlertDescription>
+							Cloud messages and swarm content are checked for personal information by Yello’s managed detector
+							before your communication rules apply. Native sessions keep detection on your computer.
+						</AlertDescription>
+					</Alert>
+				</FieldGroup>
+			</CardContent>
+			<CardFooter>
+				<Field orientation="horizontal">
+					<Button type="button" variant="outline" disabled={busy} onClick={onDeny}>
+						{state === "denying" && <Spinner data-icon="inline-start" />}Deny
+					</Button>
+					<Button
+						type="button"
+						disabled={busy || !approved || !scopes.includes("agents:write")}
+						onClick={() => onApprove(scopes)}
+					>
+						{state === "approving" && <Spinner data-icon="inline-start" />}Connect Yello
+					</Button>
+				</Field>
+			</CardFooter>
+		</Card>
 	);
 }
 
@@ -360,10 +432,10 @@ function McpConsentActions({
 	);
 }
 
-function McpConsentResult({ state }: { state: "approved" | "denied" | "failed" }) {
+function McpConsentResult({ state, account = false }: { state: "approved" | "denied" | "failed"; account?: boolean }) {
 	const results = {
 		approved: {
-			title: "Agent connected",
+			title: account ? "Yello connected" : "Agent connected",
 			description: "Return to your app to start using Yello. You can close this window.",
 		},
 		denied: { title: "Connection denied", description: "Return to the client to continue." },
@@ -393,5 +465,42 @@ function McpConsentResult({ state }: { state: "approved" | "denied" | "failed" }
 			<AlertTitle>{results[state].title}</AlertTitle>
 			<AlertDescription>{results[state].description}</AlertDescription>
 		</Alert>
+	);
+}
+
+function McpPreparedConsent({
+	flow,
+	state,
+	agents,
+	submit,
+	setAgentSearch,
+}: {
+	flow: PreparedFlow;
+	state: ConsentState;
+	agents: ReturnType<typeof useOwnedAgents>;
+	submit(approval?: Approval): Promise<void>;
+	setAgentSearch(search: string): void;
+}) {
+	return flow.chatAgents ? (
+		<McpCloudConsentForm
+			flow={flow}
+			state={state}
+			onApprove={(scopes) => void submit({ createChatAgents: true, scopes })}
+			onDeny={() => void submit()}
+		/>
+	) : (
+		<McpConsentForm
+			flow={flow}
+			agents={agents.data ?? []}
+			loading={agents.isFetching && !agents.isFetchingNextPage}
+			onAgentSearch={setAgentSearch}
+			agentError={agents.isError}
+			retry={() => void agents.refetch()}
+			state={state}
+			onApprove={(profileId, scopes) => void submit({ profileId, scopes })}
+			onCreate={(name, scopes) => void submit({ createCloudAgent: { name }, scopes })}
+			onDeny={() => void submit()}
+			more={<LoadMoreAgents agents={agents} />}
+		/>
 	);
 }

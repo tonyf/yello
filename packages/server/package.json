@@ -85,6 +85,8 @@
 		"test": "vitest run && bun test scripts/site-routing.test.ts",
 		"test:s3": "bun run scripts/test-s3.ts",
 		"test:owned-agents:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/agents/owned-agent-management.postgres.test.ts src/features/billing.postgres.test.ts src/features/organization-seats.postgres.test.ts",
+		"test:hosted-mcp:source": "vitest run --no-file-parallelism src/features/mcp/hosted-events.test.ts src/features/mcp/hosted-grants.test.ts src/features/mcp/hosted-oauth.test.ts src/features/mcp/hosted-tools.test.ts src/features/mcp/hosted-config.test.ts src/features/mcp/events-sdk.test.ts",
+		"test:cloud-mcp:postgres": "CLOUD_MCP_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/mcp/cloud-connection.test.ts",
 		"test:chat-discovery:postgres": "CHAT_DISCOVERY_REQUIRE_DATABASE=1 vitest run src/features/chat-discovery/list.postgres.test.ts",
 		"test:chat-retention:postgres": "CHAT_RETENTION_REQUIRE_DATABASE=1 vitest run src/features/chat/retention.postgres.test.ts",
 		"typecheck": "tsc --noEmit",

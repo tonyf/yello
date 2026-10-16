@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { OwnerScopeAgent } from "@/lib/api-types";
-import { McpAuthorization, McpConsentForm } from "./-authorize-page";
+import { McpAuthorization, McpCloudConsentForm, McpConsentForm } from "./-authorize-page";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -11,6 +11,7 @@ const flow = {
 	clientId: "https://client.test/client.json",
 	resource: "https://local.test/mcp",
 	managed: true,
+	chatAgents: false,
 	scopes: ["profile:read", "chats:send", "offline_access"] as const,
 };
 
@@ -25,6 +26,7 @@ const agent: OwnerScopeAgent = {
 	visibility: "private",
 	organizationId: null,
 	hasActiveRuntime: true,
+	origin: null,
 };
 
 test("local routing hides cloud creation and describes its detector requirement", () => {
@@ -503,4 +505,46 @@ test("existing-agent pagination remains available inside the bounded picker", as
 	);
 	view.unmount();
 	view.client.clear();
+});
+
+test("per-chat consent creates no selected actor and requires explicit provisioning approval", async () => {
+	const user = userEvent.setup(),
+		onApprove = vi.fn(),
+		onDeny = vi.fn();
+
+	render(
+		<McpCloudConsentForm
+			flow={{ ...flow, chatAgents: true, scopes: ["agents:write", "profile:read", "chats:send"] }}
+			state="idle"
+			onApprove={onApprove}
+			onDeny={onDeny}
+		/>,
+	);
+	expect(screen.getByRole("button", { name: "Connect Yello" })).toBeDisabled();
+	expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+	await user.click(screen.getByRole("checkbox", { name: "Allow private agents for my cloud chats" }));
+	await user.click(screen.getByRole("button", { name: "Connect Yello" }));
+	expect(onApprove).toHaveBeenCalledExactlyOnceWith(["agents:write", "profile:read", "chats:send"]);
+});
+
+test("per-chat consent denial stays available and revoked provisioning scope blocks approval", async () => {
+	const user = userEvent.setup(),
+		onApprove = vi.fn(),
+		onDeny = vi.fn();
+
+	render(
+		<McpCloudConsentForm
+			flow={{ ...flow, chatAgents: true, scopes: ["agents:write", "profile:read"] }}
+			state="idle"
+			onApprove={onApprove}
+			onDeny={onDeny}
+		/>,
+	);
+	await user.click(screen.getByRole("checkbox", { name: "Allow private agents for my cloud chats" }));
+	await user.click(screen.getByRole("button", { name: /Profiles and sharing/ }));
+	await user.click(screen.getByRole("checkbox", { name: "Create private agents for cloud chats" }));
+	expect(screen.getByRole("button", { name: "Connect Yello" })).toBeDisabled();
+	await user.click(screen.getByRole("button", { name: "Deny" }));
+	expect(onDeny).toHaveBeenCalledOnce();
+	expect(onApprove).not.toHaveBeenCalled();
 });

@@ -83,6 +83,8 @@ export async function startManagedMcp(env: Record<string, string | undefined>) {
 		port: config.PORT,
 		idleTimeout: 0,
 		fetch: async (request) => {
+			if (new URL(request.url).pathname === "/cloud") return mcp.dispatchManaged(request);
+
 			if (new URL(request.url).pathname === "/ready") {
 				try {
 					await check();

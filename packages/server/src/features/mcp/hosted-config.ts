@@ -53,6 +53,9 @@ export function readHostedMcpConfig(env: Record<string, string | undefined>) {
 		: undefined;
 
 	if (gatewayUrl && !localGatewayKey) throw new Error("Managed MCP requires the gateway key");
+	const chatAgents = env.YELLO_MCP_CHAT_AGENTS === "1";
+
+	requireChatAgentGateway(chatAgents, gatewayUrl, localGatewayKey);
 
 	const config = {
 		resource,
@@ -64,7 +67,9 @@ export function readHostedMcpConfig(env: Record<string, string | undefined>) {
 		events: { encryptionKey: z.string().min(32).max(4096).parse(env.YELLO_MCP_WEBHOOK_ENCRYPTION_KEY) },
 	};
 
-	const managed: typeof config & { gatewayUrl?: string; hostProbeOwnerId?: string } = config;
+	const managed: typeof config & { gatewayUrl?: string; hostProbeOwnerId?: string; chatAgents?: boolean } = config;
+
+	if (chatAgents) managed.chatAgents = true;
 
 	if (hostProbeOwnerId) managed.hostProbeOwnerId = hostProbeOwnerId;
 
@@ -76,3 +81,7 @@ export function readHostedMcpConfig(env: Record<string, string | undefined>) {
 }
 
 export const hostedMcpConfig = readHostedMcpConfig(process.env);
+
+function requireChatAgentGateway(enabled: boolean, origin: string | undefined, key: string | undefined) {
+	if (enabled && (!origin || !key)) throw new Error("Cloud chat agents require the managed gateway");
+}

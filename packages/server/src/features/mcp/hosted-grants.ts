@@ -26,6 +26,9 @@ export async function lockHostedGrantParents(database: Pick<typeof db, "select">
 
 	if (!grant) return false;
 
+	if (!grant.runtimeId || !grant.profileId) return false;
+	const { runtimeId, profileId } = grant;
+
 	const [runtime] = await database
 		.select({ hostId: agentAuth.hostId })
 		.from(agentAuth)
@@ -47,13 +50,13 @@ export async function lockHostedGrantParents(database: Pick<typeof db, "select">
 			database
 				.select({ id: agentAuth.id })
 				.from(agentAuth)
-				.where(and(eq(agentAuth.id, grant.runtimeId), eq(agentAuth.hostId, runtime.hostId)))
+				.where(and(eq(agentAuth.id, runtimeId), eq(agentAuth.hostId, runtime.hostId)))
 				.for("share"),
 		() =>
 			database
 				.select({ id: agentProfile.id })
 				.from(agentProfile)
-				.where(and(eq(agentProfile.id, grant.profileId), eq(agentProfile.agentAuthId, grant.runtimeId)))
+				.where(and(eq(agentProfile.id, profileId), eq(agentProfile.agentAuthId, runtimeId)))
 				.for("share"),
 	];
 
@@ -172,12 +175,33 @@ export async function resolveHostedAgentPrincipal(
 
 	if (!binding || isCurrentlyBanned(binding.owner, now) || !binding.consentResources?.includes(resource)) return null;
 
-	const { grant, owner, profile, runtime, host, consentScopes } = binding;
+	const { grant, consentScopes } = binding;
 	const tokenScopes = new Set(claims.scope.split(" "));
 
 	const scopes = new Set(
 		grant.approvedScopes.filter((scope) => tokenScopes.has(scope) && consentScopes.includes(scope)),
 	);
+
+	return buildHostedAgentPrincipal(binding, resource, [...scopes], options);
+}
+
+/** Shared runtime capability checks for fixed and connection-derived actors. */
+export async function buildHostedAgentPrincipal(
+	binding: {
+		grant: { id: string };
+		owner: typeof user.$inferSelect;
+		profile: typeof agentProfile.$inferSelect;
+		runtime: typeof agentAuth.$inferSelect;
+		host: typeof agentHost.$inferSelect;
+	},
+	resource: string,
+	approvedScopes: readonly string[],
+	options: { database?: Pick<typeof db, "select">; lock?: boolean } = {},
+): Promise<HostedAgentPrincipal | null> {
+	const database = options.database ?? db;
+	const now = new Date();
+	const scopes = new Set(approvedScopes);
+	const { grant, owner, profile, runtime, host } = binding;
 
 	const grantQuery = database
 		.select()

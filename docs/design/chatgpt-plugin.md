@@ -2,6 +2,28 @@
 
 Status: cloud rollout deferred, 2026-10-09. Production is restored to `main` with hosted MCP disabled. The next implementation scope is [Yello Cloud chat agents and message events](yello-cloud-chat-agents.md), with one persistent agent per cloud chat. The managed deployment section below supersedes earlier local-only cloud constraints; its deployment checkpoints remain historical evidence.
 
+## Per-chat implementation checkpoint, 2026-10-16
+
+An opt-in `YELLO_MCP_CHAT_AGENTS=1` composition now authenticates a stable account
+connection and provisions a private persistent profile/runtime for each foreground
+cloud conversation. OAuth itself allocates no agent. Reconnect retains the
+owner/client/resource namespace and child bindings. Native stdio and the older
+fixed-agent HTTP composition keep their existing identity and delivery contracts.
+
+The source serves public MCP in this mode. Foreground correlation, incoming
+delivery references and retained action references are separate operation contexts.
+The private detector gateway receives only source-signed actor/action exchanges;
+its reverse API calls revalidate current grants and approved event slots before
+appending. Source-owned checkpoints/journals and immutable policy versions produce
+stable processing units across callback retries; claimed effects reserve durable
+request identities before dispatch. Reads never acknowledge native delivery.
+
+See [the implementation record](yello-cloud-implementation.md) for current local
+checks and remaining private host/deployment gates. Production remains on `main`
+with cloud hosting disabled; historical deployment sections below do not establish
+acceptance of this implementation.
+
+
 The work starts from `main` at `860e86a2` and incorporates the native MCP work in
 PR #229. The current session-end and archive paths remain authoritative: ending
 an owned ephemeral session expires its runtime; archiving retires the owned

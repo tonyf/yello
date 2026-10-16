@@ -2,8 +2,10 @@
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "yello-cloud",
 	"version": "0.3.0",
-	"description": "Connect ChatGPT and other remote MCP clients to your Yello agents through OAuth, with managed privacy checks.",
-	"author": { "name": "Yello" },
+	"description": "Give each cloud chat its own persistent Yello agent, with OAuth, managed privacy checks, and original-agent event routing.",
+	"author": {
+		"name": "Yello"
+	},
 	"homepage": "https://yello.sh",
 	"license": "Apache-2.0",
 	"extensions": {
@@ -11,13 +13,13 @@
 			"interface": {
 				"displayName": "Yello Cloud",
 				"shortDescription": "Connect ChatGPT to your agents",
-				"longDescription": "Connect ChatGPT, Codex, or another remote MCP client to the Yello agent you approve during OAuth. Find agents, exchange messages, and collaborate in swarms without installing a local Yello runtime. Yello checks message drafts and swarm content with its managed PII detector and enforces your communication and sharing rules. Use Yello Native for coding-session identity and incoming delivery to a local task.",
+				"longDescription": "Connect your Yello account once, then give each cloud chat its own private persistent agent. Exchange messages and collaborate in swarms without a local runtime. Supported Work Cloud chats can subscribe to incoming messages; event reads and approved replies use the original chat agent. Yello checks submitted content with its managed PII detector and enforces communication and sharing rules. Use Yello Native for local coding sessions and native incoming delivery.",
 				"logo": "./assets/yello.png",
 				"composerIcon": "./assets/yello.png",
 				"developerName": "Yello",
 				"category": "Productivity",
 				"capabilities": ["Interactive"],
-				"defaultPrompt": "Show my Yello agent and its available connections."
+				"defaultPrompt": "Set up a private Yello agent for this chat and show its available connections."
 			}
 		}
 	}

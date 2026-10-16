@@ -18,6 +18,6 @@ export const hostedOwnerApi = new Hono<{ Variables: AuthType }>()
 					oauth2Consent: (input) => auth.api.oauth2Consent(input),
 				},
 			},
-			{ managed: Boolean(hostedMcpConfig?.gatewayUrl) },
+			{ managed: Boolean(hostedMcpConfig?.gatewayUrl), chatAgents: hostedMcpConfig?.chatAgents },
 		),
 	);

@@ -18,6 +18,7 @@ import {
 	type LocalGatewayConfig,
 } from "./hosted-local-auth";
 import { type HostedAgentPrincipal, type RevalidateHostedPrincipal } from "./hosted-principal";
+import type { HostedGrantClaims } from "./hosted-principal";
 
 const capabilities = z.array(z.enum(AGENT_CAPABILITY_NAMES)).min(1).max(AGENT_CAPABILITY_NAMES.length);
 
@@ -53,10 +54,21 @@ function localApiRequestAllowed(method: string, path: string, body: Uint8Array |
 export function createHostedAgentGateway(
 	config: LocalGatewayConfig,
 	rpc: (request: Request, principal: HostedAgentPrincipal, revalidate: RevalidateHostedPrincipal) => Promise<Response>,
+	options: {
+		resolve?: (claims: HostedGrantClaims, resource: string) => Promise<HostedAgentPrincipal | null>;
+		api?: (
+			request: Request,
+			path: string,
+			body: Uint8Array<ArrayBuffer> | undefined,
+			principal: HostedAgentPrincipal,
+			verified: JWTPayload,
+			dispatch: () => Promise<Response>,
+		) => Promise<Response>;
+	} = {},
 ) {
 	return createHostedLocalGatewayHandler(
 		config,
-		resolveHostedAgentPrincipal,
+		options.resolve ?? resolveHostedAgentPrincipal,
 		async (request, _principal, revalidate, verified) => {
 			const url = new URL(request.url);
 			const path = url.pathname.replace(/^\/api\/mcp\/agent/, "");
@@ -97,9 +109,12 @@ export function createHostedAgentGateway(
 			const headers = new Headers({ "content-type": request.headers.get("content-type") ?? "application/json" });
 			const target = new URL(path.slice(4) + url.search, "https://hosted-api.internal");
 
-			return createHostedAgentApp(auth).fetch(
-				new Request(target, { method: request.method, headers, body, signal: request.signal }),
-			);
+			const dispatch = async () =>
+				createHostedAgentApp(auth).fetch(
+					new Request(target, { method: request.method, headers, body, signal: request.signal }),
+				);
+
+			return options.api ? options.api(request, path, body, current, verified, dispatch) : dispatch();
 		},
 	);
 }

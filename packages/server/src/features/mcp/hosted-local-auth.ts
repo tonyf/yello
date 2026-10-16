@@ -30,14 +30,29 @@ function signingKey(config: LocalGatewayConfig) {
 }
 
 export function createHostedExchangeToken(config: LocalGatewayConfig, verified: JWTPayload, scopes: string[]) {
-	return new SignJWT({
+	const payload: JWTPayload = {
 		sub: verified.sub,
 		client_id: verified.client_id,
 		sid: verified.sid,
 		mcp_grant: verified.mcp_grant,
 		oauth_exp: verified.exp,
 		scope: scopes.join(" "),
-	})
+	};
+
+	if (verified.mcp_binding) payload.mcp_binding = verified.mcp_binding;
+
+	if (verified.mcp_action) {
+		payload.mcp_action = verified.mcp_action;
+		payload.mcp_attempt = verified.mcp_attempt;
+		payload.mcp_fence = verified.mcp_fence;
+	}
+
+	if (verified.mcp_tool) {
+		payload.mcp_tool = verified.mcp_tool;
+		payload.mcp_content = verified.mcp_content;
+	}
+
+	return new SignJWT(payload)
 		.setProtectedHeader({ alg: "HS256", typ: exchangeType })
 		.setIssuer(config.issuer)
 		.setAudience(config.resource)

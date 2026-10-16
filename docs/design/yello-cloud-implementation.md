@@ -1,5 +1,59 @@
 # Yello Cloud implementation record
 
+## Active implementation (2026-10-16)
+
+The owner authorized implementing persistent per-chat agents and original-agent
+event reads/writes. The lookup probe is qualified; distinct actors and dispatch
+are now in scope. Verified clean starting HEAD is `7d4c9646`; PR #299 is open and
+draft. Fresh `origin/main` is still `69e9ebcf` and is already an ancestor, so no
+rebase is needed. Production remains on main; only isolated acceptance deployment
+is authorized before rollout gates. A release-triggering merge still requires
+explicit authorization.
+
+Implementation preserves fixed-agent consent, introduces explicit connection
+consent and stable child bindings, and resolves operation context independently.
+The managed gateway retains detection and fenced writers. Completion requires
+native PostgreSQL authority/recovery checks, committed source reconciliation,
+native delivery regression, rendered standard shadcn UI, and real two-chat
+OpenAI read/write receipts with distinct profiles/runtimes. These outcomes are
+pending; the earlier probe is not evidence of their implementation.
+
+Local implementation checkpoint (2026-10-16 19:40 UTC):
+
+- Added opt-in connection consent and persistent per-chat private profiles/runtimes.
+  Account identification remains separate from the operation's acting identity.
+- Source-owned message intake, policy versions, logical monitors, processing
+  claims/fences and durable send actions resolve event operations through actual
+  delivery records. Native reads never acquire receiving receipts.
+- Managed handoff binds actor, tool, content, action, attempt and fence. Source
+  append admission runs after writer/sharing checks and commits before S2. Current
+  runtime grants, subscription scope ceilings, OAuth expiry and cancellation gate
+  admission; unused admissions can be durably closed without inferring from a timeout.
+- Native PostgreSQL cloud suite: 24/24, including concurrent setup/claims,
+  policy-transition lock race, long-idle discovery, rejected/uncertain sends,
+  recovery/successors, revoked-subscription scheduling and lifecycle tombstones.
+- Real source OAuth + native PostgreSQL + Redis + S2 + pinned F16 detector:
+  native, fixed cloud and per-chat cloud cases pass (3 tests, 270 assertions).
+  The two cloud chats have distinct profiles/runtimes; a differently correlated
+  event execution reads and writes as the original agent. This is protocol/runtime
+  evidence, not OpenAI host acceptance.
+- Cloud consent and owner-agent UI: 49/49 tests. Rendered at 1440px and 390px,
+  with no overflow or page errors; Space/Enter approval reaches completion.
+- Adversarial reviews found and prompted fixes for narrowed runtime/subscription
+  permissions, append proof, expiry, source discovery, policy boundaries,
+  completion truthfulness and scheduling fairness. Fresh final review is pending.
+- All 357 affected MCP tests pass, including native PostgreSQL Events/tools and
+  real Bearer/DPoP detector cases. All 41 owner-management PostgreSQL tests pass.
+  Repository lint/format and all workspace typechecks pass.
+
+Still required: current required checks/review; retained-source expiry and callback
+replay qualification; private Railway container/deployment evidence; real OpenAI
+OAuth, separate chat identity and original-agent read/write receipts, including
+reconnect/fork behavior. The chat-agent Events catalog currently exposes message
+monitoring; preservation of automatic owner-event notifications needs integration
+verification before claiming the complete older Events catalog. Production and
+marketplace publication remain disabled. Release authorization has not been given.
+
 Updated: 2026-10-14 06:00 UTC.
 
 ## Follow-up: original binding recovered through event context

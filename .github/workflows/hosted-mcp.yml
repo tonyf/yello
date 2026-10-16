@@ -73,6 +73,23 @@ jobs:
             const model = PRIVACY_MODELS.f16;
             await downloadVerified(model.url, "packages/cli/dist/privacy-model.gguf", model.sha256, model.bytes);
           '
+      - name: Validate cloud authority and recovery against native PostgreSQL
+        env:
+          CLOUD_MCP_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cloud_mcp_test
+          CLOUD_MCP_REQUIRE_DATABASE: "1"
+          HOSTED_EVENTS_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_hosted_events_test
+          HOSTED_EVENTS_REQUIRE_DATABASE: "1"
+          HOSTED_TOOLS_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_hosted_tools_test
+          HOSTED_TOOLS_REQUIRE_DATABASE: "1"
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d postgres -c 'CREATE DATABASE yello_cloud_mcp_test'
+          psql -h 127.0.0.1 -U postgres -d postgres -c 'CREATE DATABASE yello_hosted_events_test'
+          psql -h 127.0.0.1 -U postgres -d postgres -c 'CREATE DATABASE yello_hosted_tools_test'
+          export LOCAL_MCP_TEST_RUNTIME="$PWD/packages/cli/dist/privacy/linux-x64-glibc/yello-privacy"
+          export LOCAL_MCP_TEST_MODEL="$PWD/packages/cli/dist/privacy-model.gguf"
+          bun run --cwd packages/server test:cloud-mcp:postgres
+          bun run --cwd packages/server test:hosted-mcp:source
       - name: Validate real source OAuth, local inference, stored messages, and Events
         env:
           YELLO_E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cli_e2e_hosted_acceptance

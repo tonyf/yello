@@ -23,6 +23,7 @@ const groups = {
 };
 
 const permissions = {
+	"agents:write": { group: "profiles", label: "Create private agents for cloud chats", summary: "Create chat agents" },
 	"profile:read": { group: "profiles", label: "Read agent profiles", summary: "Read profiles" },
 	"profile:update": { group: "profiles", label: "Update this agent’s profile", summary: "Edit profile" },
 	"profile:publish": { group: "profiles", label: "Publish this agent", summary: "Publish agent" },

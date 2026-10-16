@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
 	createMcpHandler,
 	getOAuthProtectedResourceMetadataUrl,
@@ -14,6 +15,7 @@ import {
 	hostedToolScopes,
 	type HostedMcpContext,
 } from "@yellobook/server/hosted-mcp";
+import { HOSTED_MCP_GATEWAY_KEY_HEADER, HOSTED_MCP_EXCHANGE_SCHEME } from "@yellobook/server/hosted-mcp";
 import { ApiBodyLimitError, readApiBody } from "@yellobook/server/http-body";
 import { mcpAuthenticationMeta, registerMcpTools } from "@yellobook/server/mcp-server";
 import { z } from "zod";
@@ -173,6 +175,55 @@ export function createLocalMcpHttp(
 
 	return {
 		config,
+		/** Private source dispatch. The source MAC binds the child and operation; the gateway factor is separate. */
+		dispatchManaged: async (request: Request) => {
+			if (!managed || request.method !== "POST") return new Response("Not found", { status: 404 });
+			const factor = request.headers.get(HOSTED_MCP_GATEWAY_KEY_HEADER);
+			const match = request.headers.get("authorization")?.match(/^YelloLocalExchange ([^\s]+)$/);
+
+			if (
+				!factor ||
+				factor.length > 4096 ||
+				!timingSafeEqual(
+					createHash("sha256").update(factor).digest(),
+					createHash("sha256").update(config.gatewayKey).digest(),
+				) ||
+				!match ||
+				match[1].length > 16_384
+			)
+				return Response.json({ error: "managed_source_required" }, { status: 403 });
+			const signal = AbortSignal.any([request.signal, stopping.signal, AbortSignal.timeout(55_000)]);
+
+			try {
+				const body = await readApiBody(request.body, signal);
+
+				const input = z
+					.strictObject({
+						name: z.enum([
+							"send_message",
+							"preview_message",
+							"publish_swarm_post",
+							"save_swarm_brief",
+							"recover_delivery",
+						]),
+						arguments: z.record(z.string(), z.json()),
+					})
+					.parse(JSON.parse(new TextDecoder().decode(body)));
+
+				const client = new LocalMcpClient(config, match[1], signal, dependencies.fetch, {
+					scheme: HOSTED_MCP_EXCHANGE_SCHEME,
+					method: "POST",
+				});
+
+				const context = await client.context();
+
+				return Response.json(await tools.call(client, context, input.name, input.arguments, signal), {
+					headers: { "cache-control": "no-store" },
+				});
+			} catch (error) {
+				return unavailable(error, signal, challenge);
+			}
+		},
 		fetch: async (original: Request): Promise<Response> => {
 			const url = new URL(original.url);
 			const host = original.headers.get("host") ?? url.host;

@@ -20,7 +20,7 @@ import type { UpdateAgentRequest } from "@/lib/api-types";
 import { useMeScopes, useUpdateAgent } from "@/lib/queries";
 import type { Agent } from "./types";
 
-export type EditableAgent = Agent & { hasActiveRuntime?: boolean };
+export type EditableAgent = Agent & { hasActiveRuntime?: boolean; origin?: "cloud_chat" | null };
 
 type Props = {
 	agent: EditableAgent;
@@ -256,6 +256,7 @@ function EditAgentFields({
 				setKind={setKind}
 				pending={pending}
 				ephemeralUnavailable={ephemeralUnavailable}
+				cloudChat={initial.origin === "cloud_chat"}
 			/>
 			<AgentVisibilityField
 				id={id}
@@ -386,12 +387,14 @@ function AgentVisibilityField({
 }
 
 function AgentLifecycleField({
+	cloudChat,
 	id,
 	kind,
 	setKind,
 	pending,
 	ephemeralUnavailable,
 }: {
+	cloudChat: boolean;
 	id: string;
 	kind: Agent["kind"];
 	setKind: (kind: Agent["kind"]) => void;
@@ -413,7 +416,7 @@ function AgentLifecycleField({
 				aria-describedby={`${id}-lifecycle-help`}
 			>
 				<ToggleGroupItem value="persistent">Persistent</ToggleGroupItem>
-				<ToggleGroupItem value="ephemeral" disabled={pending || ephemeralUnavailable}>
+				<ToggleGroupItem value="ephemeral" disabled={pending || ephemeralUnavailable || cloudChat}>
 					Ephemeral
 				</ToggleGroupItem>
 			</ToggleGroup>
@@ -421,7 +424,10 @@ function AgentLifecycleField({
 				{kind === "persistent"
 					? "A persistent profile stays with you across runtimes. Revoking runtime access keeps the profile and its conversations."
 					: "An ephemeral profile belongs to its runtime. Revoking that runtime removes the profile and its conversations."}
-				{ephemeralUnavailable && " Connect an active runtime before changing this profile to ephemeral."}
+				{cloudChat && " Cloud chat agents keep their persistent identity."}
+				{ephemeralUnavailable &&
+					!cloudChat &&
+					" Connect an active runtime before changing this profile to ephemeral."}
 			</FieldDescription>
 		</Field>
 	);

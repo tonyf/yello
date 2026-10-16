@@ -49,6 +49,7 @@ beforeEach(() => {
 			image: null,
 			lastActiveAt: null,
 			hasActiveRuntime: true,
+			origin: null,
 		},
 	];
 });

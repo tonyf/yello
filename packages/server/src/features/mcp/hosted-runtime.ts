@@ -7,6 +7,7 @@ import type { AppEnv } from "@server/http/types";
 import { HOSTED_MCP_SCOPES } from "@server/protocol/hosted-mcp";
 import { ApiBodyLimitError, readApiBody } from "@server/protocol/http-body";
 import { Hono } from "hono";
+import { createCloudMcpTools } from "./cloud-tool-server";
 import { createHostedAgentGateway } from "./hosted-agent-gateway";
 import { hostedMcpConfig, type readHostedMcpConfig } from "./hosted-config";
 import { startHostedEventWorker } from "./hosted-event-worker";
@@ -14,11 +15,38 @@ import { createHostedMcpTools } from "./hosted-tool-server";
 import { proxyManagedMcp } from "./managed-proxy";
 
 export function createHostedRuntime(config: NonNullable<ReturnType<typeof readHostedMcpConfig>>) {
-	const endpoint = createHostedMcpTools(config);
-	const gateway = createHostedAgentGateway(config, endpoint.dispatch);
+	let endpoint: Pick<ReturnType<typeof createHostedMcpTools>, "fetch" | "events" | "close">;
+	let gateway: (request: Request) => Promise<Response>;
+
+	if (config.chatAgents) {
+		if (!config.gatewayUrl || !("localGatewayKey" in config) || !config.localGatewayKey)
+			throw new Error("Cloud chat agents require a managed gateway");
+
+		const cloud = createCloudMcpTools({
+			...config,
+			gatewayUrl: config.gatewayUrl,
+			localGatewayKey: config.localGatewayKey,
+		});
+
+		endpoint = cloud;
+		gateway = cloud.gateway;
+	} else {
+		const fixed = createHostedMcpTools(config);
+		endpoint = fixed;
+		gateway = createHostedAgentGateway(config, fixed.dispatch);
+	}
+
 	const resourceMetadataPath = new URL(getOAuthProtectedResourceMetadataUrl(new URL(config.resource))).pathname;
 	const allowedHosts = [new URL(config.issuer).hostname, new URL(config.resource).hostname];
 	const stopping = new AbortController();
+
+	const dispatchMcp = (request: Request) => {
+		const gatewayUrl = config.gatewayUrl;
+
+		if (gatewayUrl && !config.chatAgents) return proxyManagedMcp(request, gatewayUrl, config.resource);
+
+		return endpoint.fetch(request);
+	};
 
 	const fetchMcp = async (original: Request) => {
 		const rejected =
@@ -53,10 +81,7 @@ export function createHostedRuntime(config: NonNullable<ReturnType<typeof readHo
 				deadline.addEventListener("abort", onAbort, { once: true });
 			});
 
-			const response = await Promise.race([
-				config.gatewayUrl ? proxyManagedMcp(request, config.gatewayUrl, config.resource) : endpoint.fetch(request),
-				aborted,
-			]);
+			const response = await Promise.race([dispatchMcp(request), aborted]);
 
 			if (
 				original.headers.get("mcp-method") === "subscriptions/listen" &&

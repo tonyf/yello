@@ -15,7 +15,8 @@ import { eventCapabilityCondition } from "@server/features/events/authority";
 import { currentSubscription } from "@server/features/events/publication";
 import { hasAcceptedTerms, legalScope } from "@server/features/legal";
 import { InboxRecord } from "@server/protocol/events";
-import { and, asc, count, eq, gt, isNotNull, lte, notExists, sql } from "drizzle-orm";
+import { and, asc, count, eq, exists, gt, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
 	createHostedWebhookTransport,
@@ -47,6 +48,10 @@ const ATTEMPT_LEASE_MS = 30_000;
 
 const BATCH_SIZE = 100;
 
+const earlierDelivery = alias(mcpEventDelivery, "earlier_cloud_delivery");
+
+const activeSubscription = alias(mcpEventSubscription, "active_cloud_subscription");
+
 type Subscription = typeof mcpEventSubscription.$inferSelect;
 
 type Delivery = typeof mcpEventDelivery.$inferSelect;
@@ -69,6 +74,7 @@ function hasVerifiedCallback(subscription: Subscription | undefined, now = new D
 }
 
 async function authorizeDelivery(tx: DbTransaction, subscription: Subscription, job: Delivery) {
+	if (!subscription.ruleId || !job.deliveryId) return { authority: null, retire: true };
 	const authority = await grantAuthority(tx, subscription.grantId, subscription.scopeCeiling);
 
 	if (!authority || subscription.expiresAt <= new Date()) return { authority: null, retire: true };
@@ -143,6 +149,9 @@ async function recordAttemptResult(
 
 	if (status === 410)
 		await tx.update(mcpEventSubscription).set({ expiresAt: now }).where(eq(mcpEventSubscription.id, subscription.id));
+
+	if (subscription.policyId && state === "failed")
+		await tx.update(mcpEventSubscription).set({ pausedAt: now }).where(eq(mcpEventSubscription.id, subscription.id));
 }
 
 function denied(): never {
@@ -194,7 +203,7 @@ async function grantAuthority(tx: DbTransaction, grantId: string, scopes: readon
 	const query = tx.select().from(mcpAgentGrant).where(eq(mcpAgentGrant.id, grantId));
 	const [grant] = await query.for(exclusive ? "update" : "share");
 
-	if (!grant) return null;
+	if (!grant?.runtimeId || !grant.profileId) return null;
 
 	const principal = await resolveHostedAgentPrincipal(
 		{
@@ -253,6 +262,9 @@ async function enqueueDelivery(
 	delivery: typeof eventDelivery.$inferSelect,
 	startedAt: string,
 ) {
+	if (!subscription.ruleId) return;
+	const ruleId = subscription.ruleId;
+
 	return db.transaction(async (tx) => {
 		if (!(await lockHostedGrantParents(tx, subscription.grantId))) return;
 
@@ -262,7 +274,7 @@ async function enqueueDelivery(
 			.where(eq(mcpAgentGrant.id, subscription.grantId))
 			.for("share");
 
-		if (!grant) return;
+		if (!grant?.profileId || !grant.runtimeId) return;
 
 		const [publication] = await tx
 			.select({ id: eventPublication.id })
@@ -283,7 +295,7 @@ async function enqueueDelivery(
 		const [rule] = await tx
 			.select({ id: eventSubscription.id })
 			.from(eventSubscription)
-			.where(eq(eventSubscription.id, subscription.ruleId))
+			.where(eq(eventSubscription.id, ruleId))
 			.for("share");
 
 		if (!rule) return;
@@ -303,7 +315,7 @@ async function enqueueDelivery(
 				and(
 					eq(mcpEventSubscription.id, subscription.id),
 					eq(mcpEventSubscription.grantId, grant.id),
-					eq(mcpEventSubscription.ruleId, subscription.ruleId),
+					eq(mcpEventSubscription.ruleId, ruleId),
 					eq(mcpEventSubscription.startedAt, sql`${startedAt}::timestamptz`),
 					gt(mcpEventSubscription.expiresAt, new Date()),
 					gt(eventPublication.expiresAt, new Date()),
@@ -346,7 +358,10 @@ async function enqueueDelivery(
 }
 
 /** Trusted source configuration; no endpoint or background worker is activated by importing this module. */
-export function createHostedEvents(config: { encryptionKey: string; transport?: typeof requestPublicHttps }) {
+export function createHostedCallbackLifecycle(config: {
+	encryptionKey: string;
+	transport?: typeof requestPublicHttps;
+}) {
 	const secrets = createWebhookSecretStore(config.encryptionKey);
 	const webhook = createHostedWebhookTransport(config.transport);
 
@@ -419,6 +434,28 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 
 		return keys;
 	}
+
+	return { secrets, webhook, rotation, cachedVerification, needsVerification, signingKeys };
+}
+
+export type HostedMessageSource = {
+	enqueue(): Promise<number>;
+	prune?(): Promise<number>;
+	lockParents(tx: DbTransaction, subscription: Subscription): Promise<boolean>;
+	authorize(
+		tx: DbTransaction,
+		subscription: Subscription,
+		job: Delivery,
+	): Promise<{ authority: { expiresAt: Date; publicationExpiresAt: Date } | null; retire: boolean }>;
+};
+
+export function createHostedEvents(config: {
+	encryptionKey: string;
+	transport?: typeof requestPublicHttps;
+	messages?: HostedMessageSource;
+}) {
+	const { secrets, webhook, rotation, cachedVerification, needsVerification, signingKeys } =
+		createHostedCallbackLifecycle(config);
 
 	return {
 		list: async (principal: HostedAgentPrincipal) => {
@@ -595,6 +632,8 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 
 		/** Reconcile bounded batches from the durable router journal, independently of Redis or process memory. */
 		enqueue: async () => {
+			const messageCount = (await config.messages?.enqueue()) ?? 0;
+
 			const rows = await db
 				.select({
 					subscription: mcpEventSubscription,
@@ -629,7 +668,7 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			for (const { subscription, delivery, startedAt } of rows)
 				await enqueueDelivery(subscription, delivery, startedAt);
 
-			return rows.length;
+			return rows.length + messageCount;
 		},
 
 		deliverOne: async (signal: AbortSignal) => {
@@ -642,7 +681,40 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 				const [job] = await tx
 					.select()
 					.from(mcpEventDelivery)
-					.where(and(eq(mcpEventDelivery.status, "pending"), lte(mcpEventDelivery.nextAttemptAt, now)))
+					.where(
+						and(
+							eq(mcpEventDelivery.status, "pending"),
+							lte(mcpEventDelivery.nextAttemptAt, now),
+							or(
+								isNull(mcpEventDelivery.unitId),
+								and(
+									notExists(
+										tx
+											.select({ id: earlierDelivery.id })
+											.from(earlierDelivery)
+											.where(
+												and(
+													eq(earlierDelivery.subscriptionId, mcpEventDelivery.subscriptionId),
+													lt(earlierDelivery.journalPosition, mcpEventDelivery.journalPosition),
+													sql`${earlierDelivery.status} <> 'delivered'`,
+												),
+											),
+									),
+									exists(
+										tx
+											.select({ id: activeSubscription.id })
+											.from(activeSubscription)
+											.where(
+												and(
+													eq(activeSubscription.id, mcpEventDelivery.subscriptionId),
+													isNull(activeSubscription.pausedAt),
+												),
+											),
+									),
+								),
+							),
+						),
+					)
 					.orderBy(asc(mcpEventDelivery.nextAttemptAt), asc(mcpEventDelivery.id))
 					.limit(1)
 					.for("update", { skipLocked: true });
@@ -685,7 +757,9 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			if (!binding) return true;
 			await db.transaction(async (tx) => {
 				// Match cascading owner/client/session/host/runtime/profile deletion before locking their child grant.
-				if (!(await lockHostedGrantParents(tx, binding.subscription.grantId))) return;
+				if (binding.subscription.policyId) {
+					if (!config.messages || !(await config.messages.lockParents(tx, binding.subscription))) return;
+				} else if (!(await lockHostedGrantParents(tx, binding.subscription.grantId))) return;
 				await tx
 					.select({ id: mcpAgentGrant.id })
 					.from(mcpAgentGrant)
@@ -693,11 +767,12 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 					.for("share");
 
 				// Native unsubscribe locks this parent before cascading into the webhook child.
-				await tx
-					.select({ id: eventSubscription.id })
-					.from(eventSubscription)
-					.where(eq(eventSubscription.id, binding.subscription.ruleId))
-					.for("share");
+				if (binding.subscription.ruleId)
+					await tx
+						.select({ id: eventSubscription.id })
+						.from(eventSubscription)
+						.where(eq(eventSubscription.id, binding.subscription.ruleId))
+						.for("share");
 
 				const [subscription] = await tx
 					.select()
@@ -712,7 +787,11 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 					.for("update");
 
 				if (!subscription || !job || !job.leaseExpiresAt || job.leaseExpiresAt <= new Date()) return;
-				const authorization = await authorizeDelivery(tx, subscription, job);
+
+				const authorization = subscription.policyId
+					? ((await config.messages?.authorize(tx, subscription, job)) ?? { authority: null, retire: true })
+					: await authorizeDelivery(tx, subscription, job);
+
 				const { authority } = authorization;
 
 				if (!authority) {
@@ -765,8 +844,10 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 			return true;
 		},
 
-		prune: async () =>
-			db.transaction(async (tx) => {
+		prune: async () => {
+			const cloudPruned = (await config.messages?.prune?.()) ?? 0;
+
+			return db.transaction(async (tx) => {
 				const retired = await tx
 					.select({ id: mcpEventSubscription.id })
 					.from(mcpEventSubscription)
@@ -783,13 +864,14 @@ export function createHostedEvents(config: { encryptionKey: string; transport?: 
 				const expired = await tx
 					.select({ id: mcpEventSubscription.id })
 					.from(mcpEventSubscription)
-					.where(lte(mcpEventSubscription.expiresAt, new Date()))
+					.where(and(lte(mcpEventSubscription.expiresAt, new Date()), isNotNull(mcpEventSubscription.ruleId)))
 					.limit(BATCH_SIZE)
 					.for("update", { skipLocked: true });
 
 				for (const row of expired) await tx.delete(mcpEventSubscription).where(eq(mcpEventSubscription.id, row.id));
 
-				return expired.length;
-			}),
+				return expired.length + cloudPruned;
+			});
+		},
 	};
 }

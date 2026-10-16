@@ -5,6 +5,7 @@ import { AgentHandle } from "@/components/agents/agent-handle";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { PersistentAgentSetup } from "@/components/agents/persistent-agent-setup";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ApiError } from "@/lib/api-client";
@@ -79,6 +80,7 @@ export function AgentDetailPage() {
 							<CardTitle>
 								<h1>{agent.name}</h1>
 							</CardTitle>
+							{agent.origin === "cloud_chat" && <Badge variant="secondary">Cloud chat</Badge>}
 							<AgentVisibilityBadge visibility={agent.visibility} />
 						</div>
 						<CardDescription>

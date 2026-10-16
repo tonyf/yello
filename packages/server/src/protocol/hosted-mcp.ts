@@ -25,7 +25,7 @@ export const hostedToolDescriptions = {
 		"Replace a swarm brief using its reviewed revision. Currently blocked until the owner's verified local MCP detector is connected.",
 } satisfies Partial<Record<ToolName, string>>;
 
-export const HOSTED_MCP_SCOPES = [...AGENT_CAPABILITY_NAMES, "yello:events"] as const;
+export const HOSTED_MCP_SCOPES = [...AGENT_CAPABILITY_NAMES, "yello:events", "agents:write"] as const;
 
 const nativeOnly = [
 	"read_batch",

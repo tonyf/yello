@@ -16,6 +16,7 @@ import {
 	decodeRecord,
 } from "@server/features/chat/directional-store";
 import { chatRetentionPolicy } from "@server/features/chat/retention-policy";
+import { admitChatAppend } from "@server/features/chat/write-admission";
 import { recoverConfirmedReveals, requireCurrentWriter } from "@server/features/chat/writer";
 import { OutboundSendRejected, prepareRuleCheckedMessage } from "@server/features/communication-rules/enforcement";
 import {
@@ -613,6 +614,7 @@ const app = new Hono<{
 			let result: Awaited<ReturnType<DirectionalStore["append"]>>;
 
 			try {
+				await admitChatAppend({ store, agentId: fromAgentId, operation: input });
 				result = await store.append(own, input.expectedPosition, input.fencingToken, records);
 			} catch (error) {
 				throw asDirectionalError(error) ?? new DirectionalError("append_requires_inspection", 503);

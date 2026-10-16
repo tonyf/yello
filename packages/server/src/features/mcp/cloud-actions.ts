@@ -402,19 +402,20 @@ export async function claimCloudProcessing(
 				outcome: retained.unit.outcome,
 				fence: retained.unit.fence,
 			};
-		const { unit } = await cloudProcessingContext(connection, unitId, tx, true);
 
-		if (["completed", "refused", "partial"].includes(unit.state))
-			return { processing_id: unit.id, state: unit.state, outcome: unit.outcome, fence: unit.fence };
-
-		if (unit.claimAttemptId === attemptId && unit.leaseExpiresAt && unit.leaseExpiresAt > new Date())
+		// Recover the last issued receipt even after its lease or callback eligibility expires.
+		// This is inspection only: preparation and dispatch still require fresh authority and a live claim.
+		if (retained.unit.claimAttemptId === attemptId && retained.unit.claimId && retained.unit.leaseExpiresAt)
 			return {
-				processing_id: unit.id,
-				state: unit.state,
-				claim_id: unit.claimId,
-				fence: unit.fence,
-				lease_expires_at: unit.leaseExpiresAt,
+				processing_id: retained.unit.id,
+				state: retained.unit.state,
+				claim_id: retained.unit.claimId,
+				fence: retained.unit.fence,
+				lease_expires_at: retained.unit.leaseExpiresAt,
+				lease_active: retained.unit.state === "processing" && retained.unit.leaseExpiresAt > new Date(),
 			};
+
+		const { unit } = await cloudProcessingContext(connection, unitId, tx, true);
 
 		if (unit.leaseExpiresAt && unit.leaseExpiresAt > new Date())
 			throw new CloudContextError("cloud_processing_busy", 409);
@@ -436,6 +437,7 @@ export async function claimCloudProcessing(
 			claim_id: claimId,
 			fence: unit.fence + 1,
 			lease_expires_at: leaseExpiresAt,
+			lease_active: true,
 		};
 	});
 }

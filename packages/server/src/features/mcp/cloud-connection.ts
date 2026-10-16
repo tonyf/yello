@@ -26,6 +26,7 @@ export class CloudContextError extends Error {
 	constructor(
 		readonly code: string,
 		readonly status: 400 | 403 | 404 | 409 | 429 = 403,
+		readonly requiredScopes: readonly string[] = [],
 	) {
 		super(code);
 	}
@@ -180,7 +181,7 @@ export function requireCloudScopes(
 					)),
 		)
 	)
-		throw new CloudContextError("hosted_request_scope_required");
+		throw new CloudContextError("hosted_request_scope_required", 403, scopes);
 }
 
 /** Background workers use a retained consent grant and the captured subscription ceiling, never a stored bearer. */

@@ -192,6 +192,7 @@ function createCloudToolRegistrar(
 			},
 			async (input, context) => {
 				let value: z.infer<typeof output>;
+				let challengeScopes = scopes;
 
 				try {
 					const connection = await current();
@@ -200,6 +201,9 @@ function createCloudToolRegistrar(
 					await current();
 					value = { ok: true, data: z.json().parse(JSON.parse(JSON.stringify(data))) };
 				} catch (error) {
+					if (error instanceof CloudContextError)
+						challengeScopes = [...new Set([...scopes, ...error.requiredScopes])];
+
 					if (!(error instanceof CloudContextError) && !(error instanceof z.ZodError))
 						logger.warn("Cloud MCP operation failed", { tool: name, ...serializeError(error) });
 					value = {
@@ -219,7 +223,7 @@ function createCloudToolRegistrar(
 				return {
 					isError: !value.ok,
 					structuredContent: value,
-					_meta: !value.ok ? mcpAuthenticationMeta(value.error, metadataUrl, scopes) : undefined,
+					_meta: !value.ok ? mcpAuthenticationMeta(value.error, metadataUrl, challengeScopes) : undefined,
 					content: [{ type: "text" as const, text: JSON.stringify(value) }],
 				};
 			},
@@ -239,11 +243,12 @@ type CloudToolSession = {
 		context: ServerContext,
 	) => Promise<CloudAgentPrincipal>;
 	config: CloudGatewayConfig;
+	metadataUrl: string;
 	messages: ReturnType<typeof createCloudMessageEvents>;
 	ownerEvents: ReturnType<typeof createCloudOwnerEvents>;
 };
 
-function createCloudToolServer(
+export function createCloudToolServer(
 	config: CloudGatewayConfig,
 	binding: Binding,
 	messages: ReturnType<typeof createCloudMessageEvents>,
@@ -293,6 +298,7 @@ function createCloudToolServer(
 		register,
 		resolveOperation,
 		config,
+		metadataUrl,
 		messages,
 		ownerEvents,
 	};
@@ -306,7 +312,15 @@ function createCloudToolServer(
 	return server;
 }
 
-function registerCloudIdentity({ server, current, register, resolveOperation, config, meta }: CloudToolSession) {
+function registerCloudIdentity({
+	server,
+	current,
+	register,
+	resolveOperation,
+	config,
+	meta,
+	metadataUrl,
+}: CloudToolSession) {
 	server.registerTool(
 		"get_authenticated_profile",
 		{
@@ -318,15 +332,26 @@ function registerCloudIdentity({ server, current, register, resolveOperation, co
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
 		async () => {
-			const connection = await current();
+			try {
+				const connection = await current();
 
-			const profile = {
-				id: connection.owner.id,
-				name: connection.owner.name,
-				nickname: connection.owner.username ?? connection.owner.name,
-			};
+				const profile = {
+					id: connection.owner.id,
+					name: connection.owner.name,
+					nickname: connection.owner.username ?? connection.owner.name,
+				};
 
-			return { structuredContent: profile, content: [{ type: "text", text: JSON.stringify(profile) }] };
+				return { structuredContent: profile, content: [{ type: "text", text: JSON.stringify(profile) }] };
+			} catch (error) {
+				if (!(error instanceof CloudContextError)) throw error;
+				const failure = { code: error.code, status: error.status };
+
+				return {
+					isError: true,
+					_meta: mcpAuthenticationMeta(failure, metadataUrl, error.requiredScopes),
+					content: [{ type: "text", text: JSON.stringify(failure) }],
+				};
+			}
 		},
 	);
 	register(
@@ -488,7 +513,7 @@ function registerCloudProcessing({ register, meta }: CloudToolSession) {
 	);
 	register(
 		"claim_event_processing",
-		"Claim an event processing unit using a stable attempt_id. Preserve the attempt on lost responses. Competing live claims conflict; expired takeover requires the inspected fence. Terminal units never reopen.",
+		"Claim an event processing unit using a stable attempt_id. Retrying the latest attempt recovers its original receipt even after expiry; lease_active describes only the retained lease, never current write authority. A new attempt needs fresh eligibility; expired takeover requires the inspected fence. Terminal units never reopen.",
 		z.strictObject({
 			processing_id: z.uuid(),
 			attempt_id: z.uuid(),

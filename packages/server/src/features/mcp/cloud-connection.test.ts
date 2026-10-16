@@ -1,4 +1,10 @@
 import { readdir, readFile } from "node:fs/promises";
+import {
+	CLIENT_CAPABILITIES_META_KEY,
+	CLIENT_INFO_META_KEY,
+	createMcpHandler,
+	PROTOCOL_VERSION_META_KEY,
+} from "@modelcontextprotocol/server";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
@@ -97,12 +103,15 @@ import {
 	requireCloudScopes,
 	resolveCloudAgent,
 	resolveCloudConnectionPrincipal,
+	type CloudConnectionPrincipal,
 } from "./cloud-connection";
 import { createCloudMessageEvents } from "./cloud-events";
 import { cloudGatewayApi, dispatchCloudSend } from "./cloud-gateway";
 import { cloudStore, cloudSourceIdentity, reconcileCloudMessages } from "./cloud-intake";
-import { resolveCloudEventAgent } from "./cloud-owner-events";
+import { createCloudOwnerEvents, resolveCloudEventAgent } from "./cloud-owner-events";
 import { cloudDeliveryContext, cloudDigest, configureCloudPolicy } from "./cloud-policy";
+import { cloudPolicyMessageRange } from "./cloud-source-policy";
+import { createCloudToolServer } from "./cloud-tool-server";
 import { hostedEventAuthority } from "./hosted-event-authority";
 import { hostedDeliveryId } from "./hosted-event-protocol";
 import { createHostedEvents } from "./hosted-events";
@@ -467,6 +476,112 @@ const gatewayConfig = {
 	events: { encryptionKey: "e".repeat(32) },
 };
 
+/** Dispatch through the real SDK so authentication errors must satisfy the wire/output contract. */
+async function cloudTool(
+	name: string,
+	args: Record<string, unknown>,
+	connection = fixture.principal,
+	revalidate: () => Promise<CloudConnectionPrincipal | null> = async () => connection,
+) {
+	const messages = createCloudMessageEvents(gatewayConfig.events);
+
+	const ownerEvents = createCloudOwnerEvents(
+		createHostedEvents({ ...gatewayConfig.events, messages: messages.backend }),
+	);
+
+	const handler = createMcpHandler(
+		() =>
+			createCloudToolServer(
+				gatewayConfig,
+				{ connection, revalidate, verified: { exp: Math.floor(Date.now() / 1000) + 600 } },
+				messages,
+				ownerEvents,
+				"https://cloud.test/.well-known/oauth-protected-resource/mcp",
+			),
+		{ legacy: "reject" },
+	);
+
+	try {
+		const response = await handler.fetch(
+			new Request(resource, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					accept: "application/json, text/event-stream",
+					"Mcp-Method": "tools/call",
+					"Mcp-Name": name,
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: crypto.randomUUID(),
+					method: "tools/call",
+					params: {
+						name,
+						arguments: args,
+						_meta: {
+							[PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+							[CLIENT_INFO_META_KEY]: { name: "cloud-acceptance", version: "1" },
+							[CLIENT_CAPABILITIES_META_KEY]: {},
+							"openai/session": "a",
+						},
+					},
+				}),
+			}),
+		);
+
+		const body = await response.json();
+		expect(response.status, JSON.stringify(body)).toBe(200);
+		expect(body.error).toBeUndefined();
+
+		return body.result;
+	} finally {
+		await handler.close();
+	}
+}
+
+test("profile revalidation failure returns the OAuth tool challenge without violating the profile schema", async () => {
+	const profile = await cloudTool("get_authenticated_profile", {});
+	expect(profile.structuredContent.id).toBe(fixture.owner.userId);
+	const rejected = await cloudTool("get_authenticated_profile", {}, fixture.principal, async () => null);
+	expect(rejected.isError).toBe(true);
+	expect(rejected.structuredContent).toBeUndefined();
+	expect(rejected._meta["mcp/www_authenticate"][0]).toContain("insufficient_scope");
+	expect(JSON.parse(rejected.content[0].text)).toMatchObject({ code: "hosted_agent_grant_required", status: 403 });
+});
+
+test("conditional policy and peer-target scope challenges name the actual missing operation requirements", async () => {
+	await ensureCloudChatAgent(fixture.principal, { "openai/session": "a" }, "A");
+
+	const policy = await cloudTool(
+		"configure_event_processing_policy",
+		{ instruction: "Reply once", reply_slots: 1 },
+		{
+			...fixture.principal,
+			consentedScopes: fixture.scopes.filter((s) => s !== "chats:send"),
+		},
+	);
+
+	expect(policy.isError).toBe(true);
+
+	for (const scope of ["events:subscribe", "yello:events", "chats:read", "chats:send"])
+		expect(policy._meta["mcp/www_authenticate"][0]).toContain(scope);
+
+	const peer = await cloudTool(
+		"prepare_send_message",
+		{ peer_handle: "owner/peer", content: "Synthetic" },
+		{
+			...fixture.principal,
+			consentedScopes: ["chats:read", "chats:send"],
+		},
+	);
+
+	expect(peer.isError).toBe(true);
+
+	for (const scope of ["chats:read", "chats:send", "chats:create", "profile:read"])
+		expect(peer._meta["mcp/www_authenticate"][0]).toContain(scope);
+	expect(peer._meta["mcp/www_authenticate"][0]).not.toContain("profile:publish");
+});
+
 async function conversation() {
 	const a = await ensureCloudChatAgent(fixture.principal, { "openai/session": "a" }, "A");
 	const b = await ensureCloudChatAgent(fixture.principal, { "openai/session": "b" }, "B");
@@ -755,6 +870,100 @@ test("claims are fenced, lost claim and renewal responses are idempotent, and st
 	).rejects.toMatchObject({ code: "cloud_processing_claim_required" });
 });
 
+test("event-action dispatch reauthorization names event requirements in addition to send scopes", async () => {
+	const e = await eventFixture();
+	const claim = await claimCloudProcessing(fixture.principal, e.unit.id, crypto.randomUUID());
+
+	if (!("claim_id" in claim)) throw new Error("Claim not granted");
+
+	const action = await prepareCloudEventSend(
+		fixture.principal,
+		{
+			processing_id: e.unit.id,
+			claim_id: claim.claim_id!,
+			fence: claim.fence,
+			slot_id: e.configured.slots[0]!.id,
+			content: "Synthetic",
+		},
+		signal(),
+	);
+
+	const result = await cloudTool(
+		"send_message",
+		{ action_id: action.action_id, content: "Synthetic", claim_id: claim.claim_id, fence: claim.fence },
+		{
+			...fixture.principal,
+			consentedScopes: ["chats:read", "chats:send"],
+		},
+	);
+
+	expect(result.isError).toBe(true);
+
+	for (const scope of ["events:subscribe", "yello:events", "chats:read", "chats:send"])
+		expect(result._meta["mcp/www_authenticate"][0]).toContain(scope);
+	const [stored] = await db.select().from(s.mcpCloudAction).where(eq(s.mcpCloudAction.id, action.action_id));
+	expect(stored!.state).toBe("prepared");
+});
+
+test.each(["lease expiry", "unsubscribe", "source expiry"])(
+	"lost claim receipt survives %s without renewing authority",
+	async (cause) => {
+		const e = await eventFixture();
+		const attempt = crypto.randomUUID();
+		const original = await claimCloudProcessing(fixture.principal, e.unit.id, attempt);
+
+		if (!("claim_id" in original)) throw new Error("Claim not granted");
+
+		if (cause === "lease expiry") {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			vi.setSystemTime(Date.now() + 121_000);
+		} else if (cause === "unsubscribe")
+			await db.delete(s.mcpEventSubscription).where(eq(s.mcpEventSubscription.id, e.subscriptionId));
+		else
+			await db
+				.update(s.mcpCloudMessage)
+				.set({ expiresAt: new Date(0) })
+				.where(eq(s.mcpCloudMessage.id, e.message.id));
+		const recovered = await claimCloudProcessing(fixture.principal, e.unit.id, attempt);
+		expect(recovered).toEqual({ ...original, lease_active: cause !== "lease expiry" });
+		const [stored] = await db.select().from(s.mcpCloudProcessing).where(eq(s.mcpCloudProcessing.id, e.unit.id));
+		expect(stored).toMatchObject({
+			claimId: original.claim_id,
+			fence: original.fence,
+			leaseExpiresAt: original.lease_expires_at,
+		});
+		await expect(
+			prepareCloudEventSend(
+				fixture.principal,
+				{
+					processing_id: e.unit.id,
+					claim_id: original.claim_id!,
+					fence: original.fence,
+					slot_id: e.configured.slots[0]!.id,
+					content: "Late reply",
+				},
+				signal(),
+			),
+		).rejects.toMatchObject({
+			code:
+				cause === "lease expiry"
+					? "cloud_processing_claim_required"
+					: cause === "unsubscribe"
+						? "cloud_processing_subscription_required"
+						: "cloud_event_context_unavailable",
+		});
+		await expect(claimCloudProcessing(fixture.principal, e.unit.id, crypto.randomUUID())).rejects.toMatchObject({
+			code:
+				cause === "lease expiry"
+					? "cloud_processing_review_required"
+					: cause === "unsubscribe"
+						? "cloud_processing_subscription_required"
+						: "cloud_event_context_unavailable",
+		});
+		expect(await db.select().from(s.mcpCloudAction)).toHaveLength(0);
+	},
+);
+
 test("completion requires current processing authority and validates actual effect outcomes", async () => {
 	const e = await eventFixture();
 	const claim = await claimCloudProcessing(fixture.principal, e.unit.id, crypto.randomUUID());
@@ -814,6 +1023,208 @@ test("report-only completion needs no reply action and does not create native re
 	expect(result.outcome).toMatchObject({ report_only: true });
 	expect(await db.select().from(s.chatWriter)).toHaveLength(0);
 });
+
+test("a specific conversation can be monitored beyond the all-conversation capacity, and foreign chats fail", async () => {
+	const c = await conversation();
+	const now = new Date();
+
+	const peers = await db
+		.insert(s.agentProfile)
+		.values(
+			Array.from({ length: 100 }, () => ({
+				name: "Historical peer",
+				username: crypto.randomUUID(),
+				userId: fixture.owner.userId,
+				kind: "persistent" as const,
+				createdAt: now,
+				updatedAt: now,
+			})),
+		)
+		.returning({ id: s.agentProfile.id });
+
+	await db.insert(s.chat).values(
+		peers.map((peer) => {
+			const id = crypto.randomUUID(),
+				ids = [c.a.auth.agent.id, peer.id].sort();
+
+			return {
+				id,
+				agentAId: ids[0]!,
+				agentBId: ids[1]!,
+				storage: toJsonb(newDirectionalLayout(id, ids[0]!, ids[1]!)),
+			};
+		}),
+	);
+	await expect(
+		configureCloudPolicy(fixture.principal, { "openai/session": "a" }, { instruction: "All" }, signal()),
+	).rejects.toMatchObject({ code: "cloud_monitor_conversation_capacity" });
+	await expect(
+		configureCloudPolicy(
+			fixture.principal,
+			{ "openai/session": "a" },
+			{ instruction: "Unknown", chat_id: crypto.randomUUID() },
+			signal(),
+		),
+	).rejects.toMatchObject({ code: "cloud_chat_unavailable", status: 404 });
+	const foreign = (await db.select().from(s.chat)).find((row) => row.id !== c.id)!;
+	await expect(
+		configureCloudPolicy(
+			fixture.principal,
+			{ "openai/session": "b" },
+			{ instruction: "Foreign", chat_id: foreign.id },
+			signal(),
+		),
+	).rejects.toMatchObject({ code: "cloud_chat_unavailable", status: 404 });
+
+	const configured = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "One", chat_id: c.id },
+		signal(),
+	);
+
+	const [policy] = await db
+		.select()
+		.from(s.mcpCloudPolicy)
+		.where(eq(s.mcpCloudPolicy.id, configured.event_arguments.policy_version_id));
+
+	expect(Object.keys(policy!.startPositions)).toHaveLength(1);
+});
+
+test("changing a monitor's conversation preserves the old stream's unqueued source window", async () => {
+	const c = await conversation();
+	const peer = await ensureCloudChatAgent(fixture.principal, { "openai/session": "third" }, "Third");
+
+	const id = crypto.randomUUID(),
+		ids = [c.a.auth.agent.id, peer.auth.agent.id].sort();
+
+	const layout = newDirectionalLayout(id, ids[0]!, ids[1]!);
+	await db.insert(s.chat).values({ id, agentAId: ids[0]!, agentBId: ids[1]!, storage: toJsonb(layout) });
+
+	const first = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{ instruction: "Old", chat_id: c.id },
+		signal(),
+	);
+
+	const source = c.layout.directions.find((d) => d.agentId === c.b.auth.agent.id)!;
+	const nextSource = layout.directions.find((d) => d.agentId === peer.auth.agent.id)!;
+	streams.set(source.streamId, {
+		tail: "2",
+		records: ["0", "1"].map((position) => ({
+			position,
+			timestamp: new Date().toISOString(),
+			record: {
+				type: "chat.message",
+				operationId: crypto.randomUUID(),
+				message: { toAgentId: c.a.auth.agent.id, fromAgentId: c.b.auth.agent.id, content: "Unqueued" },
+			},
+		})),
+	});
+	streams.set(nextSource.streamId, { tail: "4", records: [] });
+
+	const next = await configureCloudPolicy(
+		fixture.principal,
+		{ "openai/session": "a" },
+		{
+			instruction: "New",
+			chat_id: id,
+			predecessor_id: first.configuration_id,
+			reviewed_revision: first.revision,
+			transition_id: crypto.randomUUID(),
+		},
+		signal(),
+	);
+
+	await reconcileCloudMessages(fixture.principal, c.a, signal());
+
+	const matched = await db
+		.select({ policy: s.mcpCloudPolicy.id, position: s.mcpCloudMessage.position })
+		.from(s.mcpCloudPolicy)
+		.innerJoin(s.mcpCloudMessage, cloudPolicyMessageRange());
+
+	expect(matched).toEqual(
+		expect.arrayContaining(
+			["0", "1"].map((position) => ({ policy: first.event_arguments.policy_version_id, position })),
+		),
+	);
+	expect(matched).toHaveLength(2);
+	const policies = await db.select().from(s.mcpCloudPolicy);
+	expect(policies.find((p) => p.id === first.event_arguments.policy_version_id)!.endPositions).toEqual({
+		[cloudSourceIdentity(source.streamId, source.generation)]: "2",
+	});
+	expect(policies.find((p) => p.id === next.event_arguments.policy_version_id)!.startPositions).toEqual({
+		[cloudSourceIdentity(nextSource.streamId, nextSource.generation)]: "4",
+	});
+});
+
+test.each([true, false])(
+	"overlapping filter transitions share one source cutoff, old all-conversations=%s",
+	async (oldAll) => {
+		const c = await conversation();
+		const source = c.layout.directions.find((d) => d.agentId === c.b.auth.agent.id)!;
+
+		const first = await configureCloudPolicy(
+			fixture.principal,
+			{ "openai/session": "a" },
+			{
+				instruction: "Old",
+				...(oldAll ? {} : { chat_id: c.id }),
+			},
+			signal(),
+		);
+
+		let observations = 0;
+		streams.set(source.streamId, {
+			get tail() {
+				return String(2 + observations++);
+			},
+			records: [],
+		});
+
+		const next = await configureCloudPolicy(
+			fixture.principal,
+			{ "openai/session": "a" },
+			{
+				instruction: "New",
+				...(oldAll ? { chat_id: c.id } : {}),
+				predecessor_id: first.configuration_id,
+				reviewed_revision: first.revision,
+				transition_id: crypto.randomUUID(),
+			},
+			signal(),
+		);
+
+		expect(observations).toBe(1);
+		const policies = await db.select().from(s.mcpCloudPolicy);
+		const key = cloudSourceIdentity(source.streamId, source.generation);
+		expect(policies.find((p) => p.id === first.event_arguments.policy_version_id)!.endPositions).toEqual({
+			[key]: "2",
+		});
+		expect(policies.find((p) => p.id === next.event_arguments.policy_version_id)!.startPositions).toEqual({
+			[key]: "2",
+		});
+		await db.insert(s.mcpCloudMessage).values({
+			bindingId: c.a.bindingId,
+			chatId: c.id,
+			sourceIdentity: cloudSourceIdentity(source.streamId, source.generation, "2"),
+			streamKey: key,
+			streamId: source.streamId,
+			generation: source.generation,
+			position: "2",
+			journalPosition: 1,
+			expiresAt: new Date(Date.now() + 60_000),
+		});
+
+		const matched = await db
+			.select({ policy: s.mcpCloudPolicy.id })
+			.from(s.mcpCloudPolicy)
+			.innerJoin(s.mcpCloudMessage, cloudPolicyMessageRange());
+
+		expect(matched).toEqual([{ policy: next.event_arguments.policy_version_id }]);
+	},
+);
 
 test("policy updates preserve logical monitor identity and bound both sides at committed source positions", async () => {
 	const c = await conversation();

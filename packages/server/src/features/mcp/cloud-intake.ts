@@ -45,13 +45,26 @@ export async function cloudStore(agent: CloudAgentPrincipal, chatId: string, dat
 }
 
 /** Save a source-position activation boundary, including streams not yet journaled. */
-export async function cloudActivationBoundary(tx: DbTransaction, agent: CloudAgentPrincipal, signal: AbortSignal) {
+export async function cloudActivationBoundary(
+	tx: DbTransaction,
+	agent: CloudAgentPrincipal,
+	signal: AbortSignal,
+	chatId?: string,
+	captured: Record<string, string> = {},
+) {
 	const conversations = await tx
 		.select({ id: chat.id })
 		.from(chat)
-		.where(or(eq(chat.agentAId, agent.auth.agent.id), eq(chat.agentBId, agent.auth.agent.id)))
+		.where(
+			and(
+				or(eq(chat.agentAId, agent.auth.agent.id), eq(chat.agentBId, agent.auth.agent.id)),
+				chatId ? eq(chat.id, chatId) : undefined,
+			),
+		)
 		.orderBy(asc(chat.id))
 		.limit(101);
+
+	if (chatId && !conversations.length) throw new CloudContextError("cloud_chat_unavailable", 404);
 
 	if (conversations.length > 100) throw new CloudContextError("cloud_monitor_conversation_capacity", 429);
 	const positions: Record<string, string> = {};
@@ -59,7 +72,8 @@ export async function cloudActivationBoundary(tx: DbTransaction, agent: CloudAge
 	for (const conversation of conversations) {
 		const store = await cloudStore(agent, conversation.id, tx);
 		const incoming = store.peer(agent.auth.agent.id);
-		positions[cloudSourceIdentity(incoming.streamId, incoming.generation)] = await store.tail(incoming, signal);
+		const key = cloudSourceIdentity(incoming.streamId, incoming.generation);
+		positions[key] = captured[key] ?? (await store.tail(incoming, signal));
 	}
 
 	return positions;

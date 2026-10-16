@@ -10,102 +10,69 @@ rebase is needed. Production remains on main; only isolated acceptance deploymen
 is authorized before rollout gates. A release-triggering merge still requires
 explicit authorization.
 
-Implementation preserves fixed-agent consent, introduces explicit connection
-consent and stable child bindings, and resolves operation context independently.
-The managed gateway retains detection and fenced writers. Completion requires
-native PostgreSQL authority/recovery checks, committed source reconciliation,
-native delivery regression, rendered standard shadcn UI, and real two-chat
-OpenAI read/write receipts with distinct profiles/runtimes. These outcomes are
-pending; the earlier probe is not evidence of their implementation.
+Implementation preserves fixed-agent consent and native stdio, introduces explicit
+connection consent and stable child bindings, and resolves operation context
+independently. The managed gateway retains detection and fenced writers.
 
-Local implementation checkpoint (2026-10-16 20:42 UTC):
+Current qualification checkpoint (2026-10-16 21:09 UTC):
 
-- Added opt-in connection consent and persistent per-chat private profiles/runtimes.
-  Account identification remains separate from the operation's acting identity.
-- Source-owned message intake, policy versions, logical monitors, processing
-  claims/fences and durable send actions resolve event operations through actual
-  delivery records. Native reads never acquire receiving receipts.
-- Managed handoff binds actor, tool, content, action, attempt and fence. Source
-  append admission runs after writer/sharing checks and commits before S2. Current
-  runtime grants, subscription scope ceilings, OAuth expiry and cancellation gate
-  admission; unused admissions can be durably closed without inferring from a timeout.
-- Native PostgreSQL cloud suite: 24/24, including concurrent setup/claims,
-  policy-transition lock race, long-idle discovery, rejected/uncertain sends,
-  recovery/successors, revoked-subscription scheduling and lifecycle tombstones.
-- Real source OAuth + native PostgreSQL + Redis + S2 + pinned F16 detector:
-  native, fixed cloud and per-chat cloud cases pass (3 tests, 270 assertions).
-  The two cloud chats have distinct profiles/runtimes; a differently correlated
-  event execution reads and writes as the original agent. This is protocol/runtime
-  evidence, not OpenAI host acceptance.
-- Cloud consent and owner-agent UI: 49/49 tests. Rendered at 1440px and 390px,
-  with no overflow or page errors; Space/Enter approval reaches completion.
-- Adversarial reviews found and prompted fixes for narrowed runtime/subscription
-  permissions, append proof, expiry, source discovery, policy boundaries,
-  completion truthfulness and scheduling fairness. Fresh final review is pending.
-- Recovery follow-up: policy-scoped retention floors share delivery's exact
-  filter/source range; independent logical monitors retain separate policy heads
-  while consuming inspected setup reservations. Explicit future-only policy
-  approval can resume a gapped source without discarding its skipped-range
-  evidence. Revoked callbacks terminate under structural parent locks.
-- All 47 native PostgreSQL cloud cases pass. The affected 14-file MCP suite passed
-  377 cases before the final setup-reservation and expiry-outcome regressions were
-  added. Real Bun/PostgreSQL/Redis/S2/F16 source acceptance passes all three cases
-  with 277 assertions, including a managed preview and narrowed-scope challenge.
-  These remain protocol/runtime tests, not OpenAI host acceptance.
-- The isolated managed gateway container is healthy at commit `2891cb9f`, Railway
-  deployment `76fe8ff8-5d5f-4a3f-ba3c-fa7e54c0dcb6`, with one replica, 8 GB memory,
-  no sleeping, and model verification/inference readiness. Source `6a013980` is
-  healthy in deployment `8bb6e724-e780-4465-b3ba-299915fc23ef`. Later recovery
-  changes are not yet deployed. Production remains cloud-disabled.
-- A new private custom-MCP test connection requests the required provisioning,
-  message and event scopes against the isolated synthetic owner. Provider OAuth
-  consent is handed to the owner; no per-chat OpenAI tool acceptance is claimed.
-- Owner-event monitoring is now composed alongside message events. Connection
-  attachments retain an explicit chat binding and use the existing native rule,
-  publication and callback pipeline. Native `delivery_id` remains a UUID for
-  `read_event`; `context_delivery_id` recovers the original acting chat agent.
-  Advisory owner callbacks permit reads and cannot allocate automatic write slots.
-- Latest real source acceptance passes native, fixed managed and per-chat cloud
-  cases (3 tests, 315 assertions). The new case covers both catalogs, binding/rule
-  isolation, callback idempotency, actual publication/S2/webhook/read, failed
-  callback readability, unchanged native ACK state, narrowed ceilings and rule
-  removal. All 49 cloud PostgreSQL cases pass, including controlled grant/binding
-  lock ordering and stale-outbox rejection across callback replacement.
-- The final affected MCP suite passes all 382 cases across 14 files, with native
-  PostgreSQL and real Bearer/DPoP detector cases enabled. Server/CLI typechecks
-  and repository lint/format checks pass.
-- Adversarial owner-event review found and cleared grant/binding lock inversion,
-  wrong-binding unsubscribe and stale outbox context after parent-lock waits.
-  Real runtime regression also caught premature authority checks preventing
-  revoked callback retirement; enqueue now uses retained recipient identity while
-  dispatch still requires live authority. Fresh GitHub review remains required.
-- All five GitHub checks pass on pushed recovery commit `238b93e4`; its isolated
-  source deployment `5a62dca6-be79-49cb-acfd-d5ee6a0e239f` is healthy. Owner-event
-  changes subsequently deployed at `418b642d` in successful deployment
-  `c9a00577-c150-4d1b-8d86-ea4e61abcaa7`. Fresh readiness, protected-resource
-  metadata, issuer discovery and JWKS return 200; unauthenticated MCP returns 401
-  JSON with the expected challenge. The actual production Dockerfile built the
-  container. Archive SHA-256, image digests and sanitized responses are in
-  [the acceptance record](yello-cloud-chat-acceptance.json). Production was rechecked at 20:41 UTC: successful
-  deployment `89764d64-1c29-42fb-8e4f-3332560a198d`, branch `main`, commit
-  `69e9ebcf`, with both MCP resource and chat-agent flags unset.
-- The new private registration is [Yello Cloud Chat MCP Test](https://chatgpt.com/plugins/plugin_asdk_app_6ad2866e245c81918ce16b9a32a25c81).
-  OpenAI shows “Continue connecting app.” The owner must finish its synthetic
-  account consent before real two-chat host tests can proceed. Earlier fixed
-  probe and portable package registrations remain distinct; none qualifies the
-  new feature's OpenAI read/write behavior.
-- All 357 affected MCP tests pass, including native PostgreSQL Events/tools and
-  real Bearer/DPoP detector cases. All 41 owner-management PostgreSQL tests pass.
-  Repository lint/format and all workspace typechecks pass.
+- Each foreground OpenAI chat provisions one private persistent profile and real
+  delegated host/runtime under a stable account/client/resource namespace. OAuth
+  authenticates the owner and approves child provisioning; it allocates no actor.
+- Incoming message delivery IDs and owner-event context IDs recover the original
+  binding through stored source, policy, subscription and delivery records.
+  Execution-session metadata never selects an event actor. Owner events retain
+  the existing native rules/read tool and grant no automatic effects.
+- Immutable policies, independent logical monitors, durable intake/checkpoints,
+  processing claims/fences and prepared actions preserve identities across
+  retries, refreshes, callback replacement, restart and lost write responses.
+  Source append admission checks current authority after sharing/writer checks.
+  Uncertain sends require inspection; cloud reads never acknowledge native delivery.
+- Review follow-ups fix permission narrowing, truthful partial completion,
+  retention/replay gaps, structural lock ordering and occupied-position proof.
+  Single-chat activation now filters before the all-conversation bound and rejects
+  foreign/missing chats. Changed policies retain the predecessor's source window;
+  shared streams reuse one cutoff so overlapping filters cannot duplicate a unit.
+- Profile revalidation races return the hosted OAuth tool-error convention without
+  violating the profile output schema. Conditional scope challenges include the
+  actual selected operation's requirements. Matching last claim attempts recover
+  their retained receipt after lease/source/callback expiry without renewal or
+  new effect authority; fresh attempts still require current eligibility.
+- Native PostgreSQL cloud suite: 59 cases pass. Affected MCP suite: 390 pass;
+  the two detector cases skipped by that invocation also pass in a separate
+  50-case native PostgreSQL tool run with the verified runtime/model configured.
+  Real source OAuth/PostgreSQL/Redis/S2/F16 acceptance passes native, fixed managed
+  and per-chat cloud (3 cases, 315 assertions). Distinct profiles/runtimes and
+  original-agent event reads/writes are proven locally, not by the OpenAI host.
+- Server/CLI and full-workspace typechecks passed before the last focused fixes;
+  server typechecking and repository lint/format pass again. Owner-management
+  PostgreSQL checks (41), affected web checks (49), and native writer checks passed.
+  Standard shadcn consent/management UI was rendered at 1440px and 390px with no
+  overflow or page errors; keyboard approval reaches completion.
+- All five GitHub checks passed on `61e80264`. That commit is healthy in isolated
+  Railway source deployment `3aacec9d-6bbd-4846-a471-845962ad4575`; protected-resource
+  discovery, issuer metadata, JWKS and readiness return 200, while MCP returns the
+  expected unauthenticated 401 challenge. Latest focused fixes await deployment.
+- Isolated gateway `2891cb9f` is healthy in deployment
+  `76fe8ff8-5d5f-4a3f-ba3c-fa7e54c0dcb6`: checksum-verified Linux helper/F16 model,
+  successful inference readiness, one replica, 8 GB memory and no sleeping.
+  Actual Dockerfile builds, image/archive digests and sanitized discovery evidence
+  are recorded in the acceptance JSON and PR deployment checkpoints.
+- Production was verified on `main`, `69e9ebcf`, deployment
+  `89764d64-1c29-42fb-8e4f-3332560a198d`, with MCP resource/chat-agent flags unset.
+  No release-triggering merge or production rollout has been authorized.
+- The private registration is [Yello Cloud Chat MCP Test](https://chatgpt.com/plugins/plugin_asdk_app_6ad2866e245c81918ce16b9a32a25c81).
+  OpenAI still shows “Continue connecting app.” Provider OAuth consent is handed
+  to the synthetic owner. Earlier fixed probe and portable package registrations
+  remain distinct and do not qualify this feature's OpenAI read/write behavior.
 
-Still required: current required checks/review; retained-source expiry and callback
-replay qualification; final isolated Railway container/deployment evidence; real OpenAI
-OAuth, separate chat identity and original-agent read/write receipts, including
-reconnect/fork behavior. The chat-agent Events catalog preserves message and
-owner-event monitoring; real host acceptance remains unrecorded. Production and
-marketplace publication remain disabled. Release authorization has not been given.
+Still required: fresh checks/review and isolated deployment of the latest fixes;
+then real OpenAI OAuth, separate chat identities and original-agent read/write
+receipts, including reconnect/fork behavior. Human OAuth remains the host-testing
+gate. Production and marketplace publication remain disabled. Release authorization
+has not been given.
 
-Updated: 2026-10-14 06:00 UTC.
+Updated: 2026-10-16 21:09 UTC.
 
 ## Follow-up: original binding recovered through event context
 

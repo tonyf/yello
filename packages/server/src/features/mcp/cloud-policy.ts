@@ -124,12 +124,22 @@ export async function configureCloudPolicy(
 			.where(eq(mcpCloudMonitor.bindingId, binding.id));
 
 		if ((total?.value ?? 0) >= 100) throw new CloudContextError("cloud_policy_capacity", 429);
-		const startPositions = await cloudActivationBoundary(tx, currentAgent, signal);
+		const startPositions = await cloudActivationBoundary(tx, currentAgent, signal, input.chat_id);
+		const continuing = existing && !input.new_monitor;
+
+		const endPositions = await cloudPolicyEndBoundary(
+			tx,
+			currentAgent,
+			existing,
+			input.new_monitor,
+			input.chat_id,
+			startPositions,
+			signal,
+		);
 
 		const monitorId = crypto.randomUUID(),
 			policyId = crypto.randomUUID();
 
-		const continuing = existing && !input.new_monitor;
 		const logicalId = continuing ? existing.logicalId : monitorId;
 
 		const [monitor] = await tx
@@ -175,7 +185,7 @@ export async function configureCloudPolicy(
 		if (continuing)
 			await tx
 				.update(mcpCloudPolicy)
-				.set({ endPositions: toJsonb(startPositions) })
+				.set({ endPositions: toJsonb(endPositions) })
 				.where(eq(mcpCloudPolicy.id, existing.policyId));
 
 		await consumeCloudSetupReservation(tx, existing, continuing ? monitor.id : null);
@@ -183,6 +193,30 @@ export async function configureCloudPolicy(
 
 		return cloudPolicyResult(monitor, policy);
 	});
+}
+
+/** Closing the old window must use its own filter when the successor changes conversations. */
+async function cloudPolicyEndBoundary(
+	tx: DbTransaction,
+	agent: Awaited<ReturnType<typeof resolveCloudAgent>>,
+	previousMonitor: typeof mcpCloudMonitor.$inferSelect | undefined,
+	newMonitor: boolean,
+	chatId: string | undefined,
+	starts: Record<string, string>,
+	signal: AbortSignal,
+) {
+	if (!previousMonitor || newMonitor) return starts;
+
+	const [previous] = await tx
+		.select()
+		.from(mcpCloudPolicy)
+		.where(and(eq(mcpCloudPolicy.id, previousMonitor.policyId), eq(mcpCloudPolicy.bindingId, agent.bindingId)));
+
+	if (!previous) throw new CloudContextError("cloud_policy_unavailable", 409);
+
+	if (previous.chatId === (chatId ?? null)) return starts;
+
+	return cloudActivationBoundary(tx, agent, signal, previous.chatId ?? undefined, starts);
 }
 
 async function consumeCloudSetupReservation(

@@ -81,9 +81,19 @@ Local implementation checkpoint (2026-10-16 20:42 UTC):
   dispatch still requires live authority. Fresh GitHub review remains required.
 - All five GitHub checks pass on pushed recovery commit `238b93e4`; its isolated
   source deployment `5a62dca6-be79-49cb-acfd-d5ee6a0e239f` is healthy. Owner-event
-  changes are not yet deployed. Production was rechecked at 20:41 UTC: successful
+  changes subsequently deployed at `418b642d` in successful deployment
+  `c9a00577-c150-4d1b-8d86-ea4e61abcaa7`. Fresh readiness, protected-resource
+  metadata, issuer discovery and JWKS return 200; unauthenticated MCP returns 401
+  JSON with the expected challenge. The actual production Dockerfile built the
+  container. Archive SHA-256, image digests and sanitized responses are in
+  [the acceptance record](yello-cloud-chat-acceptance.json). Production was rechecked at 20:41 UTC: successful
   deployment `89764d64-1c29-42fb-8e4f-3332560a198d`, branch `main`, commit
   `69e9ebcf`, with both MCP resource and chat-agent flags unset.
+- The new private registration is [Yello Cloud Chat MCP Test](https://chatgpt.com/plugins/plugin_asdk_app_6ad2866e245c81918ce16b9a32a25c81).
+  OpenAI shows “Continue connecting app.” The owner must finish its synthetic
+  account consent before real two-chat host tests can proceed. Earlier fixed
+  probe and portable package registrations remain distinct; none qualifies the
+  new feature's OpenAI read/write behavior.
 - All 357 affected MCP tests pass, including native PostgreSQL Events/tools and
   real Bearer/DPoP detector cases. All 41 owner-management PostgreSQL tests pass.
   Repository lint/format and all workspace typechecks pass.

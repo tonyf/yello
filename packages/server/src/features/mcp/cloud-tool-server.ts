@@ -643,6 +643,11 @@ function registerCloudEvents({ server, current, messages }: CloudToolSession) {
 				refreshBefore: z.iso.datetime(),
 				cursor: z.string().nullable(),
 				truncated: z.boolean(),
+				retired: z.strictObject({
+					reason: z.literal("source_expired"),
+					count: z.number().int().nonnegative(),
+					pruned_through: z.number().int().nonnegative(),
+				}),
 			}),
 		},
 		(input, context) => runEvent((connection) => messages.subscribe(connection, input, context.mcpReq.signal)),

@@ -881,7 +881,7 @@ test("final webhook attempt crash recovery pauses cloud intake and preserves ord
 	expect(await cloud.backend.enqueue()).toBe(0);
 });
 
-test("replay resumes beyond safely expired failed heads and reports their retained gaps", async () => {
+test.each([false, true])("replay resumes beyond safely expired failed heads with aged metadata=%s", async (aged) => {
 	const e = await eventFixture(0);
 	await db.delete(s.mcpEventSubscription).where(eq(s.mcpEventSubscription.id, e.subscriptionId));
 	const delivered: string[] = [];
@@ -921,10 +921,19 @@ test("replay resumes beyond safely expired failed heads and reports their retain
 		.update(s.mcpCloudMessage)
 		.set({ expiresAt: new Date(0) })
 		.where(eq(s.mcpCloudMessage.id, e.message.id));
+
+	if (aged)
+		await db
+			.update(s.mcpCloudProcessing)
+			.set({ createdAt: new Date(Date.now() - 11 * 86400_000) })
+			.where(eq(s.mcpCloudProcessing.id, e.unit.id));
 	await events.backend.prune!();
 	await db.update(s.mcpChatBinding).set({ journalPosition: 2 }).where(eq(s.mcpChatBinding.id, e.a.bindingId));
 	const replay = await events.subscribe(fixture.principal, { ...input, cursor: subscribed.cursor }, signal());
-	expect(replay).toMatchObject({ truncated: true, retired: { reason: "source_expired", count: 1 } });
+	expect(replay).toMatchObject({
+		truncated: true,
+		retired: { reason: "source_expired", count: aged ? 0 : 1, pruned_through: 1 },
+	});
 	await db.insert(s.mcpCloudMessage).values({
 		...e.message,
 		id: crypto.randomUUID(),
@@ -938,7 +947,7 @@ test("replay resumes beyond safely expired failed heads and reports their retain
 	expect(await callbacks.deliverOne(signal())).toBe(true);
 	expect(delivered).toHaveLength(1);
 	const rows = await db.select().from(s.mcpEventDelivery).where(eq(s.mcpEventDelivery.subscriptionId, subscribed.id));
-	expect(rows.map((row) => row.status).sort()).toEqual(["delivered", "retired"]);
+	expect(rows.map((row) => row.status).sort()).toEqual(aged ? ["delivered"] : ["delivered", "retired"]);
 });
 
 test("source expiry frees a full processing queue while preserving uncertain admitted sends", async () => {

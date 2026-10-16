@@ -29,7 +29,7 @@ import {
 	authorizeCloudPolicy,
 	cloudDeliveryContext,
 } from "./cloud-policy";
-import { retireExpiredCloudUnits } from "./cloud-retention";
+import { pruneExpiredCloudMessages, retireExpiredCloudUnits } from "./cloud-retention";
 import { HostedEventSubscribe, HostedEventUnsubscribe, hostedDeliveryId } from "./hosted-event-protocol";
 import { createHostedCallbackLifecycle, type HostedMessageSource } from "./hosted-events";
 import type { requestPublicHttps } from "./public-https";
@@ -107,14 +107,7 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 	const backend: HostedMessageSource = {
 		prune: async () =>
 			db.transaction(async (tx) => {
-				const expired = await tx
-					.select({ id: mcpCloudMessage.id })
-					.from(mcpCloudMessage)
-					.where(lte(mcpCloudMessage.expiresAt, new Date()))
-					.limit(1000)
-					.for("update", { skipLocked: true });
-
-				for (const message of expired) await tx.delete(mcpCloudMessage).where(eq(mcpCloudMessage.id, message.id));
+				const expired = await pruneExpiredCloudMessages(tx);
 				const retired = await retireExpiredCloudUnits(tx);
 				const horizon = new Date(Date.now() - 10 * 24 * 60 * 60_000);
 
@@ -177,7 +170,7 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 				for (const attachment of attachments)
 					await tx.delete(mcpEventSubscription).where(eq(mcpEventSubscription.id, attachment.id));
 
-				return expired.length + retired + completed.length + actions.length + attachments.length;
+				return expired + retired + completed.length + actions.length + attachments.length;
 			}),
 		lockParents: async (tx, subscription) => {
 			if (!subscription.policyId || !(await lockCloudGrantParents(tx, subscription.grantId))) return false;
@@ -443,7 +436,7 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 
 				if (input.cursor) await replayCloudMessages(tx, id, requestedPosition);
 
-				const replay = await cloudReplayStatus(tx, id, binding.id, requestedPosition);
+				const replay = await cloudReplayStatus(tx, id, binding.id, requestedPosition, binding.prunedThrough);
 
 				return {
 					id,
@@ -647,7 +640,13 @@ async function queueCloudMessage(
 	return { enqueued: inserted.length, newUnit: !existing };
 }
 
-async function cloudReplayStatus(tx: DbTransaction, id: string, bindingId: string, requestedPosition: number) {
+async function cloudReplayStatus(
+	tx: DbTransaction,
+	id: string,
+	bindingId: string,
+	requestedPosition: number,
+	prunedThrough: number,
+) {
 	const [oldest] = await tx
 		.select({ position: mcpCloudMessage.journalPosition })
 		.from(mcpCloudMessage)
@@ -661,7 +660,7 @@ async function cloudReplayStatus(tx: DbTransaction, id: string, bindingId: strin
 		.where(and(eq(mcpEventDelivery.subscriptionId, id), eq(mcpEventDelivery.status, "retired")));
 
 	return {
-		truncated: (!!oldest && requestedPosition < oldest.position - 1) || (gap?.count ?? 0) > 0,
-		retired: { reason: "source_expired", count: gap?.count ?? 0 },
+		truncated: requestedPosition < Math.max(prunedThrough, oldest ? oldest.position - 1 : 0) || (gap?.count ?? 0) > 0,
+		retired: { reason: "source_expired" as const, count: gap?.count ?? 0, pruned_through: prunedThrough },
 	};
 }

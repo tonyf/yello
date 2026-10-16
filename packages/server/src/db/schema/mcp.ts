@@ -53,6 +53,7 @@ export const mcpChatBinding = pgTable(
 		foregroundActionId: uuid(),
 		monitorHeadId: uuid(),
 		journalPosition: integer().default(0).notNull(),
+		prunedThrough: integer().default(0).notNull(),
 		discoveryCursor: text(),
 		lastScanAt: timestamp({ withTimezone: true })
 			.default(sql`'epoch'::timestamptz`)

@@ -1,7 +1,50 @@
 import { type DbTransaction } from "@server/db";
 import { toJsonb } from "@server/db/jsonb";
-import { mcpChatBinding, mcpCloudAction, mcpCloudProcessing, mcpEventDelivery } from "@server/db/schema";
-import { and, eq, exists, isNull, notExists, or, sql } from "drizzle-orm";
+import {
+	mcpChatBinding,
+	mcpCloudAction,
+	mcpCloudMessage,
+	mcpCloudProcessing,
+	mcpEventDelivery,
+} from "@server/db/schema";
+import { and, eq, exists, isNull, lte, notExists, or, sql } from "drizzle-orm";
+
+/** Keep a durable missing-range boundary even after all journal/outbox metadata expires. */
+export async function pruneExpiredCloudMessages(tx: DbTransaction) {
+	const expired = await tx
+		.select({ id: mcpCloudMessage.id, bindingId: mcpCloudMessage.bindingId })
+		.from(mcpCloudMessage)
+		.where(lte(mcpCloudMessage.expiresAt, new Date()))
+		.limit(1000);
+
+	let removed = 0;
+
+	for (const candidate of expired) {
+		const [binding] = await tx
+			.select()
+			.from(mcpChatBinding)
+			.where(eq(mcpChatBinding.id, candidate.bindingId))
+			.for("update", { skipLocked: true });
+
+		if (!binding) continue;
+
+		const [message] = await tx
+			.select()
+			.from(mcpCloudMessage)
+			.where(and(eq(mcpCloudMessage.id, candidate.id), lte(mcpCloudMessage.expiresAt, new Date())))
+			.for("update", { skipLocked: true });
+
+		if (!message) continue;
+		await tx
+			.update(mcpChatBinding)
+			.set({ prunedThrough: Math.max(binding.prunedThrough, message.journalPosition) })
+			.where(eq(mcpChatBinding.id, binding.id));
+		await tx.delete(mcpCloudMessage).where(eq(mcpCloudMessage.id, message.id));
+		removed++;
+	}
+
+	return removed;
+}
 
 /** Expiry revokes claims, but never infers that an admitted append did not happen. */
 export async function retireExpiredCloudUnits(tx: DbTransaction) {

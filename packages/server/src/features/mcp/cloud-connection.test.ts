@@ -77,6 +77,7 @@ import { db, dbPool } from "@server/db";
 import { toJsonb } from "@server/db/jsonb";
 import * as s from "@server/db/schema";
 import { updateOwnedAgent } from "@server/features/agents/owned-agent-management";
+import { decodeRecord } from "@server/features/chat/directional-store";
 import { admitChatAppend } from "@server/features/chat/write-admission";
 import { resetSecretEncryptionKeyCache } from "@server/infra/secret-encryption";
 import { newDirectionalLayout } from "@server/protocol/directional";
@@ -1278,7 +1279,12 @@ test("revoked oldest attachments retire and cannot starve healthy bindings", asy
 	},
 );
 
-test.each(["foreground", "event"])("occupied reserved positions prove a %s send wrote no message", async (mode) => {
+test.each([
+	{ mode: "foreground", fence: false },
+	{ mode: "foreground", fence: true },
+	{ mode: "event", fence: false },
+	{ mode: "event", fence: true },
+])("occupied reserved positions prove no write: %j", async ({ mode, fence }) => {
 	const e = await eventFixture();
 	const content = "Did not append";
 	const claimed = await claimCloudProcessing(fixture.principal, e.unit.id, crypto.randomUUID());
@@ -1321,12 +1327,19 @@ test.each(["foreground", "event"])("occupied reserved positions prove a %s send 
 			{
 				position: "0",
 				timestamp: new Date().toISOString(),
-				record: {
-					type: "chat.message",
-					operationId: crypto.randomUUID(),
-					authorAgentId: e.a.auth.agent.id,
-					message: { content: "Another committed operation" },
-				},
+				record: fence
+					? decodeRecord(e.id, direction, {
+							seqNum: 0,
+							timestamp: new Date(),
+							headers: [["", "fence"]],
+							body: crypto.randomUUID(),
+						}).record
+					: {
+							type: "chat.message",
+							operationId: crypto.randomUUID(),
+							authorAgentId: e.a.auth.agent.id,
+							message: { content: "Another committed operation" },
+						},
 			},
 		],
 	});

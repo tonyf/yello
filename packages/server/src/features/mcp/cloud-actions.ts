@@ -108,6 +108,9 @@ async function observeCloudAction(action: Action, agent: CloudAgentPrincipal, si
 		String(BigInt(action.appendSource.position) + 1n),
 		signal,
 	)) {
+		if (entry.position !== action.appendSource.position)
+			throw new CloudContextError("cloud_action_source_unrecoverable", 409);
+
 		if (
 			entry.record?.type === "chat.message" &&
 			entry.record.operationId === action.requestId &&
@@ -125,11 +128,9 @@ async function observeCloudAction(action: Action, agent: CloudAgentPrincipal, si
 				},
 			};
 
-		if (!entry.record || entry.position !== action.appendSource.position)
-			throw new CloudContextError("cloud_action_source_unrecoverable", 409);
-
 		// Every admitted attempt is constrained to this immutable generation and exact position.
-		// Another committed record fences any delayed attempt and proves this request did not append.
+		// The decoder yields null only for a recognized S2 writer fence; malformed data throws.
+		// A fence or another committed record proves this request did not append.
 		return {
 			state: "rejected_no_write" as const,
 			outcome: {

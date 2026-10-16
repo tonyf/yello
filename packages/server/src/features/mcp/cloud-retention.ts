@@ -1,7 +1,7 @@
 import { type DbTransaction } from "@server/db";
 import { toJsonb } from "@server/db/jsonb";
-import { mcpChatBinding, mcpCloudAction, mcpCloudProcessing } from "@server/db/schema";
-import { and, eq, isNull, notExists, sql } from "drizzle-orm";
+import { mcpChatBinding, mcpCloudAction, mcpCloudProcessing, mcpEventDelivery } from "@server/db/schema";
+import { and, eq, exists, isNull, notExists, or, sql } from "drizzle-orm";
 
 /** Expiry revokes claims, but never infers that an admitted append did not happen. */
 export async function retireExpiredCloudUnits(tx: DbTransaction) {
@@ -11,7 +11,20 @@ export async function retireExpiredCloudUnits(tx: DbTransaction) {
 		.where(
 			and(
 				isNull(mcpCloudProcessing.messageId),
-				sql`${mcpCloudProcessing.state} in ('pending','processing')`,
+				or(
+					sql`${mcpCloudProcessing.state} in ('pending','processing')`,
+					exists(
+						tx
+							.select({ id: mcpEventDelivery.id })
+							.from(mcpEventDelivery)
+							.where(
+								and(
+									eq(mcpEventDelivery.unitId, mcpCloudProcessing.id),
+									sql`${mcpEventDelivery.status} not in ('delivered','retired')`,
+								),
+							),
+					),
+				),
 				notExists(
 					tx
 						.select({ id: mcpCloudAction.id })
@@ -40,22 +53,23 @@ export async function retireExpiredCloudUnits(tx: DbTransaction) {
 			.where(eq(mcpCloudProcessing.id, candidate.id))
 			.for("update", { skipLocked: true });
 
-		if (!unit || unit.messageId || !["pending", "processing"].includes(unit.state)) continue;
+		if (!unit || unit.messageId) continue;
 		const actions = await tx.select().from(mcpCloudAction).where(eq(mcpCloudAction.unitId, unit.id)).for("update");
 
 		if (actions.some((action) => action.state === "dispatched")) continue;
+		await tx
+			.update(mcpEventDelivery)
+			.set({ status: "retired", completedAt: new Date(), leaseToken: null, leaseExpiresAt: null })
+			.where(
+				and(eq(mcpEventDelivery.unitId, unit.id), sql`${mcpEventDelivery.status} not in ('delivered','retired')`),
+			);
 
-		for (const action of actions) {
-			if (action.state !== "prepared") continue;
-			await tx
-				.update(mcpCloudAction)
-				.set({
-					state: "abandoned",
-					revision: action.revision + 1,
-					outcome: toJsonb({ reason: "source_expired_before_dispatch" }),
-				})
-				.where(eq(mcpCloudAction.id, action.id));
+		if (["completed", "refused"].includes(unit.state)) {
+			retired++;
+			continue;
 		}
+
+		await abandonExpiredDrafts(tx, actions);
 
 		await tx
 			.update(mcpCloudProcessing)
@@ -78,4 +92,18 @@ export async function retireExpiredCloudUnits(tx: DbTransaction) {
 	}
 
 	return retired;
+}
+
+async function abandonExpiredDrafts(tx: DbTransaction, actions: (typeof mcpCloudAction.$inferSelect)[]) {
+	for (const action of actions) {
+		if (action.state !== "prepared") continue;
+		await tx
+			.update(mcpCloudAction)
+			.set({
+				state: "abandoned",
+				revision: action.revision + 1,
+				outcome: toJsonb({ reason: "source_expired_before_dispatch" }),
+			})
+			.where(eq(mcpCloudAction.id, action.id));
+	}
 }

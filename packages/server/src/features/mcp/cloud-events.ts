@@ -443,18 +443,13 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 
 				if (input.cursor) await replayCloudMessages(tx, id, requestedPosition);
 
-				const [oldest] = await tx
-					.select({ position: mcpCloudMessage.journalPosition })
-					.from(mcpCloudMessage)
-					.where(eq(mcpCloudMessage.bindingId, binding.id))
-					.orderBy(asc(mcpCloudMessage.journalPosition))
-					.limit(1);
+				const replay = await cloudReplayStatus(tx, id, binding.id, requestedPosition);
 
 				return {
 					id,
 					refreshBefore: expiresAt.toISOString(),
 					cursor: cursor(binding.id, policy.id, requestedPosition),
-					truncated: !!oldest && requestedPosition < oldest.position - 1,
+					...replay,
 				};
 			});
 		},
@@ -494,7 +489,7 @@ async function replayCloudMessages(tx: DbTransaction, id: string, requestedPosit
 			and(
 				eq(mcpEventDelivery.subscriptionId, id),
 				lte(mcpEventDelivery.journalPosition, requestedPosition),
-				sql`${mcpEventDelivery.status} <> 'delivered'`,
+				sql`${mcpEventDelivery.status} not in ('delivered','retired')`,
 			),
 		)
 		.limit(1);
@@ -510,7 +505,13 @@ async function replayCloudMessages(tx: DbTransaction, id: string, requestedPosit
 			leaseExpiresAt: null,
 			completedAt: null,
 		})
-		.where(and(eq(mcpEventDelivery.subscriptionId, id), gt(mcpEventDelivery.journalPosition, requestedPosition)));
+		.where(
+			and(
+				eq(mcpEventDelivery.subscriptionId, id),
+				gt(mcpEventDelivery.journalPosition, requestedPosition),
+				sql`${mcpEventDelivery.status} <> 'retired'`,
+			),
+		);
 	await tx.update(mcpEventSubscription).set({ pausedAt: null }).where(eq(mcpEventSubscription.id, id));
 }
 
@@ -644,4 +645,23 @@ async function queueCloudMessage(
 		.returning({ id: mcpEventDelivery.id });
 
 	return { enqueued: inserted.length, newUnit: !existing };
+}
+
+async function cloudReplayStatus(tx: DbTransaction, id: string, bindingId: string, requestedPosition: number) {
+	const [oldest] = await tx
+		.select({ position: mcpCloudMessage.journalPosition })
+		.from(mcpCloudMessage)
+		.where(eq(mcpCloudMessage.bindingId, bindingId))
+		.orderBy(asc(mcpCloudMessage.journalPosition))
+		.limit(1);
+
+	const [gap] = await tx
+		.select({ count: count() })
+		.from(mcpEventDelivery)
+		.where(and(eq(mcpEventDelivery.subscriptionId, id), eq(mcpEventDelivery.status, "retired")));
+
+	return {
+		truncated: (!!oldest && requestedPosition < oldest.position - 1) || (gap?.count ?? 0) > 0,
+		retired: { reason: "source_expired", count: gap?.count ?? 0 },
+	};
 }

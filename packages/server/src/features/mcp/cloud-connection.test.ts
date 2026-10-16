@@ -881,6 +881,66 @@ test("final webhook attempt crash recovery pauses cloud intake and preserves ord
 	expect(await cloud.backend.enqueue()).toBe(0);
 });
 
+test("replay resumes beyond safely expired failed heads and reports their retained gaps", async () => {
+	const e = await eventFixture(0);
+	await db.delete(s.mcpEventSubscription).where(eq(s.mcpEventSubscription.id, e.subscriptionId));
+	const delivered: string[] = [];
+
+	const transport = async (request: Request) => {
+		const body = await request.json();
+
+		if (body.type === "verification") return Response.json({ challenge: body.challenge });
+		delivered.push(request.headers.get("webhook-id")!);
+
+		return new Response(null, { status: 204 });
+	};
+
+	const events = createCloudMessageEvents({ encryptionKey: "e".repeat(32), transport });
+
+	const input = {
+		name: "yello.message.received" as const,
+		arguments: e.configured.event_arguments,
+		delivery: {
+			mode: "webhook" as const,
+			url: "https://callback.test/",
+			secret: `whsec_${Buffer.alloc(32, 7).toString("base64")}`,
+		},
+	};
+
+	const subscribed = await events.subscribe(fixture.principal, input, signal());
+	await events.backend.enqueue();
+	await db
+		.update(s.mcpEventSubscription)
+		.set({ pausedAt: new Date() })
+		.where(eq(s.mcpEventSubscription.id, subscribed.id));
+	await db
+		.update(s.mcpEventDelivery)
+		.set({ status: "failed" })
+		.where(eq(s.mcpEventDelivery.subscriptionId, subscribed.id));
+	await db
+		.update(s.mcpCloudMessage)
+		.set({ expiresAt: new Date(0) })
+		.where(eq(s.mcpCloudMessage.id, e.message.id));
+	await events.backend.prune!();
+	await db.update(s.mcpChatBinding).set({ journalPosition: 2 }).where(eq(s.mcpChatBinding.id, e.a.bindingId));
+	const replay = await events.subscribe(fixture.principal, { ...input, cursor: subscribed.cursor }, signal());
+	expect(replay).toMatchObject({ truncated: true, retired: { reason: "source_expired", count: 1 } });
+	await db.insert(s.mcpCloudMessage).values({
+		...e.message,
+		id: crypto.randomUUID(),
+		sourceIdentity: "fresh-after-expiry",
+		position: "1",
+		journalPosition: 2,
+		expiresAt: new Date(Date.now() + 3600_000),
+	});
+	expect(await events.backend.enqueue()).toBe(1);
+	const callbacks = createHostedEvents({ encryptionKey: "e".repeat(32), transport, messages: events.backend });
+	expect(await callbacks.deliverOne(signal())).toBe(true);
+	expect(delivered).toHaveLength(1);
+	const rows = await db.select().from(s.mcpEventDelivery).where(eq(s.mcpEventDelivery.subscriptionId, subscribed.id));
+	expect(rows.map((row) => row.status).sort()).toEqual(["delivered", "retired"]);
+});
+
 test("source expiry frees a full processing queue while preserving uncertain admitted sends", async () => {
 	const e = await eventFixture();
 	await db.insert(s.mcpCloudProcessing).values(

@@ -340,7 +340,7 @@ export const mcpEventDelivery = pgTable(
 		unitId: uuid().references(() => mcpCloudProcessing.id, { onDelete: "cascade" }),
 		journalPosition: integer(),
 		body: text().notNull(),
-		status: text().$type<"pending" | "delivered" | "failed">().default("pending").notNull(),
+		status: text().$type<"pending" | "delivered" | "failed" | "retired">().default("pending").notNull(),
 		attempts: integer().default(0).notNull(),
 		nextAttemptAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
 		completedAt: timestamp({ withTimezone: true }),

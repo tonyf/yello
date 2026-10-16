@@ -708,7 +708,7 @@ export function createHostedEvents(config: {
 												and(
 													eq(earlierDelivery.subscriptionId, mcpEventDelivery.subscriptionId),
 													lt(earlierDelivery.journalPosition, mcpEventDelivery.journalPosition),
-													sql`${earlierDelivery.status} <> 'delivered'`,
+													sql`${earlierDelivery.status} not in ('delivered','retired')`,
 												),
 											),
 									),

@@ -1125,13 +1125,13 @@ test("final webhook attempt crash recovery pauses cloud intake and preserves ord
 test.each([false, true])("replay resumes beyond safely expired failed heads with aged metadata=%s", async (aged) => {
 	const e = await eventFixture(0);
 	await db.delete(s.mcpEventSubscription).where(eq(s.mcpEventSubscription.id, e.subscriptionId));
-	const delivered: string[] = [];
+	const delivered: { id: string; cursor: string }[] = [];
 
 	const transport = async (request: Request) => {
 		const body = await request.json();
 
 		if (body.type === "verification") return Response.json({ challenge: body.challenge });
-		delivered.push(request.headers.get("webhook-id")!);
+		delivered.push({ id: request.headers.get("webhook-id")!, cursor: body.cursor });
 
 		return new Response(null, { status: 204 });
 	};
@@ -1189,6 +1189,12 @@ test.each([false, true])("replay resumes beyond safely expired failed heads with
 	expect(delivered).toHaveLength(1);
 	const rows = await db.select().from(s.mcpEventDelivery).where(eq(s.mcpEventDelivery.subscriptionId, subscribed.id));
 	expect(rows.map((row) => row.status).sort()).toEqual(aged ? ["delivered"] : ["delivered", "retired"]);
+	expect(
+		await events.subscribe(fixture.principal, { ...input, cursor: delivered[0]!.cursor }, signal()),
+	).toMatchObject({
+		truncated: false,
+		retired: { reason: "source_expired", count: 0, pruned_through: 1 },
+	});
 });
 
 test.each(["grant_revoked", "grant_expired", "connection_revoked", "runtime_revoked", "profile_deleted"])(

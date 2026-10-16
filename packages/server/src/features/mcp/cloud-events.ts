@@ -639,7 +639,13 @@ async function cloudReplayStatus(tx: DbTransaction, id: string, requestedPositio
 	const [gap] = await tx
 		.select({ count: count() })
 		.from(mcpEventDelivery)
-		.where(and(eq(mcpEventDelivery.subscriptionId, id), eq(mcpEventDelivery.status, "retired")));
+		.where(
+			and(
+				eq(mcpEventDelivery.subscriptionId, id),
+				eq(mcpEventDelivery.status, "retired"),
+				gt(mcpEventDelivery.journalPosition, requestedPosition),
+			),
+		);
 
 	return {
 		truncated: requestedPosition < prunedThrough || (gap?.count ?? 0) > 0,

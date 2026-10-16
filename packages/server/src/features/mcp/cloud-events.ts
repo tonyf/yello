@@ -127,7 +127,7 @@ export function createCloudMessageEvents(config: { encryptionKey: string; transp
 									.where(
 										and(
 											eq(mcpCloudAction.unitId, mcpCloudProcessing.id),
-											sql`(${mcpCloudAction.state} in ('prepared','dispatched') or greatest(${mcpCloudAction.createdAt}, ${mcpCloudAction.appendStartedAt}, ${mcpCloudAction.outcomeObservedAt}) > ${horizon})`,
+											sql`(${mcpCloudAction.state} in ('prepared','dispatched') or greatest(${mcpCloudAction.createdAt}, ${mcpCloudAction.appendStartedAt}, ${mcpCloudAction.outcomeObservedAt}) > ${horizon.toISOString()}::timestamptz)`,
 										),
 									),
 							),

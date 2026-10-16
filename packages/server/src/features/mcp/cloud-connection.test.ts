@@ -1278,6 +1278,110 @@ test("revoked oldest attachments retire and cannot starve healthy bindings", asy
 	},
 );
 
+test.each(["foreground", "event"])("occupied reserved positions prove a %s send wrote no message", async (mode) => {
+	const e = await eventFixture();
+	const content = "Did not append";
+	const claimed = await claimCloudProcessing(fixture.principal, e.unit.id, crypto.randomUUID());
+
+	if (!("claim_id" in claimed)) throw new Error("Missing claim");
+
+	const prepared =
+		mode === "foreground"
+			? await prepareCloudForegroundSend(
+					fixture.principal,
+					{ "openai/session": "a" },
+					{ chat_id: e.id, content },
+					signal(),
+				)
+			: await prepareCloudEventSend(
+					fixture.principal,
+					{
+						processing_id: e.unit.id,
+						claim_id: claimed.claim_id!,
+						fence: claimed.fence,
+						slot_id: e.configured.slots[0]!.id,
+						content,
+					},
+					signal(),
+				);
+
+	const direction = e.layout.directions.find((d) => d.agentId === e.a.auth.agent.id)!;
+	await db
+		.update(s.mcpCloudAction)
+		.set({
+			state: "dispatched",
+			attemptId: crypto.randomUUID(),
+			appendStartedAt: new Date(),
+			appendSource: toJsonb({ streamId: direction.streamId, generation: direction.generation, position: "0" }),
+		})
+		.where(eq(s.mcpCloudAction.id, prepared.action_id));
+	streams.set(direction.streamId, {
+		tail: "1",
+		records: [
+			{
+				position: "0",
+				timestamp: new Date().toISOString(),
+				record: {
+					type: "chat.message",
+					operationId: crypto.randomUUID(),
+					authorAgentId: e.a.auth.agent.id,
+					message: { content: "Another committed operation" },
+				},
+			},
+		],
+	});
+
+	const observed = await inspectCloudAction(
+		fixture.principal,
+		undefined,
+		{ mode: "action", action_id: prepared.action_id },
+		signal(),
+	);
+
+	expect(observed).toMatchObject({
+		state: "rejected_no_write",
+		reconciled: false,
+		outcome: { reason: "reserved_position_occupied", admission_closed: true },
+	});
+
+	if (!("revision" in observed)) throw new Error("Missing action");
+	const [retained] = await db.select().from(s.mcpCloudAction).where(eq(s.mcpCloudAction.id, prepared.action_id));
+	expect(retained!.state).toBe("dispatched");
+
+	if (mode === "foreground") {
+		const reconciled = await transitionCloudAction(
+			fixture.principal,
+			prepared.action_id,
+			observed.revision,
+			"reconcile",
+			signal(),
+		);
+
+		expect(reconciled).toMatchObject({ state: "rejected_no_write", reconciled: true });
+		expect(
+			await nextCloudForegroundAction(
+				fixture.principal,
+				prepared.action_id,
+				reconciled.revision,
+				crypto.randomUUID(),
+				{ chat_id: e.id, content: "Explicit successor" },
+				signal(),
+			),
+		).toMatchObject({ state: "prepared" });
+	} else {
+		const input = { processing_id: e.unit.id, claim_id: claimed.claim_id!, fence: claimed.fence };
+		await expect(
+			completeCloudProcessing(fixture.principal, { ...input, outcome: "completed" }, signal()),
+		).rejects.toMatchObject({ code: "cloud_processing_outcome_conflict" });
+		expect(
+			await completeCloudProcessing(fixture.principal, { ...input, outcome: "refused" }, signal()),
+		).toMatchObject({
+			state: "refused",
+			outcome: { actions: [{ action_id: prepared.action_id, state: "rejected_no_write" }] },
+		});
+	}
+});
+
 test("read-only recovery observes an exact lost append response and preserves one explicit successor", async () => {
 	const c = await conversation(),
 		content = "Recover synthetic append";

@@ -91,7 +91,7 @@ async function insertAction(
 }
 
 /** Source observation is read-only. Exact append evidence recovers a lost successful response. */
-async function observedReceipt(action: Action, agent: CloudAgentPrincipal, signal: AbortSignal) {
+async function observeCloudAction(action: Action, agent: CloudAgentPrincipal, signal: AbortSignal) {
 	if (action.state !== "dispatched" || !action.appendSource || !action.chatId) return null;
 	const store = await cloudStore(agent, action.chatId);
 	const direction = store.direction(agent.auth.agent.id);
@@ -114,20 +114,36 @@ async function observedReceipt(action: Action, agent: CloudAgentPrincipal, signa
 			entry.record.authorAgentId === action.profileId
 		)
 			return {
-				chat_id: action.chatId,
-				request_id: action.requestId,
-				stream_id: direction.streamId,
-				generation: direction.generation,
-				position: entry.position,
-				next_position: String(BigInt(entry.position) + 1n),
+				state: "committed" as const,
+				outcome: {
+					chat_id: action.chatId,
+					request_id: action.requestId,
+					stream_id: direction.streamId,
+					generation: direction.generation,
+					position: entry.position,
+					next_position: String(BigInt(entry.position) + 1n),
+				},
 			};
+
+		if (!entry.record || entry.position !== action.appendSource.position)
+			throw new CloudContextError("cloud_action_source_unrecoverable", 409);
+
+		// Every admitted attempt is constrained to this immutable generation and exact position.
+		// Another committed record fences any delayed attempt and proves this request did not append.
+		return {
+			state: "rejected_no_write" as const,
+			outcome: {
+				reason: "reserved_position_occupied",
+				admission_closed: true,
+			},
+		};
 	}
 
 	return null;
 }
 
 export async function cloudActionResult(action: Action, agent: CloudAgentPrincipal, signal: AbortSignal) {
-	const recovered = await observedReceipt(action, agent, signal);
+	const recovered = await observeCloudAction(action, agent, signal);
 
 	return {
 		action_id: action.id,
@@ -135,9 +151,9 @@ export async function cloudActionResult(action: Action, agent: CloudAgentPrincip
 		profile_id: action.profileId,
 		request_id: action.requestId,
 		revision: action.revision,
-		state: recovered ? "committed" : action.state,
+		state: recovered?.state ?? action.state,
 		reconciled: !!action.reconciledAt,
-		outcome: recovered ?? action.outcome,
+		outcome: recovered?.outcome ?? action.outcome,
 		preparatory_effects: action.preparatoryEffects,
 		successor_id: action.successorId,
 		chat_id: action.chatId,
@@ -245,7 +261,7 @@ export async function inspectCloudAction(
 }
 
 async function reconcileTerminal(tx: DbTransaction, action: Action, agent: CloudAgentPrincipal, signal: AbortSignal) {
-	const recovered = await observedReceipt(action, agent, signal);
+	const recovered = await observeCloudAction(action, agent, signal);
 
 	if (!recovered && !["committed", "rejected_no_write", "abandoned"].includes(action.state))
 		throw new CloudContextError("cloud_send_outcome_uncertain", 409);
@@ -253,8 +269,8 @@ async function reconcileTerminal(tx: DbTransaction, action: Action, agent: Cloud
 	const [updated] = await tx
 		.update(mcpCloudAction)
 		.set({
-			state: recovered ? "committed" : action.state,
-			outcome: toJsonb(recovered ?? action.outcome),
+			state: recovered?.state ?? action.state,
+			outcome: toJsonb(recovered?.outcome ?? action.outcome),
 			outcomeObservedAt: recovered ? (action.outcomeObservedAt ?? new Date()) : action.outcomeObservedAt,
 			reconciledAt: action.reconciledAt ?? new Date(),
 			revision: action.revision + 1,
@@ -553,12 +569,12 @@ async function settleProcessingActions(
 	const outcomes: { action_id: string; state: string }[] = [];
 
 	for (const action of actions) {
-		const observed = await observedReceipt(action, agent, signal);
+		const observed = await observeCloudAction(action, agent, signal);
 
 		if (action.state === "dispatched" && !observed) throw new CloudContextError("cloud_send_outcome_uncertain", 409);
 		outcomes.push({
 			action_id: action.id,
-			state: observed ? "committed" : action.state === "prepared" ? "abandoned" : action.state,
+			state: observed?.state ?? (action.state === "prepared" ? "abandoned" : action.state),
 		});
 
 		if (action.state === "prepared")
@@ -575,8 +591,8 @@ async function settleProcessingActions(
 			await tx
 				.update(mcpCloudAction)
 				.set({
-					state: "committed",
-					outcome: toJsonb(observed),
+					state: observed.state,
+					outcome: toJsonb(observed.outcome),
 					outcomeObservedAt: new Date(),
 					revision: action.revision + 1,
 				})

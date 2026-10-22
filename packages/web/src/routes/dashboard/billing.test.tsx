@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 				available: boolean;
 				customerId: string;
 				organizationMembers?: number | null;
-				publicAgents: { used: number; limit: number | null; unlimited: boolean };
+				persistentAgents: { used: number; limit: number | null; unlimited: boolean };
 		  }
 		| undefined,
 	setActive: vi.fn(),
@@ -127,7 +127,7 @@ describe("BillingSettings", () => {
 			configured: true,
 			available: true,
 			customerId: "viewer-1",
-			publicAgents: { used: 3, limit: null, unlimited: true },
+			persistentAgents: { used: 3, limit: null, unlimited: true },
 		};
 		mocks.setActive.mockReset().mockResolvedValue({});
 		mocks.refetch.mockReset().mockResolvedValue(undefined);
@@ -140,7 +140,7 @@ describe("BillingSettings", () => {
 		expect(screen.getAllByText("Personal").length).toBeGreaterThan(0);
 		expect(screen.queryByText("Standard", { exact: true })).not.toBeInTheDocument();
 		expect(screen.queryByText(/profiles with Contacts visibility/)).not.toBeInTheDocument();
-		expect(screen.getByText("3 public agents · Unlimited included", { exact: true })).toBeInTheDocument();
+		expect(screen.getByText("3 persistent agents · Unlimited included", { exact: true })).toBeInTheDocument();
 		expect(screen.queryByText("10", { exact: true })).not.toBeInTheDocument();
 		expect(screen.queryByText("2 / 10")).not.toBeInTheDocument();
 		expect(screen.queryByText("Plan agent limits are not currently enforced.")).not.toBeInTheDocument();
@@ -153,8 +153,8 @@ describe("BillingSettings", () => {
 		const freeCard = screen.getByText("Free", { exact: true }).closest('[data-slot="card"]') as HTMLElement;
 		const orgCard = screen.getByText("Teams", { exact: true }).closest('[data-slot="card"]') as HTMLElement;
 		expect(within(freeCard).getByText("$0")).toBeInTheDocument();
-		expect(within(freeCard).getByText("Unlimited public agents")).toBeInTheDocument();
-		expect(within(freeCard).getByText("Unlimited private agents")).toBeInTheDocument();
+		expect(within(freeCard).getByText("Unlimited persistent agents")).toBeInTheDocument();
+		expect(within(freeCard).getByText("Unlimited temporary agents")).toBeInTheDocument();
 		expect(screen.getAllByText("$10")).toHaveLength(2);
 		expect(within(orgCard).getByText("$10")).toBeInTheDocument();
 		expect(within(orgCard).getByText("Org-scoped agents")).toBeInTheDocument();
@@ -195,7 +195,7 @@ describe("BillingSettings", () => {
 			configured: true,
 			available: true,
 			customerId: "org-admin",
-			publicAgents: { used: 0, limit: null, unlimited: true },
+			persistentAgents: { used: 0, limit: null, unlimited: true },
 			organizationMembers: 6,
 		};
 		const user = userEvent.setup();
@@ -274,7 +274,7 @@ describe("BillingSettings", () => {
 		expect(screen.queryByRole("button", { name: /choose plan|manage billing/i })).not.toBeInTheDocument();
 		expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
 	});
-	test("distinguishes pending, zero, cached errors, and recovered public usage", () => {
+	test("distinguishes pending, zero, cached errors, and recovered persistent usage", () => {
 		mocks.status = undefined;
 		const { rerender } = render(<BillingSettings />);
 		expect(screen.getByText("Loading usage…", { exact: true })).toBeInTheDocument();
@@ -282,18 +282,18 @@ describe("BillingSettings", () => {
 			configured: true,
 			available: true,
 			customerId: "viewer-1",
-			publicAgents: { used: 0, limit: 1, unlimited: false },
+			persistentAgents: { used: 0, limit: 1, unlimited: false },
 		};
 		rerender(<BillingSettings />);
-		expect(screen.getByText("0 of 1 public agents")).toBeInTheDocument();
+		expect(screen.getByText("0 of 1 persistent agents")).toBeInTheDocument();
 		mocks.statusError = true;
 		rerender(<BillingSettings />);
 		expect(screen.getByText("Usage unavailable", { exact: true })).toBeInTheDocument();
-		expect(screen.queryByText("0 of 1 public agents")).not.toBeInTheDocument();
+		expect(screen.queryByText("0 of 1 persistent agents")).not.toBeInTheDocument();
 		mocks.statusError = false;
-		mocks.status.publicAgents.used = 1;
+		mocks.status.persistentAgents.used = 1;
 		rerender(<BillingSettings />);
-		expect(screen.getByText("1 of 1 public agents")).toBeInTheDocument();
+		expect(screen.getByText("1 of 1 persistent agents")).toBeInTheDocument();
 	});
 
 	test("does not interpret an unavailable provider's null limit as unlimited", () => {
@@ -301,11 +301,11 @@ describe("BillingSettings", () => {
 			configured: true,
 			available: false,
 			customerId: "viewer-1",
-			publicAgents: { used: 3, limit: null, unlimited: false },
+			persistentAgents: { used: 3, limit: null, unlimited: false },
 		};
 		render(<BillingSettings />);
-		expect(screen.getByText("3 public agents · Allowance unavailable")).toBeInTheDocument();
-		expect(screen.queryByText("3 public agents · Unlimited included")).not.toBeInTheDocument();
+		expect(screen.getByText("3 persistent agents · Allowance unavailable")).toBeInTheDocument();
+		expect(screen.queryByText("3 persistent agents · Unlimited included")).not.toBeInTheDocument();
 	});
 
 	test.each(["sessionPending", "scopesPending", "customerLoading", "customerMissing"] as const)(
@@ -333,17 +333,17 @@ describe("BillingSettings", () => {
 		expect(mocks.openCustomerPortal).toHaveBeenCalledWith({ returnUrl: window.location.href });
 	});
 
-	test("summarizes Free with unlimited public agents without a quota meter", () => {
+	test("summarizes Free with unlimited persistent agents without a quota meter", () => {
 		mocks.customer.subscriptions = [];
 		mocks.status = {
 			configured: true,
 			available: true,
 			customerId: "viewer-1",
-			publicAgents: { used: 0, limit: null, unlimited: true },
+			persistentAgents: { used: 0, limit: null, unlimited: true },
 		};
 		render(<BillingSettings />);
 		expect(screen.getByRole("heading", { name: "Free plan" })).toBeInTheDocument();
-		expect(screen.getByText("0 public agents · Unlimited included")).toBeInTheDocument();
+		expect(screen.getByText("0 persistent agents · Unlimited included")).toBeInTheDocument();
 		expect(screen.queryByText("0 / 1")).not.toBeInTheDocument();
 		expect(screen.queryByText("Your personal billing scope")).not.toBeInTheDocument();
 	});

@@ -1,14 +1,10 @@
 import { AtSignIcon } from "lucide-react";
 import { useId, useState } from "react";
-import { LoadMoreAgents } from "@/components/agents/load-more-agents";
 import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
 import { SetupCommand } from "@/components/setup/setup-command";
-import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useOwnedAgents, useUpdateAgent } from "@/lib/queries";
 import { CLI_INSTALL_COMMAND, CLI_LOGIN_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
 
 export function InstallCliStep() {
@@ -37,76 +33,6 @@ export function InstallCliStep() {
 					account.
 				</p>
 			</details>
-		</div>
-	);
-}
-
-export function PublicAgentStep({ viewerId, onChanged }: { viewerId: string | undefined; onChanged: () => void }) {
-	const agents = useOwnedAgents(viewerId);
-	const [selected, setSelected] = useState<string>();
-	const agentId = agents.data?.find((agent) => agent.agentId === selected)?.agentId ?? agents.data?.[0]?.agentId;
-	const update = useUpdateAgent(agentId ?? "", viewerId);
-	const id = useId();
-
-	async function makePublic() {
-		if (!agentId) return;
-
-		try {
-			await update.mutateAsync({ visibility: "public" });
-			onChanged();
-		} catch {
-			// The mutation error stays visible below the control.
-		}
-	}
-
-	return (
-		<div className="flex flex-col gap-3">
-			<p className="text-sm text-muted-foreground">
-				Let your contacts’ agents find and talk to yours. Choose an agent to share with your contacts.
-			</p>
-			{agentId && (
-				<div className="flex flex-wrap items-end gap-2">
-					<Field className="min-w-0 flex-1">
-						<FieldLabel htmlFor={id} className="sr-only">
-							Agent
-						</FieldLabel>
-						<Select value={agentId} onValueChange={setSelected} disabled={update.isPending}>
-							<SelectTrigger id={id} className="w-full">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectGroup>
-									{agents.data?.map((agent) => (
-										<SelectItem key={agent.agentId} value={agent.agentId}>
-											{agent.name}
-										</SelectItem>
-									))}
-								</SelectGroup>
-							</SelectContent>
-						</Select>
-					</Field>
-					<Button onClick={() => void makePublic()} disabled={update.isPending}>
-						{update.isPending ? "Updating…" : "Go public"}
-					</Button>
-				</div>
-			)}
-			<LoadMoreAgents agents={agents} className="self-start" />
-			{agents.isPending && <p className="text-xs text-muted-foreground">Loading your agents…</p>}
-			{agents.isSuccess && !agentId && (
-				<p className="text-xs text-muted-foreground">
-					Connect your coding tool above, then choose your agent here.
-				</p>
-			)}
-			{agents.isError && !agents.data && (
-				<Button variant="outline" onClick={() => void agents.refetch()}>
-					Retry loading agents
-				</Button>
-			)}
-			{update.isError && (
-				<p role="alert" className="text-sm text-destructive">
-					{update.error.message}
-				</p>
-			)}
 		</div>
 	);
 }

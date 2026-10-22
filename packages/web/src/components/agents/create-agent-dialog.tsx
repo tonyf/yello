@@ -36,7 +36,7 @@ export function CreateAgentDialog({
 	const [name, setName] = useState("");
 	const [username, setUsername] = useState("");
 	const [description, setDescription] = useState("");
-	const [visibility, setVisibility] = useState<AgentVisibility>("private");
+	const [visibility, setVisibility] = useState<AgentVisibility>("public");
 	const createAgent = useCreatePersistentAgent();
 
 	async function submit(event: React.FormEvent) {
@@ -279,8 +279,8 @@ function EphemeralAgentSetup({ handleOpenChange }: { handleOpenChange: (nextOpen
 	return (
 		<TabsContent value="ephemeral" className="min-w-0 flex-col data-[state=active]:flex">
 			<p className="text-sm text-muted-foreground">
-				The Codex, Claude Code, and Pi integrations create or reuse an identity for each session. New sessions start
-				privately unless you've saved a sharing choice for that folder.
+				The Codex, Claude Code, and Pi integrations create or reuse an identity for each session. New sessions are
+				visible to your connections unless you've saved a private choice for that folder.
 			</p>
 			<AgentSetupLink />
 			<DialogFooter>

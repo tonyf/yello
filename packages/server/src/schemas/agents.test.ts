@@ -16,9 +16,9 @@ import {
 import { OwnedAgent, PublicAgentProfile } from "./profiles";
 
 describe("owned agent schemas", () => {
-	test("bootstrap defaults to private and accepts sharing without permitting a kind change", () => {
+	test("bootstrap defaults to public and accepts sharing without permitting a kind change", () => {
 		const agentId = crypto.randomUUID();
-		expect(EphemeralAgentBootstrapBody.parse({ agentId })).toEqual({ agentId, visibility: "private" });
+		expect(EphemeralAgentBootstrapBody.parse({ agentId })).toEqual({ agentId, visibility: "public" });
 		expect(EphemeralAgentBootstrapBody.parse({ agentId, visibility: "public", organizationId: null })).toEqual({
 			agentId,
 			visibility: "public",
@@ -91,7 +91,7 @@ describe("persistent agent schemas", () => {
 		).toEqual({
 			name: "Researcher",
 			username: "research-agent",
-			visibility: "private",
+			visibility: "public",
 		});
 	});
 
@@ -178,7 +178,7 @@ describe("persistent agent schemas", () => {
 			agentId,
 			userCode: "ABCD-1234",
 			username: "session-agent",
-			isPublic: false,
+			isPublic: true,
 		});
 	});
 

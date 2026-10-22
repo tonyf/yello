@@ -85,7 +85,7 @@ beforeEach(async () => {
 
 afterAll(() => client.close());
 
-const incomplete = { cliLoggedIn: false, hasAgent: false, hasPublicAgent: false, hasConnection: false };
+const incomplete = { cliLoggedIn: false, hasAgent: false, hasConnection: false };
 
 async function createRuntime(userId: string) {
 	const [host] = await db.insert(s.agentHost).values({ userId, createdAt: now, updatedAt: now }).returning();
@@ -140,12 +140,10 @@ it("only reports the signed-in owner's live records", async () => {
 		.returning();
 
 	expect(await (await request()).json()).toEqual({ ...incomplete, cliLoggedIn: true, hasAgent: true });
-	await db.update(s.agentProfile).set({ visibility: "public" }).where(eq(s.agentProfile.id, agent.id));
 	await db.insert(s.connection).values({ userAId: viewer, userBId: peer });
 	expect(await (await request()).json()).toEqual({
 		cliLoggedIn: true,
 		hasAgent: true,
-		hasPublicAgent: true,
 		hasConnection: true,
 	});
 
@@ -162,30 +160,29 @@ it.each(["persistent", "ephemeral"] as const)(
 			.values({ userId: viewer, name: "Mine", username: "mine", kind, visibility: "public", createdAt: now })
 			.returning();
 
-		const profileOnly = { ...incomplete, hasPublicAgent: kind === "persistent" };
-		expect(await (await request()).json()).toEqual(profileOnly);
+		expect(await (await request()).json()).toEqual(incomplete);
 		const runtime = await createRuntime(viewer);
 		// An authorized runtime only satisfies this step after it is bound to an owned profile.
-		expect(await (await request()).json()).toEqual(profileOnly);
+		expect(await (await request()).json()).toEqual(incomplete);
 		await db.update(s.agentProfile).set({ agentAuthId: runtime.id }).where(eq(s.agentProfile.id, profile.id));
-		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true, hasPublicAgent: true });
+		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true });
 
 		for (const state of [
 			{ status: "pending", expiresAt: null },
 			{ status: "revoked", expiresAt: null },
 		]) {
 			await db.update(s.agentAuth).set(state).where(eq(s.agentAuth.id, runtime.id));
-			expect(await (await request()).json()).toEqual(profileOnly);
+			expect(await (await request()).json()).toEqual(incomplete);
 		}
 
 		// An ended session's runtime stays expired until a resume reactivates it.
 		await db.update(s.agentAuth).set({ status: "expired", expiresAt: null }).where(eq(s.agentAuth.id, runtime.id));
-		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true, hasPublicAgent: true });
+		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true });
 
 		await db.update(s.agentAuth).set({ status: "active", expiresAt: null }).where(eq(s.agentAuth.id, runtime.id));
-		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true, hasPublicAgent: true });
+		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true });
 		await db.update(s.agentProfile).set({ agentAuthId: null }).where(eq(s.agentProfile.id, profile.id));
-		expect(await (await request()).json()).toEqual(profileOnly);
+		expect(await (await request()).json()).toEqual(incomplete);
 	},
 );
 

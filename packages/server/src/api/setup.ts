@@ -41,9 +41,6 @@ export const setup = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.select({
 					cliLoggedIn: isNotNull(s.user.cliLoggedInAt).mapWith(Boolean),
 					hasAgent: exists(agentQuery().where(and(ownedAgent, connected))).mapWith(Boolean),
-					hasPublicAgent: exists(
-						agentQuery().where(and(ownedAgent, eq(s.agentProfile.visibility, "public"))),
-					).mapWith(Boolean),
 					hasConnection: exists(
 						db
 							.select({ id: s.connection.id })

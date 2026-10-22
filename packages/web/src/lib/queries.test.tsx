@@ -73,7 +73,7 @@ describe("current API queries", () => {
 			configured: true,
 			available: true,
 			customerId: "viewer-1",
-			publicAgents: { used: 1, limit: 1, unlimited: false },
+			persistentAgents: { used: 1, limit: 1, unlimited: false },
 		};
 
 		fetchMock.mockResolvedValue(jsonResponse(body));
@@ -85,7 +85,7 @@ describe("current API queries", () => {
 
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/billing/status");
-		expect(result.current.data?.publicAgents.used).toBe(1);
+		expect(result.current.data?.persistentAgents.used).toBe(1);
 		rerender({ organizationId: "org-1" });
 		await waitFor(() => expect(result.current.isError).toBe(true));
 		expect(result.current.data).toBeUndefined();

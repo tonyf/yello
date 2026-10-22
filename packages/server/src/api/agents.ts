@@ -29,10 +29,10 @@ import {
 	requireOwnerHuman,
 } from "@server/features/auth";
 import {
-	PublicAgentQuotaError,
+	AgentQuotaError,
 	requireAgentScopeMembership,
-	requirePublicAgentCapacity,
-	syncPublicAgentUsage,
+	requirePersistentAgentCapacity,
+	syncPersistentAgentUsage,
 } from "@server/features/billing";
 import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
@@ -84,7 +84,7 @@ const ownedAgentFields = () => ({
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.onError((error, c) => {
-		if (error instanceof PublicAgentQuotaError || error instanceof OwnedAgentError)
+		if (error instanceof AgentQuotaError || error instanceof OwnedAgentError)
 			return c.json({ error: error.code, message: error.message }, error.status);
 		throw error;
 	})
@@ -190,10 +190,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			try {
 				const created = await db.transaction(async (tx) => {
-					await requireAgentScopeMembership(tx, { userId: user.id, organizationId });
-
-					if (body.visibility === "public")
-						await requirePublicAgentCapacity(tx, { userId: user.id, organizationId });
+					// The plan's agent limit counts persistent agents, whatever their visibility.
+					await requirePersistentAgentCapacity(tx, { userId: user.id, organizationId });
 
 					const [profile] = await tx
 						.insert(schema.agentProfile)
@@ -218,7 +216,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (!created) throw new Error("Unable to create persistent agent");
 				captureServerUsage({ event: "agent_profile_created", kind: "persistent" }, serverUsageIdentity(c));
 
-				if (created.visibility === "public") void syncPublicAgentUsage(created);
+				void syncPersistentAgentUsage(created);
 
 				return c.json(created, 201);
 			} catch (error) {
@@ -329,9 +327,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			try {
 				const [created] = await db.transaction(async (tx) => {
+					// Temporary session agents don't count toward the plan's agent limit.
 					await requireAgentScopeMembership(tx, { userId: user.id, organizationId });
-
-					if (visibility === "public") await requirePublicAgentCapacity(tx, { userId: user.id, organizationId });
 
 					const profile = await tx
 						.insert(schema.agentProfile)
@@ -361,8 +358,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (!created) throw new Error("Unable to create ephemeral agent");
 				captureServerUsage({ event: "agent_profile_created", kind: "ephemeral" }, serverUsageIdentity(c));
 				captureServerUsage({ event: "agent_runtime_bound", kind: "ephemeral" }, serverUsageIdentity(c));
-
-				if (created.visibility === "public") void syncPublicAgentUsage(created);
 
 				return c.json(created, 201);
 			} catch (error) {
@@ -784,7 +779,7 @@ export default app;
 async function recoverEphemeralCreation(cause: unknown, agentId: string, userId: string) {
 	const duplicate = isUniqueViolation(cause);
 
-	if (!duplicate && !(cause instanceof PublicAgentQuotaError)) throw cause;
+	if (!duplicate && !(cause instanceof AgentQuotaError)) throw cause;
 
 	// A concurrent retry may have committed this runtime while our
 	// transaction waited on its unique constraint or public-agent quota lock.

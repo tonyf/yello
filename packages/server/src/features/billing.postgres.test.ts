@@ -51,7 +51,7 @@ const enabled = Boolean(testUrl?.match(/\/yello_agent_bind_test(?:\?|$)/));
 if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled)
 	throw new Error("Use a dedicated yello_agent_bind_test database");
 
-describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes", () => {
+describe.skipIf(!enabled)("persistent agent quota with PostgreSQL and real routes", () => {
 	let db: (typeof import("@server/db"))["db"];
 	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
@@ -77,8 +77,8 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 	});
 	beforeEach(async () => {
 		// Drain previous best-effort syncs before resetting fixtures.
-		await billing.syncPublicAgentUsage(scope);
-		await billing.syncPublicAgentUsage({ userId: owner, organizationId: org });
+		await billing.syncPersistentAgentUsage(scope);
+		await billing.syncPersistentAgentUsage({ userId: owner, organizationId: org });
 		provider.check.mockReset().mockImplementation(async ({ customerId }) => ({
 			customerId,
 			allowed: true,
@@ -106,8 +106,8 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 			.values({ id: host, userId: owner, status: "active", createdAt: now, updatedAt: now });
 	});
 	afterAll(async () => {
-		await billing.syncPublicAgentUsage(scope);
-		await billing.syncPublicAgentUsage({ userId: owner, organizationId: org });
+		await billing.syncPersistentAgentUsage(scope);
+		await billing.syncPersistentAgentUsage({ userId: owner, organizationId: org });
 		await db.delete(schema.user);
 		await db.delete(schema.organization);
 		await dbPool.close();
@@ -214,19 +214,17 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 			(await request("/agents", "POST", { name: "Second", username: "second", visibility: "public" })).status,
 		).toBe(403);
 	});
-	it("serializes concurrent create and publication of different profiles into one free slot", async () => {
-		const p = await profile();
-
+	it("serializes concurrent persistent creation into one free slot", async () => {
 		const results = await Promise.all([
-			request("/agents", "POST", { name: "New", username: "new", visibility: "public" }),
-			request(`/agents/${p.id}`, "PATCH", { visibility: "public" }),
+			request("/agents", "POST", { name: "New", username: "new" }),
+			request("/agents", "POST", { name: "Other", username: "other" }),
 		]);
 
 		expect(results.filter((r) => r.ok)).toHaveLength(1);
 		expect(results.filter((r) => r.status === 403)).toHaveLength(1);
-		expect(await billing.countPublicAgents(scope)).toBe(1);
+		expect(await billing.countPersistentAgents(scope)).toBe(1);
 	});
-	it("allows unlimited public profiles", async () => {
+	it("allows unlimited persistent agents", async () => {
 		provider.check.mockResolvedValue({
 			customerId: owner,
 			allowed: true,
@@ -241,33 +239,31 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 
 		expect(result.map((r) => r.status)).toEqual([201, 201, 201]);
 	});
-	it("allows private creation and over-limit metadata/kind edits without quota checks", async () => {
-		const r = await runtime();
-		const p = await profile({ visibility: "public", agentAuthId: r.id });
+	it("changes visibility and metadata over the limit without quota checks", async () => {
+		const p = await profile({ visibility: "private" });
 		await profile({ visibility: "public" });
 		provider.check.mockRejectedValue(new Error("outage"));
-		expect((await request("/agents", "POST", { name: "Private", username: "private" })).status).toBe(201);
-		expect(
-			(await request(`/agents/${p.id}`, "PATCH", { name: "Renamed", kind: "ephemeral", visibility: "public" }))
-				.status,
-		).toBe(200);
+		expect((await request(`/agents/${p.id}`, "PATCH", { name: "Renamed", visibility: "public" })).status).toBe(200);
+		expect((await request(`/agents/${p.id}`, "PATCH", { visibility: "private" })).status).toBe(200);
 		expect(provider.check).not.toHaveBeenCalled();
 	});
-	it("fails closed for outages and denied entitlements but allows deletion and unpublication", async () => {
-		const p = await profile({ visibility: "public" });
-		const q = await profile();
+	it("fails closed for outages and denied entitlements on persistent admission but allows deletion", async () => {
+		const p = await profile();
+		const r = await runtime();
+		const q = await profile({ kind: "ephemeral", agentAuthId: r.id });
+		await management.deleteOwnedAgent(p.id, owner);
 		provider.check.mockRejectedValue(new Error("outage"));
-		expect((await request(`/agents/${q.id}`, "PATCH", { visibility: "public" })).status).toBe(503);
-		expect((await request(`/agents/${p.id}`, "PATCH", { visibility: "private" })).status).toBe(200);
+		expect((await request("/agents", "POST", { name: "Private", username: "private-outage" })).status).toBe(503);
+		expect((await request(`/agents/${q.id}`, "PATCH", { kind: "persistent" })).status).toBe(503);
 		provider.check.mockResolvedValue({
 			customerId: owner,
 			allowed: false,
 			balance: { featureId: "agents", unlimited: true, granted: 100 },
 		});
-		expect((await request(`/agents/${q.id}`, "PATCH", { visibility: "public" })).status).toBe(403);
-		expect((await request(`/agents/${p.id}`, "DELETE")).status).toBe(200);
+		expect((await request(`/agents/${q.id}`, "PATCH", { kind: "persistent" })).status).toBe(403);
+		expect((await request(`/agents/${q.id}`, "DELETE")).status).toBe(200);
 	});
-	it("counts persistent identities without runtimes and only live ephemeral public profiles", async () => {
+	it("counts persistent agents of any visibility and no temporary agents", async () => {
 		await profile({ visibility: "public" });
 		await profile();
 		await profile({ visibility: "organization", organizationId: org });
@@ -276,9 +272,9 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 			await profile({ visibility: "public", kind: "ephemeral", agentAuthId: r.id });
 		await profile({ visibility: "public", kind: "ephemeral" });
 		await profile({ visibility: "public", userId: other });
-		expect(await billing.countPublicAgents(scope)).toBe(2);
+		expect(await billing.countPersistentAgents(scope)).toBe(2);
 	});
-	it("charges destination scope on public moves and releases the source", async () => {
+	it("charges destination scope on persistent moves and releases the source", async () => {
 		const p = await profile({ visibility: "public", organizationId: org });
 		const q = await profile({ visibility: "public" });
 		await expect(management.updateOwnedAgent(p.id, owner, { organizationId: null })).rejects.toMatchObject({
@@ -286,23 +282,18 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		});
 		await management.deleteOwnedAgent(q.id, owner);
 		await management.updateOwnedAgent(p.id, owner, { organizationId: null });
-		expect(await billing.countPublicAgents(scope)).toBe(1);
-		expect(await billing.countPublicAgents({ userId: owner, organizationId: org })).toBe(0);
+		expect(await billing.countPersistentAgents(scope)).toBe(1);
+		expect(await billing.countPersistentAgents({ userId: owner, organizationId: org })).toBe(0);
 	});
 
-	it("uses the same quota for runtime publication and does not charge repeated publication", async () => {
+	it("publishes a runtime at the agent limit without consulting the provider", async () => {
 		const r = await runtime();
-		const p = await profile({ agentAuthId: r.id });
-		const existing = await profile({ visibility: "public" });
-		expect((await request("/agents/self/publication", "PUT", undefined, null, r.id)).status).toBe(403);
-		await management.deleteOwnedAgent(existing.id, owner);
-		expect((await request("/agents/self/publication", "PUT", undefined, null, r.id)).status).toBe(200);
+		await profile({ agentAuthId: r.id });
 		provider.check.mockClear();
 		expect((await request("/agents/self/publication", "PUT", undefined, null, r.id)).status).toBe(200);
-		expect(provider.check).not.toHaveBeenCalled();
 		expect((await request("/agents/self/publication", "DELETE", undefined, null, r.id)).status).toBe(200);
-		expect(await billing.countPublicAgents(scope)).toBe(0);
-		expect(p.id).toBeTruthy();
+		expect(provider.check).not.toHaveBeenCalled();
+		expect(await billing.countPersistentAgents(scope)).toBe(1);
 	});
 	it("reports the database count during outage and revalidates active organization membership", async () => {
 		await profile({ visibility: "public" });
@@ -314,7 +305,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 			available: false,
 			customerId: owner,
 			organizationMembers: null,
-			publicAgents: { used: 1, limit: null, unlimited: false },
+			persistentAgents: { used: 1, limit: null, unlimited: false },
 		});
 		expect(await (await request("/billing/status", "GET", undefined, org)).json()).toMatchObject({
 			organizationMembers: 1,
@@ -333,10 +324,10 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 	});
 	it("recounts while holding the sync lock and tolerates provider failures", async () => {
 		await profile({ visibility: "public" });
-		await billing.syncPublicAgentUsage(scope);
+		await billing.syncPersistentAgentUsage(scope);
 		expect(provider.update).toHaveBeenLastCalledWith({ customerId: owner, featureId: "agents", usage: 1 });
 		provider.update.mockRejectedValue(new Error("sync outage"));
-		await expect(billing.syncPublicAgentUsage(scope)).resolves.toBeUndefined();
+		await expect(billing.syncPersistentAgentUsage(scope)).resolves.toBeUndefined();
 	});
 
 	async function approvedDevice() {
@@ -358,38 +349,29 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		return { agentId: r.id, userCode, username: `device-${++sequence}` };
 	}
 
-	it("allows a private retry of an approved device after public quota denial", async () => {
-		await profile({ visibility: "public" });
+	it("approves a public temporary agent at the agent limit", async () => {
+		await profile();
 		const device = await approvedDevice();
-		expect((await request("/agents/ephemeral", "POST", { ...device, isPublic: true })).status).toBe(403);
 		provider.check.mockClear();
-		const privateResponse = await request("/agents/ephemeral", "POST", device);
-		expect(privateResponse.status).toBe(201);
-		expect((await privateResponse.json()).visibility).toBe("private");
+		const response = await request("/agents/ephemeral", "POST", device);
+		expect(response.status).toBe(201);
+		expect((await response.json()).visibility).toBe("public");
 		expect((await request("/agents/ephemeral", "POST", device)).status).toBe(200);
 		expect(provider.check).not.toHaveBeenCalled();
 	});
-
-	it("serializes two runtime publications and charges one slot for an ephemeral approval retry", async () => {
+	it("serializes two conversions to persistent into one free slot", async () => {
 		const a = await runtime();
 		const b = await runtime();
-		await profile({ agentAuthId: a.id });
-		await profile({ agentAuthId: b.id });
+		const p = await profile({ kind: "ephemeral", agentAuthId: a.id });
+		const q = await profile({ kind: "ephemeral", agentAuthId: b.id });
 
 		const responses = await Promise.all(
-			[a, b].map(async (r) => request("/agents/self/publication", "PUT", undefined, null, r.id)),
+			[p, q].map(async (agent) => request(`/agents/${agent.id}`, "PATCH", { kind: "persistent" })),
 		);
 
 		expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
-		expect(await billing.countPublicAgents(scope)).toBe(1);
-		await db.delete(schema.agentProfile);
-		const device = await approvedDevice();
-		expect((await request("/agents/ephemeral", "POST", { ...device, isPublic: true })).status).toBe(201);
-		provider.check.mockClear();
-		expect((await request("/agents/ephemeral", "POST", { ...device, isPublic: true })).status).toBe(200);
-		expect(provider.check).not.toHaveBeenCalled();
+		expect(await billing.countPersistentAgents(scope)).toBe(1);
 	});
-
 	it("rechecks revocation that wins the runtime lock after the SDK lookup", async () => {
 		const device = await approvedDevice();
 		let release = () => {};
@@ -470,7 +452,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		expect(
 			(await request("/agents", "POST", { name: "Denied", username: "denied", visibility: "public" })).status,
 		).toBe(403);
-		expect(await billing.countPublicAgents(scope)).toBe(0);
+		expect(await billing.countPersistentAgents(scope)).toBe(0);
 	});
 
 	it("reports repaired status in one read and keeps organization creation on the personal customer", async () => {
@@ -489,7 +471,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 						balance: { featureId: "agents", granted: 1, remaining: 1 - remoteUsage, unlimited: false },
 					},
 		);
-		expect((await (await request("/billing/status")).json()).publicAgents).toEqual({
+		expect((await (await request("/billing/status")).json()).persistentAgents).toEqual({
 			used: 0,
 			limit: 1,
 			unlimited: false,
@@ -507,7 +489,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		);
 	});
 
-	it("rejects missing production configuration and malformed provider identity while allowing private creation", async () => {
+	it("rejects missing production configuration and malformed provider identity while allowing temporary agents", async () => {
 		vi.stubEnv("NODE_ENV", "production");
 		vi.stubEnv("AUTUMN_SECRET_KEY", "");
 
@@ -515,7 +497,8 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 			expect(
 				(await request("/agents", "POST", { name: "Prod", username: "prod-public", visibility: "public" })).status,
 			).toBe(503);
-			expect((await request("/agents", "POST", { name: "Private", username: "prod-private" })).status).toBe(201);
+			expect((await request("/agents", "POST", { name: "Private", username: "prod-private" })).status).toBe(503);
+			expect((await request("/agents/ephemeral", "POST", await approvedDevice())).status).toBe(201);
 			expect(await (await request("/billing/status")).json()).toMatchObject({ configured: false, available: false });
 			vi.stubEnv("AUTUMN_SECRET_KEY", "test-key-never-sent");
 			provider.getOrCreate.mockResolvedValue({ id: "wrong-customer" });

@@ -2,11 +2,7 @@ import { AGENT_AUTH_ERROR_CODES } from "@better-auth/agent-auth";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { auth } from "@server/features/auth/auth";
-import {
-	requireAgentScopeMembership,
-	requirePublicAgentCapacity,
-	syncPublicAgentUsage,
-} from "@server/features/billing";
+import { requireAgentScopeMembership } from "@server/features/billing";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { persistentAgentBindingMessage } from "@server/protocol/username";
@@ -247,8 +243,6 @@ export async function activateEphemeralAgentRuntime(
 		if (existing) return { created: false, profile: existing, inactive: false };
 		await requireAgentScopeMembership(tx, input);
 
-		if (input.isPublic) await requirePublicAgentCapacity(tx, input);
-
 		// Wall-clock expiry can pass while waiting for the provider, despite the row lock.
 		if (runtime.expiresAt && runtime.expiresAt <= new Date())
 			return { created: false, profile: undefined, inactive: true };
@@ -281,8 +275,6 @@ export async function activateEphemeralAgentRuntime(
 	if (result.created && result.profile) {
 		captureServerUsage({ event: "agent_profile_created", kind: "ephemeral" }, { userId: input.userId });
 		captureServerUsage({ event: "agent_runtime_bound", kind: "ephemeral" }, { userId: input.userId });
-
-		if (result.profile.visibility === "public") void syncPublicAgentUsage(result.profile);
 
 		return { ok: true, created: true, profile: result.profile };
 	}

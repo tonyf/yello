@@ -12,7 +12,7 @@ export const BillingStatusResponse = z.strictObject({
 	available: z.boolean(),
 	customerId: z.string(),
 	organizationMembers: z.number().int().nonnegative().nullable(),
-	publicAgents: z.strictObject({
+	persistentAgents: z.strictObject({
 		used: z.number().int().nonnegative(),
 		limit: z.number().nonnegative().nullable(),
 		unlimited: z.boolean(),

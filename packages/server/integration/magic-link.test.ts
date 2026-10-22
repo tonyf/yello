@@ -78,3 +78,22 @@ test("a magic link creates a verified account and signs it in on first use only"
 	expect(replay.headers.getSetCookie().join("\n")).not.toContain("session_token=");
 	expect(replay.headers.get("location")).toBe(`${base}/auth/sign-in?error=INVALID_TOKEN`);
 });
+
+test("an encoded continuation survives verification intact", async () => {
+	const email = `continuation-${crypto.randomUUID()}@example.test`;
+	const continuation = "/auth/redirect?redirectTo=%2Fdevice%2Fauthorize%3Fuser_code%3DABCD-1234%26client%3Dcli";
+
+	await auth.handler(
+		new Request(`${base}/api/auth/sign-in/magic-link`, {
+			method: "POST",
+			headers: { "content-type": "application/json", origin: base },
+			body: JSON.stringify({ email, callbackURL: continuation }),
+		}),
+	);
+
+	const confirmation = new URL(sent.find((message) => message.email === email)?.url ?? "");
+	const verify = await auth.handler(new Request(`${base}/api/auth/magic-link/verify?${confirmation.searchParams}`));
+
+	// Better Auth 1.7.1 decoded the callback twice, splitting the nested device URL (patched; upstream #11174).
+	expect(verify.headers.get("location")).toBe(`${base}${continuation}`);
+});

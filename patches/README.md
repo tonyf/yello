@@ -51,3 +51,14 @@ One consequence worth knowing: `clearExisting` was also the de facto garbage
 collector for grant rows. Nothing prunes them now, so they accumulate one per
 capability request and renewal. The volume is user-driven and the table is
 indexed on `agent_id`, so this is a note rather than a problem.
+
+# Better Auth 1.7.1 patch
+
+- `better-auth`: The magic-link verify endpoint decoded `callbackURL`,
+  `newUserCallbackURL` and `errorCallbackURL` a second time after the router had
+  already decoded them. A nested continuation such as
+  `/auth/redirect?redirectTo=%2Fdevice%2Fauthorize%3Fuser_code%3D...` lost its
+  encoding and split into outer query parameters. The patch drops the extra
+  decode. Upstream fixed it in better-auth/better-auth#11174; remove the patch
+  when Better Auth is upgraded past that fix.
+  `packages/server/integration/magic-link.test.ts` covers the encoded continuation.

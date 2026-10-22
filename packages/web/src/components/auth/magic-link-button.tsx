@@ -5,6 +5,7 @@ import { Lock, Mail } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { magicLinkPlugin } from "@/lib/auth/magic-link-plugin";
 import { cn } from "@/lib/utils";
+import { useIsHydrated } from "./use-is-hydrated";
 
 export type MagicLinkButtonProps = {
 	/** @remarks `AuthView` */
@@ -16,8 +17,15 @@ export type MagicLinkButtonProps = {
  *
  * @param view - Current auth view. On `"magicLink"` this links back to password sign-in.
  */
+function withReauthentication(href: string, reauthenticate: boolean) {
+	if (!reauthenticate) return href;
+
+	return `${href}${href.includes("?") ? "&" : "?"}reauthenticate=true`;
+}
+
 export function MagicLinkButton({ view }: MagicLinkButtonProps) {
 	const { basePaths, emailAndPassword, viewPaths, localization, redirectTo, Link } = useAuth();
+	const isHydrated = useIsHydrated();
 
 	const signInMutating = useIsMutating({
 		mutationKey: authMutationKeys.signIn.all,
@@ -41,10 +49,14 @@ export function MagicLinkButton({ view }: MagicLinkButtonProps) {
 
 	return (
 		<Link
-			// Keep the continuation (an invitation or device approval) when switching methods.
-			href={getAuthLinkURL(
-				`${basePaths.auth}/${isMagicLinkView ? viewPaths.auth.signIn : magicLinkViewPaths.auth.magicLink}`,
-				redirectTo,
+			// Keep the continuation (an invitation or device approval) and a fresh-session requirement
+			// when switching methods.
+			href={withReauthentication(
+				getAuthLinkURL(
+					`${basePaths.auth}/${isMagicLinkView ? viewPaths.auth.signIn : magicLinkViewPaths.auth.magicLink}`,
+					redirectTo,
+				),
+				isHydrated && new URLSearchParams(window.location.search).get("reauthenticate") === "true",
 			)}
 			aria-disabled={isPending || undefined}
 			tabIndex={isPending ? -1 : undefined}

@@ -71,6 +71,7 @@ jobs:
           # Keep these identical to Railway's build variables so uploaded maps match its bundles.
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
           VITE_SIGNUP_INVITE_REQUIRED: ${{ vars.VITE_SIGNUP_INVITE_REQUIRED }}
+          VITE_SOCIAL_PROVIDERS: ${{ vars.VITE_SOCIAL_PROVIDERS }}
         run: bun run build
 
       - name: Upload web and server Sentry artifacts

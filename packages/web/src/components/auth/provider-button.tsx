@@ -4,6 +4,7 @@ import {
 	type AuthSocialProvider,
 	type AuthView,
 	authMutationKeys,
+	getAuthLinkURL,
 	getProviderId,
 	getProviderName,
 	type OAuthPopupAuthClient,
@@ -81,7 +82,12 @@ export function ProviderButton({
 			return;
 		}
 
-		signInSocial({ provider: providerId, callbackURL, errorCallbackURL: `${baseURL}/auth/sign-in`, fetchOptions });
+		signInSocial({
+			provider: providerId,
+			callbackURL,
+			errorCallbackURL: `${baseURL}${getAuthLinkURL("/auth/sign-in", redirectTo)}`,
+			fetchOptions,
+		});
 	};
 
 	return (

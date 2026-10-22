@@ -1,4 +1,4 @@
-import { authMutationKeys, validateEmailAddress } from "@better-auth-ui/core";
+import { authMutationKeys, getAuthLinkURL, validateEmailAddress } from "@better-auth-ui/core";
 import type { MagicLinkAuthClient } from "@better-auth-ui/core/plugins/magic-link";
 import { getSsoFallbackEmail } from "@better-auth-ui/core/plugins/sso";
 import { useAuth, useAuthPlugin } from "@better-auth-ui/react";
@@ -70,7 +70,7 @@ export function MagicLink({ className, socialLayout, socialPosition = "bottom" }
 			await signInMagicLink({
 				callbackURL: `${baseURL}${redirectTo}`,
 				// An expired or already-used link returns to sign-in with the reason.
-				errorCallbackURL: `${baseURL}/auth/sign-in`,
+				errorCallbackURL: `${baseURL}${getAuthLinkURL("/auth/sign-in", redirectTo)}`,
 				email: value.email,
 			}),
 	});

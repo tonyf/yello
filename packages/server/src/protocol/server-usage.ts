@@ -35,6 +35,7 @@ export const serverUsageEvent = z.discriminatedUnion("event", [
 		event: z.literal("connection_request_resolved"),
 		decision: z.enum(["accepted", "rejected", "send_denied"]),
 	}),
+	z.strictObject({ event: z.literal("connect_link_accepted") }),
 	z.strictObject({ event: z.literal("chat_created"), relationship }),
 	z.strictObject({ event: z.literal("chat_message_committed"), relationship }),
 	z.strictObject({ event: z.literal("swarm_created") }),

@@ -10,6 +10,8 @@ import { analytics } from "./analytics";
 import apiKeys from "./api-keys";
 import billing from "./billing";
 import chats from "./chats";
+import connectLinkPreviews from "./connect-link-previews";
+import connectLinks from "./connect-links";
 import connections from "./connections";
 import events from "./events";
 import inbox from "./inbox";
@@ -39,6 +41,7 @@ export const authenticatedApi = new Hono<{ Variables: AuthType }>({ strict: fals
 	.route("/agents", agents)
 	.route("/api-keys", apiKeys)
 	.route("/profiles", profiles)
+	.route("/connect-links", connectLinks)
 	.route("/connections", connections)
 	.route("/chats", chats)
 	.route("/events", events)
@@ -53,6 +56,8 @@ export const authenticatedApi = new Hono<{ Variables: AuthType }>({ strict: fals
 
 const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/username-reservations", usernameReservations)
+	// Signed-out visitors open shared connect links, so the preview runs before auth.
+	.route("/connect-link-previews", connectLinkPreviews)
 	.all("/auth/*", (c) => handleAuthRequest(c.req.raw))
 	.use("*", setupAuth)
 	.route("/", authenticatedApi);

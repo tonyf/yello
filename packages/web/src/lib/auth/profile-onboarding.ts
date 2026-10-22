@@ -24,7 +24,10 @@ export function profileNextURL(redirectTo: string, origin: string) {
 		target = new URL(getSafeRedirectTo(target.searchParams.get("redirectTo"), origin), origin);
 	}
 
+	// Device approvals and connect links finish what the person came to do before CLI setup.
 	if (target.pathname === "/device/authorize" || target.pathname === "/device/approve") return destination;
+
+	if (target.pathname.startsWith("/c/")) return destination;
 
 	return `${onboardingURL(destination)}&step=cli`;
 }

@@ -371,6 +371,52 @@ describe("recoverable swarm creation", () => {
 		expect(f.requests.some((request) => request.method === "POST")).toBe(false);
 	});
 
+	test("created and spawned workers take an explicit visibility, otherwise the server default", async () => {
+		const f = await fixture();
+		const bootstraps = () => f.requests.filter(({ path }) => path === "/api/agents/ephemeral/bootstrap");
+		const organizationId = crypto.randomUUID();
+
+		const created = await f.run(["agent", "create", "--name", "Reviewer", "--visibility", "private"]);
+		expect(created.exitCode, created.stderr).toBe(0);
+		expect(bootstraps().at(-1)?.body).toMatchObject({ visibility: "private", organizationId: null });
+
+		const scoped = await f.run([
+			"swarm",
+			"create",
+			"checkout-fix",
+			"--spawn",
+			"worker",
+			"--spawn-visibility",
+			"organization",
+			"--spawn-organization",
+			organizationId,
+		]);
+
+		expect(scoped.exitCode, scoped.stderr).toBe(0);
+		expect(bootstraps().at(-1)?.body).toMatchObject({ visibility: "organization", organizationId });
+
+		const defaulted = await f.run(["agent", "create", "--name", "Default"]);
+		expect(defaulted.exitCode, defaulted.stderr).toBe(0);
+		expect(bootstraps().at(-1)?.body).not.toHaveProperty("visibility");
+		expect(bootstraps()).toHaveLength(3);
+	});
+
+	test.each([
+		"agent create --visibility secret",
+		"agent create --visibility organization",
+		"agent create --organization 00000000-0000-4000-8000-000000000005",
+		"agent create --resume agent-missing --visibility private",
+		"swarm create checkout-fix --spawn worker --spawn-visibility secret",
+		"swarm create checkout-fix --spawn-visibility private",
+		"swarm create checkout-fix --spawn worker --spawn-organization 00000000-0000-4000-8000-000000000005",
+	])("rejects invalid worker visibility before provisioning: %s", async (command) => {
+		const args = command.split(" ");
+		const f = await fixture();
+		const result = await f.run(args);
+		expect(JSON.parse(result.stderr).error.code).toBe("invalid_arguments");
+		expect(f.requests.some((request) => request.method === "POST")).toBe(false);
+	});
+
 	test("rejects a stale coordinator before creating a swarm", async () => {
 		const f = await fixture({ expiredParent: true });
 		const result = await f.run(["swarm", "create", "checkout-fix", "--spawn", "worker"]);

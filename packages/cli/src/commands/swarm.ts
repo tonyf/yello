@@ -1,10 +1,12 @@
 import { define } from "gunshi";
 import { createAssignedAgent, preflightAssignedAgent } from "@/commands/agent/create";
+import { sharing as agentSharing } from "@/commands/agent/visibility";
 import { defineGroup } from "@/commands/group";
 import { swarmBoardCommands } from "@/commands/swarm-board";
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
 import type { YelloApi } from "@/lib/api";
 import { cliCommand } from "@/lib/current-cli";
+import type { AgentSharing } from "@/lib/directory-sharing";
 import { bold, dim, green, terminalSafeText } from "@/lib/format";
 import { CliError, errorDocument, prettyArg, printSuccess } from "@/lib/json-output";
 import { standaloneActivation } from "@/lib/recovery-command";
@@ -153,7 +155,13 @@ async function addMembers(runtime: AgentRuntime, swarmId: string, handles: Retur
 	return { members, failed };
 }
 
-async function spawnMembers(runtime: AgentRuntime, swarmId: string, swarmName: string, labels: string[]) {
+async function spawnMembers(
+	runtime: AgentRuntime,
+	swarmId: string,
+	swarmName: string,
+	labels: string[],
+	spawnSharing: AgentSharing | undefined,
+) {
 	const assignments: Array<{
 		requestedUsername: string;
 		agent: Awaited<ReturnType<typeof createAssignedAgent>>["agent"];
@@ -179,6 +187,7 @@ async function spawnMembers(runtime: AgentRuntime, swarmId: string, swarmName: s
 			const assignment = await createAssignedAgent({
 				name: label,
 				username,
+				sharing: spawnSharing,
 				command: "swarm.create",
 				emit: false,
 			});
@@ -216,7 +225,14 @@ async function spawnMembers(runtime: AgentRuntime, swarmId: string, swarmName: s
 
 async function preflightCreation(
 	runtime: AgentRuntime,
-	values: { name: string; visibility?: string; agents?: string[]; spawn?: string[] },
+	values: {
+		name: string;
+		visibility?: string;
+		agents?: string[];
+		spawn?: string[];
+		"spawn-visibility"?: string;
+		"spawn-organization"?: string;
+	},
 ) {
 	const name = requestedAgentUsername(values.name.trim().toLowerCase());
 	const sharing = visibility(values.visibility);
@@ -228,6 +244,18 @@ async function preflightCreation(
 
 	if (values.spawn?.length && labels.length === 0)
 		throw new CliError("Provide at least one child label.", "invalid_arguments");
+
+	if (values["spawn-organization"] && !values["spawn-visibility"])
+		throw new CliError("Provide --spawn-visibility with --spawn-organization.", "invalid_arguments");
+
+	if (values["spawn-visibility"] !== undefined && labels.length === 0)
+		throw new CliError("Provide --spawn with --spawn-visibility.", "invalid_arguments");
+
+	const spawnSharing =
+		values["spawn-visibility"] === undefined
+			? undefined
+			: agentSharing(values["spawn-visibility"], values["spawn-organization"], "--spawn-organization");
+
 	validateOwners(runtime, handles);
 
 	if (sharing === "organization" && !runtime.agent.organizationId) {
@@ -238,7 +266,7 @@ async function preflightCreation(
 
 	if (labels.length) await preflightAssignedAgent(runtime);
 
-	return { name, sharing, handles, labels };
+	return { name, sharing, handles, labels, spawnSharing };
 }
 
 const createCommand = define({
@@ -253,11 +281,19 @@ const createCommand = define({
 			description: "Child username label to create and enroll (repeat for parallel agents)",
 		},
 		visibility: { type: "string", description: "private, organization, or public" },
+		"spawn-visibility": {
+			type: "string",
+			description: "Spawned agents' visibility: private, organization, or public; the server default when omitted",
+		},
+		"spawn-organization": {
+			type: "string",
+			description: "Organization ID for spawned agents; required for organization visibility",
+		},
 		pretty: prettyArg,
 	},
 	run: ({ values }) =>
 		withAgentRuntime(async (runtime) => {
-			const { name, sharing, handles, labels } = await preflightCreation(runtime, values);
+			const { name, sharing, handles, labels, spawnSharing } = await preflightCreation(runtime, values);
 
 			const created = await runtime.api.createSwarm({
 				name,
@@ -265,7 +301,7 @@ const createCommand = define({
 			});
 
 			const added = await addMembers(runtime, created.swarm.id, handles);
-			const spawned = await spawnMembers(runtime, created.swarm.id, created.swarm.name, labels);
+			const spawned = await spawnMembers(runtime, created.swarm.id, created.swarm.name, labels, spawnSharing);
 
 			const data = {
 				...created,

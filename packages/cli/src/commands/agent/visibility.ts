@@ -6,17 +6,17 @@ import { AgentSharing, readDirectorySharing, saveDirectorySharing } from "@/lib/
 import { CliError, event, prettyArg, printDocument, printSuccess } from "@/lib/json-output";
 import { getServerUrl, openUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
-const sharingArgs = {
+export const sharingArgs = {
 	visibility: { type: "string" as const, description: "private, organization, or public" },
 	organization: { type: "string" as const, description: "Organization ID; required for organization visibility" },
 };
 
-function sharing(visibility: string, organizationId: string | undefined) {
+export function sharing(visibility: string, organizationId: string | undefined, organizationFlag = "--organization") {
 	const parsed = AgentSharing.safeParse({ visibility, organizationId: organizationId ?? null });
 
 	if (!parsed.success)
 		throw new CliError(
-			"Choose private, public, or organization with --organization <organization-id>.",
+			`Choose private, public, or organization with ${organizationFlag} <organization-id>.`,
 			"invalid_arguments",
 		);
 

@@ -12,8 +12,6 @@ test("hooks retain CLI workflows while the expanded MCP actions await a manual t
 		handle: "alice/helper",
 		serverUrl: "https://yello.sh",
 		visibility: "private",
-		directory: "/tmp/project",
-		askSharing: true,
 		askDelivery: true,
 		delivery: { selection: { mode: "unconfigured" }, paused: false, revision: "p", assignmentRevision: "a" },
 		stream: { active: false },
@@ -37,8 +35,6 @@ test.each(["ready", "pending"] as const)("Codex %s startup is passive even when 
 			handle: "alice/helper",
 			serverUrl: "https://yello.sh",
 			visibility: "private",
-			directory: "/tmp/project",
-			askSharing: true,
 			askDelivery: true,
 			delivery: { selection: { mode: "unconfigured" }, paused: false, revision: "p", assignmentRevision: "a" },
 		},
@@ -91,9 +87,7 @@ test("pi startup supplies identity facts without transient connection state or s
 		handle: "alice/helper",
 		serverUrl: "https://yello.sh",
 		visibility: "private",
-		askSharing: true,
 		askDelivery: true,
-		directory: "/tmp/project",
 		delivery: {
 			selection: { mode: "unconfigured" },
 			paused: false,
@@ -164,17 +158,42 @@ test("a Claude connector without a live stream gets the exact Monitor arming ins
 	expect(hookOutput(base, "codex").hookSpecificOutput.additionalContext).not.toContain("Yello stream");
 });
 
+test.each(["private", "organization", "public"] as const)(
+	"startup states the actual %s visibility and never asks a sharing question",
+	(visibility) => {
+		const result: StartupResult = {
+			state: "ready",
+			handle: "alice/helper",
+			serverUrl: "https://yello.sh",
+			visibility,
+		};
+
+		const hint = cliCommand(["agent", "visibility", "--visibility", "private"]);
+		const claude = claudeOutput(result).hookSpecificOutput.additionalContext;
+		const codex = hookOutput(result, "codex").hookSpecificOutput.additionalContext;
+		expect(claude).toContain(`Its Yello agent visibility is ${visibility}.`);
+		expect(codex).toContain(`Agent visibility: ${visibility}.`);
+
+		for (const text of [claude, codex, piStartupContext(result)]) {
+			expect(text).not.toMatch(
+				/No folder sharing default|native question tool|started public|offered once per chat/,
+			);
+
+			if (visibility === "private") expect(text).not.toContain(hint);
+			else expect(text).toContain(hint);
+		}
+	},
+);
+
 test("sharing uses agent authorization and commands leave environment ownership to the launcher", () => {
 	const output = claudeOutput({
 		state: "ready",
-		askSharing: true,
-		directory: "/tmp/project",
 		serverUrl: "https://sharing.example.test",
+		visibility: "public",
 	});
 
 	const text = output.hookSpecificOutput.additionalContext;
-	expect(text).toContain(cliCommand(["agent", "visibility", "--visibility", "private", "--no-pretty"]));
-	expect(text).toContain("this agent started public");
+	expect(text).toContain(cliCommand(["agent", "visibility", "--visibility", "private"]));
 	expect(text).not.toContain("whoami");
 	expect(text).not.toContain("login");
 	expect(text).not.toContain("YELLO_SERVER_URL=");

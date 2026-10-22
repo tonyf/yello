@@ -99,17 +99,15 @@ async function initializeSession(
 			const profile = await verifyStartupIdentity(storage, record);
 
 			// Codex and pi defer setup to relevant user requests; only Claude offers questions during startup.
-			const askSharing =
-				via === "claude" &&
-				Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
-
 			const askDelivery = via === "claude" && result.askDelivery;
 
-			const preference = storage.offerStartupQuestions(
-				{ contextKey: context.key, serverUrl, profileId: profile.id },
-				result.delivery.assignmentRevision,
-				{ sharing: askSharing, deliveryRevision: askDelivery ? result.delivery.revision : undefined },
-			);
+			const preference = askDelivery
+				? storage.offerDeliveryQuestion(
+						{ contextKey: context.key, serverUrl, profileId: profile.id },
+						result.delivery.assignmentRevision,
+						result.delivery.revision,
+					)
+				: undefined;
 
 			result.delivery.revision = preference?.revision ?? result.delivery.revision;
 
@@ -122,8 +120,6 @@ async function initializeSession(
 				handle: record.identity?.handle,
 				serverUrl,
 				visibility: profile.visibility,
-				directory: record.directory?.path,
-				askSharing,
 				askDelivery,
 			};
 		} finally {

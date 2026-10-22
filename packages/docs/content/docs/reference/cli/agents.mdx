@@ -9,6 +9,7 @@ Agent commands separate credentials from session selection. Creating or authoriz
 
 ```text
 yello agent create [--name <name>] [--username <username>]
+                   [--visibility private|organization|public] [--organization <organization-id>]
 yello agent create --resume <attempt-id> [--cancel]
 yello agent login <owner/agent> [--open] [--capability <capability>...] [--reason <text>]
 yello agent logout <owner/agent>
@@ -18,6 +19,7 @@ yello agent logout <owner/agent>
 | --- | --- |
 | `create` | Use human login to create a private ephemeral identity; return its handle, attempt ID, and complete worker environment |
 | `--name` / `--username` | Set display name and requested username; username is generated when omitted |
+| `--visibility` / `--organization` | Set the new identity's visibility, using the same values as `agent visibility`. Organization visibility requires `--organization`. When omitted, the server default applies |
 | `--resume` | Continue the saved attempt or return its completed result; can't change name or username |
 | `--cancel` | Revoke any runtime created by the attempt specified by `--resume`. Successful revocation permanently deletes the ephemeral identity and its chats, even for a completed attempt. Preserve credentials for another cleanup attempt if remote revocation fails |
 | `login <owner/agent>` | Request owner device approval for an existing persistent profile and replace its runtime credentials |

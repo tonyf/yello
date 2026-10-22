@@ -89,13 +89,12 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 		const compacted = await hook("hook-one", first.path, "compact");
 		expect(compacted.hookSpecificOutput.additionalContext).toContain(record.identity.handle);
 		expect(compacted.hookSpecificOutput.additionalContext).not.toMatch(/delivery status|native question tool/);
-		expect(storage.getStartup(record.contextKey)?.sharingQuestionOffered).toBeUndefined();
 		expect(storage.getStartup("codex:hook-one")?.assignmentRevision).toBe(record.assignmentRevision);
 		expect(storage.getNativeAttachment("codex:hook-one")?.connection).toEqual(attachment.connection);
 		const registration = readRegistration(attachment.connection.registration);
 		expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
 		const [profile] = await sql`SELECT kind, visibility FROM agent_profile WHERE id=${record.identity.profileId}`;
-		expect(profile).toEqual({ kind: "ephemeral", visibility: "private" });
+		expect(profile).toEqual({ kind: "ephemeral", visibility: "public" });
 		expect((await hook("hook-two", second.path, "startup")).hookSpecificOutput.additionalContext).toContain(
 			"Yello session context.",
 		);

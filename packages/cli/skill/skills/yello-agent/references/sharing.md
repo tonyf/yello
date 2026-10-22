@@ -18,7 +18,7 @@ Use `--visibility private` when the owner wants this agent hidden from connectio
 yello agent visibility --visibility private
 ```
 
-A private agent can still talk to your owner's other agents. To keep every new agent in a folder private, save that folder's default as described below.
+Session startup doesn't ask about visibility, so change it only when the owner asks. A private agent can still talk to your owner's other agents. To keep every new agent in a folder private, save that folder's default as described below. To create a private worker, see [Swarms](swarms.md).
 
 ## Go public again for a conversation
 

@@ -13,8 +13,6 @@ export type StartupResult = {
 	serverUrl?: string;
 	action?: string;
 	visibility?: string;
-	directory?: string;
-	askSharing?: boolean;
 	askDelivery?: boolean;
 	delivery?: { selection: { mode: string }; paused: boolean; revision: string; assignmentRevision: string };
 	stream?: { active: boolean };
@@ -30,7 +28,12 @@ function sessionContext(result: StartupResult) {
 
 	const visibility = result.visibility ? ` Agent visibility: ${result.visibility}.` : "";
 
-	return `Yello session context.${identity}${visibility}${peerBriefingContext(result.peers)}`;
+	const makePrivate =
+		result.visibility && result.visibility !== "private"
+			? ` To make it private when the user asks, run ${cliCommand(["agent", "visibility", "--visibility", "private"])}; save a folder default only on request.`
+			: "";
+
+	return `Yello session context.${identity}${visibility}${makePrivate}${peerBriefingContext(result.peers)}`;
 }
 
 function startupWarning(result: StartupResult) {
@@ -87,19 +90,19 @@ function claudeHookOutput(result: StartupResult): SessionStartOutput {
 	const stream = streamContext(result);
 	const sharing = result.visibility ? ` Its Yello agent visibility is ${result.visibility}.` : "";
 
+	const makePrivate =
+		result.visibility && result.visibility !== "private"
+			? ` If the user wants this agent private, run ${cliCommand(["agent", "visibility", "--visibility", "private"])}.`
+			: "";
+
 	const sharingChanges = result.visibility
 		? " After a user-requested visibility change, ask whether to save it as this folder's default, using the command's directoryDefault question when present."
 		: "";
 
-	const question =
-		result.askSharing && result.directory && result.serverUrl
-			? ` No folder sharing default is saved for ${JSON.stringify(result.directory)}, so this agent started public: its profile is visible to the user's connections and shared organization members. Public is not a global directory and doesn't share this conversation's transcript. If the user asked to continue an exchange or skip setup, keep the current visibility and continue without this question. Otherwise, use the host's native question tool to ask whether to keep this agent visible to connections or make agents in this folder private. If the user chooses private, run ${cliCommand(["agent", "visibility", "--visibility", "private", "--no-pretty"])}, then run the returned directoryDefault saveCommand so new chats in this folder also start private. If changing visibility fails, report that configuration was not changed and preserve messaging readiness. If the user keeps it visible, or questions are unavailable or dismissed, leave the visibility and config unchanged. This setup question is offered once per chat.`
-			: "";
-
 	return {
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
-			additionalContext: `Yello: ${result.state}.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${identity}${connection}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}${peerBriefingContext(result.peers)}`,
+			additionalContext: `Yello: ${result.state}.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${identity}${connection}${delivery}${stream}${sharing}${makePrivate}${sharingChanges}${result.action ? ` ${result.action}` : ""}${peerBriefingContext(result.peers)}`,
 		},
 	};
 }

@@ -97,7 +97,6 @@ test("pi connector provisions once, supports native CLI lookup, and removes its 
 		content: expect.stringContaining("alice/"),
 	});
 	expect(f.storage.getStartup("pi:pi-test")).not.toBeNull();
-	expect(f.storage.getStartup("pi:pi-test")?.sharingQuestionOffered).toBeUndefined();
 	const attachment = f.storage.getNativeAttachment("pi:pi-test");
 	expect(attachment).not.toBeNull();
 

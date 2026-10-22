@@ -244,6 +244,8 @@ test.each(["private", "public", "organization"] as const)(
 	async (visibility) => {
 		const f = fixture();
 		const sharing = { visibility, organizationId: visibility === "organization" ? crypto.randomUUID() : null };
+
+		if (sharing.organizationId) f.api.state.organizations.push({ id: sharing.organizationId, name: "Payments" });
 		saveDirectorySharing(f.directory, sharing);
 		const first = await f.run();
 		expect(first.exitCode).toBe(0);
@@ -446,6 +448,7 @@ test("the sharing snapshot survives a failed preflight and config edits before r
 test("visibility-only changes preserve organization scope and offer that scope as the folder default", async () => {
 	const f = fixture();
 	const organizationId = crypto.randomUUID();
+	f.api.state.organizations.push({ id: organizationId, name: "Payments" });
 	saveDirectorySharing(f.directory, { visibility: "organization", organizationId });
 	await f.run();
 	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
@@ -471,6 +474,15 @@ test("malformed directory config creates no runtime or saved startup attempt", a
 	expect(warning((await f.run()).stdout)).toContain("Fix this directory's .yello/config.json");
 	expect(f.api.state.registrations).toBe(0);
 	expect(f.storage.getStartup("codex:one")).toBeNull();
+});
+
+test("a folder default for an organization the owner left registers no runtime", async () => {
+	const f = fixture();
+	saveDirectorySharing(f.directory, { visibility: "organization", organizationId: crypto.randomUUID() });
+	const result = await f.run();
+	expect(warning(result.stdout)).toContain("Startup failure: organization_not_found");
+	expect(f.api.state.registrations).toBe(0);
+	expect(f.api.state.bootstrapInputs).toHaveLength(0);
 });
 
 test("malformed input and selector flags fail before any registration or assignment", async () => {

@@ -182,3 +182,15 @@ export async function bootstrapEphemeralAgent(
 
 	if (!response.ok) await throwResponse(response, "Unable to create the agent profile.");
 }
+
+/** Checked before registering a runtime, so a wrong organization leaves no runtime to clean up. */
+export async function assertOrganizationMember(serverUrl: string, organizationId: string): Promise<void> {
+	const response = await humanRequest(serverUrl, "/api/auth/organization/list");
+	const organizations = z.array(z.object({ id: z.string() })).safeParse(await response.json());
+
+	if (!organizations.success)
+		throw new CliError("The server returned an invalid organization list.", "invalid_response");
+
+	if (!organizations.data.some(({ id }) => id === organizationId))
+		throw new CliError("Choose an organization you belong to.", "organization_not_found");
+}

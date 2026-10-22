@@ -107,6 +107,18 @@ test("untrusted error codes and messages cannot become hook instructions", () =>
 	expect(JSON.stringify(claudeOutput(injected))).not.toContain("remote secret");
 });
 
+test.each([
+	["public_agent_limit_reached", "Delete a persistent agent or upgrade"],
+	["persistent_agent_limit_reached", "Delete a persistent agent or upgrade"],
+	["billing_unavailable", "Billing is temporarily unavailable"],
+])("%s maps to its own retryable startup action", (code, action) => {
+	const result = startupFailure(new CliError("remote text", code, 403), new AbortController().signal, null);
+	expect(result.failure).toEqual({ code, status: 403 });
+	expect(result.action).toContain(action);
+	expect(result.action).toContain("retry its saved startup attempt");
+	expect(result.action).not.toContain("remote text");
+});
+
 test("Claude channel recovery uses the required development channel flag", () => {
 	const result = startupFailure(
 		new CliError("ignored", "claude_channel_required"),
@@ -181,6 +193,10 @@ test.each(["private", "organization", "public"] as const)(
 
 			if (visibility === "private") expect(text).not.toContain(hint);
 			else expect(text).toContain(hint);
+
+			// One rule everywhere: offer the returned folder-default question after a requested change.
+			if (visibility !== "private") expect(text).toMatch(/folder(?:'s)? default.*directoryDefault/);
+			expect(text).not.toContain("only on request");
 		}
 	},
 );

@@ -185,6 +185,8 @@ export function provisioningServer() {
 
 				case "/api/auth/agent/status":
 					return Response.json(status());
+				case "/api/auth/organization/list":
+					return Response.json(state.organizations);
 				case "/api/agents/ephemeral/bootstrap": {
 					const body = (await request.json()) as { username: string } & Partial<AgentSharing>;
 					state.bootstrapInputs.push(body);

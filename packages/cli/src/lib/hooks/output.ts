@@ -30,7 +30,7 @@ function sessionContext(result: StartupResult) {
 
 	const makePrivate =
 		result.visibility && result.visibility !== "private"
-			? ` To make it private when the user asks, run ${cliCommand(["agent", "visibility", "--visibility", "private"])}; save a folder default only on request.`
+			? ` To make it private when the user asks, run ${cliCommand(["agent", "visibility", "--visibility", "private"])}, then offer to save it as the folder default using the returned directoryDefault.`
 			: "";
 
 	return `Yello session context.${identity}${visibility}${makePrivate}${peerBriefingContext(result.peers)}`;
@@ -127,6 +127,13 @@ const ACTIONS = new Map<string, string>(
 		invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
 		organization_not_found:
 			"Check membership in the organization saved for this startup attempt, then resume the thread.",
+		// Servers before the persistent-agent quota still send public_agent_limit_reached.
+		public_agent_limit_reached:
+			"Your plan's agent limit was reached. Delete a persistent agent or upgrade, then resume this thread to retry its saved startup attempt.",
+		persistent_agent_limit_reached:
+			"Your plan's agent limit was reached. Delete a persistent agent or upgrade, then resume this thread to retry its saved startup attempt.",
+		billing_unavailable:
+			"Billing is temporarily unavailable. Resume this thread shortly to retry its saved startup attempt.",
 		native_configuration_required: "Update the coding tool and its Yello plugin, then resume this thread.",
 		pi_extension_required: "Load the Yello pi package, then run /yello-reconnect in this session.",
 		claude_channel_required:

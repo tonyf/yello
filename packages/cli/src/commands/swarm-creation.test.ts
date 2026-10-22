@@ -15,6 +15,8 @@ afterEach(() => {
 
 const swarmId = "01900000-0000-7000-8000-000000000001";
 
+const memberOrganizationId = "00000000-0000-4000-8000-000000000005";
+
 const profile = (username = "coordinator") => ({
 	id: `profile-${username}`,
 	kind: "ephemeral",
@@ -171,6 +173,8 @@ async function fixture(
 				);
 			case "/api/auth/host/create":
 				return Response.json({ hostId: "host-one", status: "active", default_capabilities: capabilities });
+			case "/api/auth/organization/list":
+				return Response.json([{ id: memberOrganizationId, name: "Payments", slug: "payments" }]);
 		}
 	}
 
@@ -374,7 +378,7 @@ describe("recoverable swarm creation", () => {
 	test("created and spawned workers take an explicit visibility, otherwise the server default", async () => {
 		const f = await fixture();
 		const bootstraps = () => f.requests.filter(({ path }) => path === "/api/agents/ephemeral/bootstrap");
-		const organizationId = crypto.randomUUID();
+		const organizationId = memberOrganizationId;
 
 		const created = await f.run(["agent", "create", "--name", "Reviewer", "--visibility", "private"]);
 		expect(created.exitCode, created.stderr).toBe(0);
@@ -415,6 +419,33 @@ describe("recoverable swarm creation", () => {
 		const result = await f.run(args);
 		expect(JSON.parse(result.stderr).error.code).toBe("invalid_arguments");
 		expect(f.requests.some((request) => request.method === "POST")).toBe(false);
+	});
+
+	test("an organization the owner doesn't belong to registers no runtime and creates no swarm", async () => {
+		const f = await fixture();
+		const other = crypto.randomUUID();
+		const registrations = () => f.requests.filter(({ path }) => path === "/api/auth/agent/register");
+
+		const created = await f.run(["agent", "create", "--visibility", "organization", "--organization", other]);
+		const error = JSON.parse(created.stderr).error;
+		expect(error.code).toBe("organization_not_found");
+		expect(error.details.cleanupCommand).toContain("--cancel");
+
+		const swarm = await f.run([
+			"swarm",
+			"create",
+			"checkout-fix",
+			"--spawn",
+			"worker",
+			"--spawn-visibility",
+			"organization",
+			"--spawn-organization",
+			other,
+		]);
+
+		expect(JSON.parse(swarm.stderr).error.code).toBe("organization_not_found");
+		expect(registrations()).toHaveLength(0);
+		expect(f.requests.some(({ path, method }) => path === "/api/swarms" && method === "POST")).toBe(false);
 	});
 
 	test("rejects a stale coordinator before creating a swarm", async () => {

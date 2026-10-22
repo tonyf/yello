@@ -8,6 +8,7 @@ import type { YelloApi } from "@/lib/api";
 import { cliCommand } from "@/lib/current-cli";
 import type { AgentSharing } from "@/lib/directory-sharing";
 import { bold, dim, green, terminalSafeText } from "@/lib/format";
+import { assertOrganizationMember } from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument, prettyArg, printSuccess } from "@/lib/json-output";
 import { standaloneActivation } from "@/lib/recovery-command";
 import { type AgentRuntime, parseAgentHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
@@ -265,6 +266,9 @@ async function preflightCreation(
 	for (const handle of handles) await runtime.api.profile(handle.handle);
 
 	if (labels.length) await preflightAssignedAgent(runtime);
+
+	// Check before the swarm exists; each worker checks again before it registers.
+	if (spawnSharing?.organizationId) await assertOrganizationMember(runtime.serverUrl, spawnSharing.organizationId);
 
 	return { name, sharing, handles, labels, spawnSharing };
 }

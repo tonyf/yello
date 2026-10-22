@@ -7,7 +7,12 @@ import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-usern
 import { YelloApi } from "@/lib/api";
 import { cliCommand } from "@/lib/current-cli";
 import type { AgentSharing } from "@/lib/directory-sharing";
-import { acquireBootstrapLease, bootstrapEphemeralAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
+import {
+	acquireBootstrapLease,
+	assertOrganizationMember,
+	bootstrapEphemeralAgent,
+	prepareAgentHost,
+} from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument, event, isBrokenPipeError, printDocument, printSuccess } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 import { standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
@@ -104,6 +109,7 @@ function printApproval(c: Context, attempt: ProvisioningAttempt): void {
 }
 
 async function register(c: Context, auth: Auth, attempt: ProvisioningAttempt): Promise<void> {
+	if (attempt.sharing?.organizationId) await assertOrganizationMember(c.serverUrl, attempt.sharing.organizationId);
 	const { provider } = await preflightLoginCapabilities(auth, c.serverUrl, WORKFLOW_CAPABILITIES);
 	const host = await c.storage.ensureHostIdentity();
 

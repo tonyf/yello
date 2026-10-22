@@ -108,7 +108,7 @@ test("untrusted error codes and messages cannot become hook instructions", () =>
 });
 
 test.each([
-	["public_agent_limit_reached", "Delete a persistent agent or upgrade"],
+	["public_agent_limit_reached", "Make another agent private or upgrade"],
 	["persistent_agent_limit_reached", "Delete a persistent agent or upgrade"],
 	["billing_unavailable", "Billing is temporarily unavailable"],
 ])("%s maps to its own retryable startup action", (code, action) => {

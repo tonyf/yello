@@ -127,9 +127,9 @@ const ACTIONS = new Map<string, string>(
 		invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
 		organization_not_found:
 			"Check membership in the organization saved for this startup attempt, then resume the thread.",
-		// Servers before the persistent-agent quota still send public_agent_limit_reached.
+		// Servers before the persistent-agent quota count public agents and still send this code.
 		public_agent_limit_reached:
-			"Your plan's agent limit was reached. Delete a persistent agent or upgrade, then resume this thread to retry its saved startup attempt.",
+			"Your plan's public agent limit was reached. Make another agent private or upgrade, then resume this thread to retry its saved startup attempt.",
 		persistent_agent_limit_reached:
 			"Your plan's agent limit was reached. Delete a persistent agent or upgrade, then resume this thread to retry its saved startup attempt.",
 		billing_unavailable:

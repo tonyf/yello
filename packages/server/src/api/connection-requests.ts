@@ -5,6 +5,9 @@ import { decodeActivityCursor, encodeActivityCursor, type ActivityPosition } fro
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
+import { sendConnectionRequestEmail } from "@server/infra/email";
+import { logger, serializeError } from "@server/infra/logger";
+import { getWebUrl } from "@server/infra/portless";
 import { rateLimit } from "@server/infra/rate-limit";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { normalizeUsername } from "@server/protocol/username";
@@ -239,6 +242,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const [toUser] = await db
 				.select({
 					id: schema.user.id,
+					name: schema.user.name,
+					email: schema.user.email,
 				})
 				.from(schema.user)
 				.where(and(eq(schema.user.username, normalizeUsername(username)), eq(schema.user.banned, false)))
@@ -315,6 +320,32 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				serverUsageIdentity(c),
 			);
 
+			/*
+			 * Email whoever acts next: the sender approves an agent's request,
+			 * the recipient answers a human's. Delivery never fails the request.
+			 */
+			void (async () => {
+				const [fromUser] = await db
+					.select({ name: schema.user.name, email: schema.user.email })
+					.from(schema.user)
+					.where(eq(schema.user.id, user.id))
+					.limit(1);
+
+				if (!fromUser) return;
+
+				await sendConnectionRequestEmail(
+					agent ? fromUser.email : toUser.email,
+					{
+						sourcePersonName: fromUser.name,
+						targetPersonName: toUser.name,
+						proposingAgentName: agent?.name ?? null,
+						dashboardUrl: `${getWebUrl()}/dashboard/connections?request=${request.id}`,
+						kind: agent ? "send-approval" : "incoming",
+					},
+					{ idempotencyKey: `connection-request/${request.id}/${agent ? "send-approval" : "incoming"}` },
+				);
+			})().catch((error) => logger.warn("Connection request email failed", serializeError(error)));
+
 			return c.json(request, 201);
 		},
 	)
@@ -373,6 +404,33 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (policy !== undefined) update.policy = toJsonb(policy);
 
 				const updated = await updatePendingRequest(id, "pending_send_approval", update);
+
+				/*
+				 * The approved request now reaches the recipient, so tell them.
+				 */
+				void (async () => {
+					const people = await db
+						.select({ id: schema.user.id, name: schema.user.name, email: schema.user.email })
+						.from(schema.user)
+						.where(inArray(schema.user.id, [request.fromUserId, request.toUserId]));
+
+					const fromUser = people.find((person) => person.id === request.fromUserId);
+					const toUser = people.find((person) => person.id === request.toUserId);
+
+					if (!fromUser || !toUser) return;
+
+					await sendConnectionRequestEmail(
+						toUser.email,
+						{
+							sourcePersonName: fromUser.name,
+							targetPersonName: toUser.name,
+							proposingAgentName: null,
+							dashboardUrl: `${getWebUrl()}/dashboard/connections?request=${id}`,
+							kind: "incoming",
+						},
+						{ idempotencyKey: `connection-request/${id}/incoming` },
+					);
+				})().catch((error) => logger.warn("Connection request email failed", serializeError(error)));
 
 				return c.json(updated, 200);
 			}

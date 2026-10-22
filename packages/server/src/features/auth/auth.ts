@@ -191,11 +191,13 @@ export const auth = betterAuth({
 	},
 	emailVerification: {
 		sendOnSignUp: true,
+		// Opening the link proves the inbox, so the person continues signed in.
+		autoSignInAfterVerification: true,
 		sendVerificationEmail: async ({ user, url, token: _token }, _request) => {
 			const webUrl = getWebUrl();
 			const originalUrl = new URL(url);
 			const callback = originalUrl.searchParams.get("callbackURL");
-			const callbackURL = !callback || callback === "/" ? "/auth/sign-in" : callback;
+			const callbackURL = !callback || callback === "/" ? "/dashboard" : callback;
 			const params = new URLSearchParams({ token: originalUrl.searchParams.get("token") ?? "", callbackURL });
 			const verifyUrl = `${webUrl}/verify-email?${params.toString()}`;
 			await sendVerificationEmail(user.email, verifyUrl);

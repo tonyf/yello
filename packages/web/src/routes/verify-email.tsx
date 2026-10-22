@@ -1,7 +1,10 @@
+import { getAuthLinkURL } from "@better-auth-ui/core";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { z } from "zod";
-import { verificationSignInURL } from "@/lib/auth/verification-redirect";
+import { sessionQueryOptions } from "@/lib/auth-client";
+import { verificationDestination } from "@/lib/auth/verification-redirect";
+import { queryClient } from "@/lib/query-client";
 
 export const Route = createFileRoute("/verify-email")({
 	validateSearch: (search) => ({
@@ -19,7 +22,7 @@ function VerifyEmailPage() {
 
 function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL: string }) {
 	const navigate = useNavigate();
-	const signInURL = verificationSignInURL(callbackURL, window.location.origin);
+	const destination = verificationDestination(callbackURL, window.location.origin);
 	const [status, setStatus] = useState<"loading" | "success" | "error">(token ? "loading" : "error");
 	const [errorMessage, setErrorMessage] = useState(token ? "" : "No verification token provided.");
 
@@ -33,8 +36,10 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 				const response = await fetch(`/api/auth/verify-email?${params.toString()}`, { redirect: "manual" });
 
 				if (response.ok || response.status === 302 || response.type === "opaqueredirect") {
+					// The response carries the new session cookie; drop the signed-out cache before continuing.
+					await queryClient.invalidateQueries({ queryKey: sessionQueryOptions.queryKey });
 					setStatus("success");
-					setTimeout(() => navigate({ to: signInURL, replace: true }), 2000);
+					setTimeout(() => navigate({ to: destination, replace: true }), 1000);
 				} else {
 					const data = await response.json().catch(() => null);
 					setStatus("error");
@@ -47,7 +52,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 		};
 
 		verify();
-	}, [token, signInURL, navigate]);
+	}, [token, destination, navigate]);
 
 	return (
 		<div className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
@@ -82,7 +87,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 							</svg>
 						</div>
 						<h1 className="display text-2xl">Email verified</h1>
-						<p className="mt-2 text-muted-foreground">Your email is verified. Taking you to sign in&hellip;</p>
+						<p className="mt-2 text-muted-foreground">Your email is verified. Taking you to Yello&hellip;</p>
 					</>
 				)}
 
@@ -112,7 +117,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 						<h1 className="display text-2xl">Verification failed</h1>
 						<p className="mt-2 text-muted-foreground">{errorMessage}</p>
 						<Link
-							to={signInURL}
+							to={getAuthLinkURL("/auth/sign-in", destination)}
 							className="mt-6 inline-block text-sm text-highlight underline underline-offset-4 hover:no-underline"
 						>
 							Back to login

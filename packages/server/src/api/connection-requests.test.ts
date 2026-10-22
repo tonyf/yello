@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	agent: null as { id: string; name: string } | null,
 	findMany: vi.fn(),
+	findFirstConnection: vi.fn(),
+	findFirstRequest: vi.fn(),
+	update: vi.fn(),
+	sendConnectionRequestEmail: vi.fn(),
 	insert: vi.fn(),
 	select: vi.fn(),
 	selectRows: [] as unknown[],
@@ -11,18 +16,19 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@server/db", () => ({
 	db: {
 		query: {
-			connectionRequest: { findMany: mocks.findMany },
-			connection: { findFirst: vi.fn() },
+			connectionRequest: { findMany: mocks.findMany, findFirst: mocks.findFirstRequest },
+			connection: { findFirst: mocks.findFirstConnection },
 		},
 		insert: mocks.insert,
 		select: mocks.select,
+		update: mocks.update,
 	},
 }));
 
 vi.mock("@server/features/auth", () => ({
 	requireAuth: async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", { id: mocks.userId });
-		c.set("agent", null);
+		c.set("agent", mocks.agent);
 		await next();
 	},
 	requireHuman: async (_c: unknown, next: () => Promise<void>) => next(),
@@ -33,11 +39,18 @@ vi.mock("@server/infra/rate-limit", () => ({
 	rateLimit: () => async (_c: unknown, next: () => Promise<void>) => next(),
 }));
 
+vi.mock("@server/infra/email", () => ({
+	sendConnectionRequestEmail: mocks.sendConnectionRequestEmail,
+}));
+
+vi.mock("@server/infra/portless", () => ({ getWebUrl: () => "https://yello.test" }));
+
 import app from "./connection-requests";
 
 describe("connection request targets", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		mocks.agent = null;
 		mocks.userId = "00000000-0000-4000-8000-000000000001";
 		mocks.findMany.mockResolvedValue([]);
 		mocks.selectRows = [];
@@ -198,5 +211,121 @@ describe("connection request list policy privacy", () => {
 		const body = await response.json();
 		expect(body.data[0].policy).toEqual(policy);
 		expect(JSON.stringify(body)).toContain(privateInstructions);
+	});
+});
+
+describe("connection request emails", () => {
+	const requestId = "00000000-0000-4000-8000-0000000000aa";
+	const sender = { name: "Tony", email: "tony@example.test" };
+	const recipient = { id: "00000000-0000-4000-8000-000000000002", name: "Mira", email: "mira@example.test" };
+
+	beforeEach(() => {
+		vi.resetAllMocks();
+		mocks.agent = null;
+		mocks.userId = "00000000-0000-4000-8000-000000000001";
+		mocks.findFirstConnection.mockResolvedValue(undefined);
+		mocks.sendConnectionRequestEmail.mockResolvedValue(undefined);
+
+		/*
+		 * The first select resolves the recipient; the email lookup then resolves the sender.
+		 */
+		mocks.select
+			.mockImplementationOnce(() => ({ from: () => ({ where: () => ({ limit: async () => [recipient] }) }) }))
+			.mockImplementationOnce(() => ({ from: () => ({ where: () => ({ limit: async () => [sender] }) }) }));
+
+		mocks.insert.mockImplementation(() => ({
+			values: () => ({ onConflictDoNothing: () => ({ returning: async () => [{ id: requestId }] }) }),
+		}));
+	});
+
+	it("emails the recipient when a person sends a request", async () => {
+		const response = await app.request("/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ username: "mira" }),
+		});
+
+		expect(response.status).toBe(201);
+
+		await vi.waitFor(() =>
+			expect(mocks.sendConnectionRequestEmail).toHaveBeenCalledWith(
+				"mira@example.test",
+				{
+					sourcePersonName: "Tony",
+					targetPersonName: "Mira",
+					proposingAgentName: null,
+					dashboardUrl: `https://yello.test/dashboard/connections?request=${requestId}`,
+					kind: "incoming",
+				},
+				{ idempotencyKey: `connection-request/${requestId}/incoming` },
+			),
+		);
+	});
+
+	it("emails the sender for approval when their agent proposes a request", async () => {
+		mocks.agent = { id: "00000000-0000-4000-8000-0000000000bb", name: "trip-planner" };
+
+		const response = await app.request("/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ username: "mira", reason: "Plan the trip" }),
+		});
+
+		expect(response.status).toBe(201);
+
+		await vi.waitFor(() =>
+			expect(mocks.sendConnectionRequestEmail).toHaveBeenCalledWith(
+				"tony@example.test",
+				expect.objectContaining({ proposingAgentName: "trip-planner", kind: "send-approval" }),
+				{ idempotencyKey: `connection-request/${requestId}/send-approval` },
+			),
+		);
+	});
+
+	it("emails the recipient once the sender approves their agent's request", async () => {
+		mocks.select.mockReset();
+		mocks.select.mockImplementation(() => ({
+			from: () => ({
+				where: async () => [{ id: mocks.userId, ...sender }, recipient],
+			}),
+		}));
+		mocks.findFirstRequest.mockResolvedValue({
+			id: requestId,
+			fromUserId: mocks.userId,
+			toUserId: recipient.id,
+			status: "pending_send_approval",
+		});
+		mocks.update.mockImplementation(() => ({
+			set: () => ({ where: () => ({ returning: async () => [{ id: requestId, status: "pending" }] }) }),
+		}));
+
+		const response = await app.request(`/${requestId}`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ action: "approve_send" }),
+		});
+
+		expect(response.status).toBe(200);
+
+		await vi.waitFor(() =>
+			expect(mocks.sendConnectionRequestEmail).toHaveBeenCalledWith(
+				"mira@example.test",
+				expect.objectContaining({ sourcePersonName: "Tony", kind: "incoming" }),
+				{ idempotencyKey: `connection-request/${requestId}/incoming` },
+			),
+		);
+	});
+
+	it("still creates the request when the email fails", async () => {
+		mocks.sendConnectionRequestEmail.mockRejectedValue(new Error("Resend is down"));
+
+		const response = await app.request("/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ username: "mira" }),
+		});
+
+		expect(response.status).toBe(201);
+		await vi.waitFor(() => expect(mocks.sendConnectionRequestEmail).toHaveBeenCalled());
 	});
 });

@@ -62,7 +62,7 @@ test("a magic link creates a verified account and signs it in on first use only"
 	// The email points at the web confirmation page; its Sign in button opens the verify endpoint.
 	const confirmation = new URL(sentLink?.url ?? "");
 	expect(confirmation.pathname).toBe("/sign-in-link");
-	const link = { url: `${base}/api/auth/magic-link/verify?${confirmation.searchParams}` };
+	const link = { url: `${base}/api/auth/magic-link/verify?${new URLSearchParams(confirmation.hash.slice(1))}` };
 
 	const verify = await auth.handler(new Request(link.url));
 
@@ -92,7 +92,10 @@ test("an encoded continuation survives verification intact", async () => {
 	);
 
 	const confirmation = new URL(sent.find((message) => message.email === email)?.url ?? "");
-	const verify = await auth.handler(new Request(`${base}/api/auth/magic-link/verify?${confirmation.searchParams}`));
+
+	const verify = await auth.handler(
+		new Request(`${base}/api/auth/magic-link/verify?${new URLSearchParams(confirmation.hash.slice(1))}`),
+	);
 
 	// Better Auth 1.7.1 decoded the callback twice, splitting the nested device URL (patched; upstream #11174).
 	expect(verify.headers.get("location")).toBe(`${base}${continuation}`);

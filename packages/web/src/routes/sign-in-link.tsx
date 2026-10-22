@@ -1,10 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Wordmark } from "@/components/wordmark";
 
-const SignInLinkSearch = z.object({
+const SignInLinkFragment = z.object({
 	token: z.string().catch(""),
 	callbackURL: z.string().optional().catch(undefined),
 	errorCallbackURL: z.string().optional().catch(undefined),
@@ -12,24 +13,32 @@ const SignInLinkSearch = z.object({
 });
 
 export const Route = createFileRoute("/sign-in-link")({
-	validateSearch: (search) => SignInLinkSearch.parse(search),
 	component: SignInLinkPage,
 });
 
 /**
  * Magic-link emails land here instead of on the verify endpoint. Mail scanners fetch links but don't
  * click buttons, so the single-use token is spent only when the person signs in.
+ *
+ * The token travels in the URL fragment, which browsers never send to the server, and the page clears
+ * the fragment once read so it doesn't linger in history.
  */
 function SignInLinkPage() {
-	const search = Route.useSearch();
+	const [fragment] = useState(() =>
+		SignInLinkFragment.parse(Object.fromEntries(new URLSearchParams(window.location.hash.slice(1)))),
+	);
+
+	useEffect(() => {
+		window.history.replaceState(null, "", window.location.pathname);
+	}, []);
 
 	// Better Auth validates the callback URLs against trusted origins when the token is verified.
-	const params = new URLSearchParams({ token: search.token });
+	const params = new URLSearchParams({ token: fragment.token });
 
 	for (const [key, value] of [
-		["callbackURL", search.callbackURL],
-		["errorCallbackURL", search.errorCallbackURL],
-		["newUserCallbackURL", search.newUserCallbackURL],
+		["callbackURL", fragment.callbackURL],
+		["errorCallbackURL", fragment.errorCallbackURL],
+		["newUserCallbackURL", fragment.newUserCallbackURL],
 	] as const)
 		if (value) params.set(key, value);
 
@@ -46,7 +55,7 @@ function SignInLinkPage() {
 				<CardContent>
 					<Button
 						className="w-full"
-						disabled={!search.token}
+						disabled={!fragment.token}
 						onClick={() =>
 							window.location.assign(
 								`${import.meta.env.VITE_SERVER_URL ?? ""}/api/auth/magic-link/verify?${params.toString()}`,

@@ -95,7 +95,7 @@ export function NavUser({
 									<DropdownMenuItem
 										onSelect={() =>
 											void copy(
-												`${window.location.origin}/dashboard/connections?add=${user.username}`,
+												`${window.location.origin}/dashboard/connections?add=@${user.username}`,
 												"Link copied. Anyone who opens it can send you a connection request.",
 											)
 										}

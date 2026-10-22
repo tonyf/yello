@@ -30,16 +30,20 @@ export function InstallCliStep() {
 				</TabsList>
 				<TabsContent value="unix" className="flex flex-col gap-4">
 					<SetupCommand label="Install the CLI" command={CLI_INSTALL_COMMAND} />
-					<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
-					{/* Messaging runs under WSL on Windows, so the model belongs with the macOS / Linux steps. */}
+					{/* Signing in completes this card, so the download comes first and stays seen. */}
 					<SetupCommand
 						label="Download the privacy model"
 						command={CLI_PRIVACY_SETUP_COMMAND}
 						description={PRIVACY_SETUP_DESCRIPTION}
 					/>
+					<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
 				</TabsContent>
 				<TabsContent value="windows" className="flex flex-col gap-4">
 					<SetupCommand label="Install with PowerShell" command={CLI_WINDOWS_INSTALL_COMMAND} lang="powershell" />
+					<p className="text-sm text-muted-foreground">
+						Messaging runs in WSL on Windows. Open a WSL terminal and follow the macOS / Linux steps there,
+						including the privacy model download.
+					</p>
 					<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
 				</TabsContent>
 			</Tabs>

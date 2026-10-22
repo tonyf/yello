@@ -109,7 +109,7 @@ describe("NavUser sharing", () => {
 		render(<NavUser user={{ name: "Tony", email: "tony@example.test", avatar: "", username: "tony" }} />);
 		await user.click(screen.getByRole("button", { name: "Copy connect link" }));
 
-		expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/dashboard/connections?add=tony`);
+		expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/dashboard/connections?add=@tony`);
 		expect(mocks.toastSuccess).toHaveBeenCalled();
 	});
 

@@ -1475,6 +1475,8 @@ describe("connect links", () => {
 		expect(validate({ add: "@Mira" })).toMatchObject({ add: "mira", modal: "add" });
 		// The router JSON-parses search values, so a numeric handle arrives as a number.
 		expect(validate({ add: 1234 })).toMatchObject({ add: "1234", modal: "add" });
+		expect(validate({ add: "@true" })).toMatchObject({ add: "true", modal: "add" });
+		expect(validate({ add: true })).toMatchObject({ add: "true", modal: "add" });
 		expect(validate({ add: "../../../setup" })).toMatchObject({ add: undefined });
 		expect(validate({ add: "mira?x=1" })).toMatchObject({ add: undefined });
 		expect(validate({})).toMatchObject({ add: undefined, modal: undefined });

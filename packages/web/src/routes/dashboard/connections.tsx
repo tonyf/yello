@@ -55,11 +55,12 @@ function policyActionForRequest(dialog: PolicyDialogState, requestId: string) {
 
 /*
  * A shared connect link (?add=handle) opens Add contact with that handle filled in.
- * The router JSON-parses search values, so a handle like 1234 arrives as a number.
+ * The router JSON-parses search values, so copied links prefix the handle with @ to keep
+ * handles like 1234 or true as text. A bare value typed by hand may still arrive parsed.
  * Anything that is not handle-shaped is dropped before it can reach the lookup path.
  */
 const ConnectLinkHandle = z
-	.union([z.string(), z.number()])
+	.union([z.string(), z.number(), z.boolean()])
 	.transform((value) => String(value).trim().replace(/^@/, "").toLowerCase())
 	.pipe(z.string().regex(/^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/));
 

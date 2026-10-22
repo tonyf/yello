@@ -46,11 +46,16 @@ export function CLISetup({ destination }: { destination: string }) {
 							<TabsTrigger value="unix">macOS / Linux</TabsTrigger>
 							<TabsTrigger value="windows">Windows</TabsTrigger>
 						</TabsList>
-						<TabsContent value="unix">
+						<TabsContent value="unix" className="flex flex-col gap-4">
 							<SetupCommand
 								label="Install the CLI"
 								command={CLI_INSTALL_COMMAND}
 								description="Already installed? Run yello update before continuing."
+							/>
+							<SetupCommand
+								label="Download the privacy model"
+								command={CLI_PRIVACY_SETUP_COMMAND}
+								description={PRIVACY_SETUP_DESCRIPTION}
 							/>
 						</TabsContent>
 						<TabsContent value="windows">
@@ -66,13 +71,6 @@ export function CLISetup({ destination }: { destination: string }) {
 						command={CLI_LOGIN_COMMAND}
 						description="Your browser will open to approve the CLI connection."
 					/>
-					{platform === "unix" && (
-						<SetupCommand
-							label="Download the privacy model"
-							command={CLI_PRIVACY_SETUP_COMMAND}
-							description={PRIVACY_SETUP_DESCRIPTION}
-						/>
-					)}
 					{platform === "windows" ? (
 						<FieldDescription>
 							Messaging in Codex, Claude Code, and Pi requires WSL on Windows. The PowerShell installer supports

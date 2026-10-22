@@ -28,6 +28,7 @@ import { billingPlugin } from "./billing-plugin";
 import { cliLoginPlugin, recordCliLogin } from "./cli-login";
 import { authEmailNotificationsPlugin } from "./email-notifications";
 import { seatAwareAdapter } from "./seat-adapter";
+import { signupBrowserPlugin } from "./signup-browser";
 import { recordAccountCreation, validateSignupLegalAcceptance } from "./signup-legal";
 
 export const auth = betterAuth({
@@ -117,6 +118,7 @@ export const auth = betterAuth({
 		avatarPlugin(),
 		authEmailNotificationsPlugin(),
 		cliLoginPlugin(),
+		signupBrowserPlugin(),
 		bearer(),
 		admin(),
 		openAPI(),
@@ -195,7 +197,7 @@ export const auth = betterAuth({
 			const webUrl = getWebUrl();
 			const originalUrl = new URL(url);
 			const callback = originalUrl.searchParams.get("callbackURL");
-			const callbackURL = !callback || callback === "/" ? "/auth/sign-in" : callback;
+			const callbackURL = !callback || callback === "/" ? "/dashboard" : callback;
 			const params = new URLSearchParams({ token: originalUrl.searchParams.get("token") ?? "", callbackURL });
 			const verifyUrl = `${webUrl}/verify-email?${params.toString()}`;
 			await sendVerificationEmail(user.email, verifyUrl);

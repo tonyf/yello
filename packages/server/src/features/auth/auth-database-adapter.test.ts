@@ -13,7 +13,10 @@ vi.mock("@better-auth/drizzle-adapter/relations-v2", () => ({
 
 vi.mock("@server/db", () => ({ db: mocks.db }));
 
-vi.mock("@server/protocol/username", () => ({ usernamePluginOptions: {} }));
+vi.mock("@server/protocol/username", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/protocol/username")>()),
+	usernamePluginOptions: {},
+}));
 
 vi.mock("@server/features/billing", () => ({ autumn: { check: vi.fn() } }));
 
@@ -146,12 +149,13 @@ describe("Better Auth database adapter", () => {
 		await expect(options.databaseHooks?.user?.create?.before?.({ id: "user" }, null)).resolves.toBeUndefined();
 		expect(options.emailAndPassword?.requireEmailVerification).toBe(true);
 	});
-	it("replaces the default verification callback with sign-in", async () => {
+	it("continues verified people to the dashboard without signing in any browser", async () => {
 		await import("./auth");
 		const { sendVerificationEmail } = await import("@server/infra/email");
 
 		const options = mocks.betterAuth.mock.calls[0]?.[0] as {
 			emailVerification: {
+				autoSignInAfterVerification?: boolean;
 				sendVerificationEmail: (input: { user: { email: string }; url: string }) => Promise<void>;
 			};
 		};
@@ -163,6 +167,8 @@ describe("Better Auth database adapter", () => {
 		const link = new URL(vi.mocked(sendVerificationEmail).mock.calls.at(-1)?.[1] ?? "");
 		expect(link.pathname).toBe("/verify-email");
 		expect(link.searchParams.get("token")).toBe("test-token");
-		expect(link.searchParams.get("callbackURL")).toBe("/auth/sign-in");
+		expect(link.searchParams.get("callbackURL")).toBe("/dashboard");
+		// Sign-in after verification is bound to the signing-up browser by signupBrowserPlugin.
+		expect(options.emailVerification.autoSignInAfterVerification).toBeUndefined();
 	});
 });

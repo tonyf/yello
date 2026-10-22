@@ -20,7 +20,7 @@ function VerifyEmailPage() {
 	return <VerifyEmailResult key={token} token={token} callbackURL={callbackURL} />;
 }
 
-function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL: string }) {
+export function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL: string }) {
 	const navigate = useNavigate();
 	const destination = verificationDestination(callbackURL, window.location.origin);
 	const [status, setStatus] = useState<"loading" | "success" | "signIn" | "error">(token ? "loading" : "error");
@@ -46,7 +46,13 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 				 */
 				await invalidateSessionQuery();
 				const session = await queryClient.fetchQuery(sessionQueryOptions);
-				const signedIn = !!session.data;
+
+				// A browser signed in as someone else must not continue as them, so the
+				// session counts only when it belongs to the address this link verified.
+				// The server accepted the token, so its payload is a verified JWT body.
+				const payload = token.split(".")[1]?.replace(/-/g, "+").replace(/_/g, "/") ?? "";
+				const { email } = z.object({ email: z.string() }).parse(JSON.parse(atob(payload)));
+				const signedIn = session.data?.user.email === email;
 				setStatus(signedIn ? "success" : "signIn");
 				setTimeout(
 					() =>

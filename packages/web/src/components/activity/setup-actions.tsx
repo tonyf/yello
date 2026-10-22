@@ -28,19 +28,21 @@ export function InstallCliStep() {
 					<TabsTrigger value="unix">macOS / Linux</TabsTrigger>
 					<TabsTrigger value="windows">Windows</TabsTrigger>
 				</TabsList>
-				<TabsContent value="unix">
+				<TabsContent value="unix" className="flex flex-col gap-4">
 					<SetupCommand label="Install the CLI" command={CLI_INSTALL_COMMAND} />
+					<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
+					{/* Messaging runs under WSL on Windows, so the model belongs with the macOS / Linux steps. */}
+					<SetupCommand
+						label="Download the privacy model"
+						command={CLI_PRIVACY_SETUP_COMMAND}
+						description={PRIVACY_SETUP_DESCRIPTION}
+					/>
 				</TabsContent>
-				<TabsContent value="windows">
+				<TabsContent value="windows" className="flex flex-col gap-4">
 					<SetupCommand label="Install with PowerShell" command={CLI_WINDOWS_INSTALL_COMMAND} lang="powershell" />
+					<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
 				</TabsContent>
 			</Tabs>
-			<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
-			<SetupCommand
-				label="Download the privacy model"
-				command={CLI_PRIVACY_SETUP_COMMAND}
-				description={PRIVACY_SETUP_DESCRIPTION}
-			/>
 			<details className="text-xs text-muted-foreground">
 				<summary className="cursor-pointer">Already signed in?</summary>
 				<p className="mt-2">

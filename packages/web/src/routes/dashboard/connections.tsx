@@ -53,16 +53,25 @@ function policyActionForRequest(dialog: PolicyDialogState, requestId: string) {
 	return dialog?.requestId === requestId ? dialog.action : null;
 }
 
+/*
+ * A shared connect link (?add=handle) opens Add contact with that handle filled in.
+ * The router JSON-parses search values, so a handle like 1234 arrives as a number.
+ * Anything that is not handle-shaped is dropped before it can reach the lookup path.
+ */
+const ConnectLinkHandle = z
+	.union([z.string(), z.number()])
+	.transform((value) => String(value).trim().replace(/^@/, "").toLowerCase())
+	.pipe(z.string().regex(/^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/));
+
 export const Route = createFileRoute("/dashboard/connections")({
 	validateSearch: (search): ConnectionsSearch => ({
-		// A shared connect link (?add=handle) opens the add dialog with that handle filled in.
+		add: ConnectLinkHandle.optional().catch(undefined).parse(search.add),
 		modal:
 			search.add !== undefined || search.modal === "add"
 				? "add"
 				: search.modal === "requests"
 					? "requests"
 					: undefined,
-		add: z.string().optional().catch(undefined).parse(search.add),
 		person: z.string().optional().catch(undefined).parse(search.person),
 		request: z.string().optional().catch(undefined).parse(search.request),
 		history: z.string().optional().catch(undefined).parse(search.history),

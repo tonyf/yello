@@ -177,12 +177,10 @@ export function AddConnectionDialog({
 							input={input}
 						/>
 
-						{profile.isError ? (
-							<Alert variant="destructive">
-								<AlertTitle>Contact could not be found</AlertTitle>
-								<AlertDescription>{profile.error.message}</AlertDescription>
-							</Alert>
-						) : null}
+						<ConnectionLookupError
+							error={profile.error}
+							ownHandle={!!handle && handle === session?.user.username}
+						/>
 
 						{profile.data ? <ConnectionLookupProfile profile={profile} profileBio={profileBio} /> : null}
 						<ConnectionLookupActions
@@ -197,6 +195,26 @@ export function AddConnectionDialog({
 				)}
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+function ConnectionLookupError({ error, ownHandle }: { error: Error | null; ownHandle: boolean }) {
+	if (!error) return null;
+
+	// The lookup never returns yourself, so opening your own connect link explains that instead.
+	if (ownHandle)
+		return (
+			<Alert>
+				<AlertTitle>This is your handle</AlertTitle>
+				<AlertDescription>Send your connect link to someone else so they can request to connect.</AlertDescription>
+			</Alert>
+		);
+
+	return (
+		<Alert variant="destructive">
+			<AlertTitle>Contact could not be found</AlertTitle>
+			<AlertDescription>{error.message}</AlertDescription>
+		</Alert>
 	);
 }
 
@@ -276,25 +294,24 @@ function ConnectionLookupActions({
 	const sendWithDefaults = async (target: string) => {
 		try {
 			await request.mutateAsync({ username: target });
-
-			if (!isCurrent()) return;
-			onSent();
 			toast.success("Connection request sent");
+
+			if (isCurrent()) onSent();
 		} catch (error) {
-			if (!isCurrent()) return;
+			// Report the outcome even if the dialog closed meanwhile; the request may still exist.
 			toast.error(error instanceof Error ? error.message : "Could not send request");
 		}
 	};
 
 	return (
 		<DialogFooter>
-			<Button variant="outline" onClick={() => onOpenChange(false)}>
+			<Button variant="outline" disabled={sending} onClick={() => onOpenChange(false)}>
 				Cancel
 			</Button>
 			{profile.data ? (
 				<>
 					<Button
-						variant="outline"
+						variant="ghost"
 						disabled={!username || sending}
 						onClick={() => {
 							if (!username || !profile.data) return;

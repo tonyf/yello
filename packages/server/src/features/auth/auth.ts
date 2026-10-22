@@ -154,8 +154,10 @@ export const auth = betterAuth({
 		magicLink({
 			expiresIn: 60 * 10,
 			storeToken: "hashed",
+			// Mail scanners open links before people do, and opening the verify URL uses up the token.
+			// The email points at a page with a Sign in button, so only a person's click signs in.
 			sendMagicLink: async ({ email, url }) => {
-				await sendMagicLinkEmail(email, url);
+				await sendMagicLinkEmail(email, `${getWebUrl()}/sign-in-link?${new URL(url).searchParams}`);
 			},
 		}),
 		bearer(),

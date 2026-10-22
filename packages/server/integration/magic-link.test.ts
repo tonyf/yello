@@ -56,10 +56,15 @@ test("a magic link creates a verified account and signs it in on first use only"
 	);
 
 	expect(request.status).toBe(200);
-	const link = sent.find((message) => message.email === email);
-	expect(link).toBeDefined();
+	const sentLink = sent.find((message) => message.email === email);
+	expect(sentLink).toBeDefined();
 
-	const verify = await auth.handler(new Request(link?.url ?? ""));
+	// The email points at the web confirmation page; its Sign in button opens the verify endpoint.
+	const confirmation = new URL(sentLink?.url ?? "");
+	expect(confirmation.pathname).toBe("/sign-in-link");
+	const link = { url: `${base}/api/auth/magic-link/verify?${confirmation.searchParams}` };
+
+	const verify = await auth.handler(new Request(link.url));
 
 	expect(verify.status).toBe(302);
 	expect(verify.headers.get("location")).toBe(`${base}/dashboard`);
@@ -69,7 +74,7 @@ test("a magic link creates a verified account and signs it in on first use only"
 	expect(user?.emailVerified).toBe(true);
 
 	// The token is single-use.
-	const replay = await auth.handler(new Request(link?.url ?? ""));
+	const replay = await auth.handler(new Request(link.url));
 	expect(replay.headers.getSetCookie().join("\n")).not.toContain("session_token=");
 	expect(replay.headers.get("location")).toBe(`${base}/auth/sign-in?error=INVALID_TOKEN`);
 });

@@ -43,7 +43,7 @@ function profile(id = "profile-self") {
 		handle: "alice/test-agent",
 		description: null,
 		image: null,
-		visibility: "private",
+		visibility: "public",
 		userId: "user-self",
 		organizationId: null,
 		agentAuthId: "auth-self",

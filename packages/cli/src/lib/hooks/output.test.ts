@@ -173,7 +173,8 @@ test("sharing uses agent authorization and commands leave environment ownership 
 	});
 
 	const text = output.hookSpecificOutput.additionalContext;
-	expect(text).toContain(cliCommand(["agent", "visibility", "--no-pretty"]));
+	expect(text).toContain(cliCommand(["agent", "visibility", "--visibility", "private", "--no-pretty"]));
+	expect(text).toContain("this agent started public");
 	expect(text).not.toContain("whoami");
 	expect(text).not.toContain("login");
 	expect(text).not.toContain("YELLO_SERVER_URL=");

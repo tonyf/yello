@@ -87,8 +87,10 @@ async function loginAgent(input: {
 	);
 
 	const agent = record(created.agent);
-	expect(agent.visibility).toBe("private");
+	expect(agent.visibility).toBe("public");
 	await success(input.client, ["agent", "use", string(created.handle), "--session", input.session], "agent.use");
+	// Going private needs no approval, so publishing again exercises the owner-approval path.
+	await success(input.client, ["agent", "visibility", "--visibility", "private"], "agent.visibility");
 	const publish = input.client.spawn(["agent", "visibility", "--visibility", "public"]);
 
 	const approval = record(

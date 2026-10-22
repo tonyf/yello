@@ -77,7 +77,7 @@ export async function startIdentity(
 				name,
 				username,
 				phase: "ready",
-				sharing: directory.sharing ?? { visibility: "private", organizationId: null },
+				sharing: directory.sharing ?? { visibility: "public", organizationId: null },
 				identities: storage.listIdentities(serverUrl).filter(({ handle }) => handle.split("/").at(-1) === username),
 			},
 		);

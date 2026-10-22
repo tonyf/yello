@@ -4,7 +4,7 @@ import type { AgentSharing } from "@/lib/directory-sharing";
 type SharingUpdate = Pick<AgentSharing, "visibility"> & Partial<Pick<AgentSharing, "organizationId">>;
 
 function sharingInput(body: Partial<AgentSharing>): AgentSharing {
-	return { visibility: body.visibility ?? "private", organizationId: body.organizationId ?? null };
+	return { visibility: body.visibility ?? "public", organizationId: body.organizationId ?? null };
 }
 
 /** Minimal Agent Auth boundary for command fault injection; live integration uses CliE2EHarness. */
@@ -30,7 +30,7 @@ export function provisioningServer() {
 		beforePeerProfile: () => {},
 		profileUpdates: [] as Array<{ name?: string; description?: string }>,
 		username: "",
-		sharing: { visibility: "private", organizationId: null } as AgentSharing,
+		sharing: { visibility: "public", organizationId: null } as AgentSharing,
 		bootstrapInputs: [] as Array<Record<string, unknown>>,
 		sharingUpdates: [] as SharingUpdate[],
 		capabilityRequests: [] as string[][],

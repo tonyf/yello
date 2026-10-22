@@ -261,38 +261,40 @@ test.each(["private", "public", "organization"] as const)(
 	},
 );
 
-test("missing config remains private until an explicit change, and only an explicit save changes future defaults", async () => {
+test("missing config starts public until an explicit change, and only an explicit save changes future defaults", async () => {
 	const f = fixture();
 	const first = await f.run();
 	await f.expectReady(first);
 	expect(first.stdout).not.toMatch(/No folder sharing default|native question tool|delivery status/);
 	expect(f.storage.getStartup("codex:one")?.sharingQuestionOffered).toBeUndefined();
-	expect(f.api.state.sharing.visibility).toBe("private");
+	expect(f.api.state.bootstrapInputs[0]).toMatchObject({ visibility: "public", organizationId: null });
+	expect(f.api.state.sharing.visibility).toBe("public");
 	expect(readDirectorySharing(f.directory).sharing).toBeNull();
 	expect((await f.run()).stdout).not.toContain("No folder sharing default");
 	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
-	const changed = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
+	const changed = await f.run({ args: ["agent", "visibility", "--visibility", "private", "--no-pretty"], env });
 	expect(changed.exitCode, changed.stderr).toBe(0);
-	expect(f.api.state.capabilityRequests).toEqual([["profile:publish"]]);
 	const data = JSON.parse(changed.stdout).data;
-	expect(data.agent).toMatchObject({ kind: "ephemeral", visibility: "public" });
+	expect(data.agent).toMatchObject({ kind: "ephemeral", visibility: "private" });
 	expect(data.directoryDefault.question).toContain("all new chats");
 	expect(data.directoryDefault.saveCommand).toContain(f.directory);
 	expect(data.directoryDefault.saveCommand).toContain(entrypoint);
 	expect(readDirectorySharing(f.directory).sharing).toBeNull();
 
 	const saved = await f.run({
-		args: ["agent", "defaults", "--directory", f.directory, "--visibility", "public", "--no-pretty"],
+		args: ["agent", "defaults", "--directory", f.directory, "--visibility", "private", "--no-pretty"],
 		env,
 	});
 
 	expect(saved.exitCode).toBe(0);
-	expect(readDirectorySharing(f.directory).sharing).toEqual({ visibility: "public", organizationId: null });
-	const repeated = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
+	expect(readDirectorySharing(f.directory).sharing).toEqual({ visibility: "private", organizationId: null });
+	const repeated = await f.run({ args: ["agent", "visibility", "--visibility", "private", "--no-pretty"], env });
 	expect(JSON.parse(repeated.stdout).data.directoryDefault).toBeNull();
-	const makePrivate = await f.run({ args: ["agent", "visibility", "--visibility", "private", "--no-pretty"], env });
-	expect(JSON.parse(makePrivate.stdout).data.directoryDefault).not.toBeNull();
-	expect(readDirectorySharing(f.directory).sharing?.visibility).toBe("public");
+	const makePublic = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
+	expect(makePublic.exitCode, makePublic.stderr).toBe(0);
+	expect(f.api.state.capabilityRequests).toEqual([["profile:publish"]]);
+	expect(JSON.parse(makePublic.stdout).data.directoryDefault).not.toBeNull();
+	expect(readDirectorySharing(f.directory).sharing?.visibility).toBe("private");
 });
 
 test("Codex startup, resume, and compaction leave persistent delivery setup unoffered", async () => {
@@ -435,14 +437,14 @@ FileAgentStorage.prototype.update = function (change) {
 
 test("the sharing snapshot survives a failed preflight and config edits before recovery", async () => {
 	const f = fixture();
-	saveDirectorySharing(f.directory, { visibility: "public", organizationId: null });
+	saveDirectorySharing(f.directory, { visibility: "private", organizationId: null });
 	f.api.state.failPreflight = true;
 	expect(warning((await f.run()).stdout)).toContain("needs_action");
-	saveDirectorySharing(f.directory, { visibility: "private", organizationId: null });
+	saveDirectorySharing(f.directory, { visibility: "public", organizationId: null });
 	f.api.state.failPreflight = false;
-	expect(context((await f.run()).stdout)).toContain("Agent visibility: public");
+	expect(context((await f.run()).stdout)).toContain("Agent visibility: private");
 	expect(f.api.state.registrations).toBe(1);
-	expect(f.api.state.bootstrapInputs[0]?.visibility).toBe("public");
+	expect(f.api.state.bootstrapInputs[0]?.visibility).toBe("private");
 });
 
 test("visibility-only changes preserve organization scope and offer that scope as the folder default", async () => {

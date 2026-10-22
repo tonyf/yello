@@ -93,7 +93,7 @@ function claudeHookOutput(result: StartupResult): SessionStartOutput {
 
 	const question =
 		result.askSharing && result.directory && result.serverUrl
-			? ` No folder sharing default is saved for ${JSON.stringify(result.directory)}. Sharing setup is optional for an existing private same-owner exchange. If the user asked to continue an exchange or skip setup, keep the current visibility and continue without this question. Otherwise, run ${cliCommand(["agent", "visibility", "--no-pretty"])} to inspect available organizations, then use the host's native question tool to ask which Yello agent visibility to use: Private, Public to organization (only available organizations), Public, or Keep private and skip setup. Apply the user's choice with ${cliCommand(["agent", "visibility"])}, adding --visibility private, --visibility organization, or --visibility public (include --organization with the selected organization ID). If applying the choice fails, report that configuration was not changed and preserve messaging readiness. Only when returned, ask the directoryDefault question to offer saving it for all new chats started in this folder. Run its saveCommand only after the user chooses Yes. If questions are unavailable or dismissed, keep the agent private and leave the config unchanged. This setup question is offered once per chat.`
+			? ` No folder sharing default is saved for ${JSON.stringify(result.directory)}, so this agent started public: its profile is visible to the user's connections and shared organization members. Public is not a global directory and doesn't share this conversation's transcript. If the user asked to continue an exchange or skip setup, keep the current visibility and continue without this question. Otherwise, use the host's native question tool to ask whether to keep this agent visible to connections or make agents in this folder private. If the user chooses private, run ${cliCommand(["agent", "visibility", "--visibility", "private", "--no-pretty"])}, then run the returned directoryDefault saveCommand so new chats in this folder also start private. If changing visibility fails, report that configuration was not changed and preserve messaging readiness. If the user keeps it visible, or questions are unavailable or dismissed, leave the visibility and config unchanged. This setup question is offered once per chat.`
 			: "";
 
 	return {
@@ -124,9 +124,6 @@ const ACTIONS = new Map<string, string>(
 		invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
 		organization_not_found:
 			"Check membership in the organization saved for this startup attempt, then resume the thread.",
-		public_agent_limit_reached: "Free a public-agent slot before resuming this thread's saved startup attempt.",
-		billing_unavailable:
-			"Public-agent capacity could not be verified. Resume this thread to retry its saved attempt.",
 		native_configuration_required: "Update the coding tool and its Yello plugin, then resume this thread.",
 		pi_extension_required: "Load the Yello pi package, then run /yello-reconnect in this session.",
 		claude_channel_required:

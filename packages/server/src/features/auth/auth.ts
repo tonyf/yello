@@ -9,6 +9,7 @@ import {
 	sendChangeEmailConfirmationEmail,
 	sendDeleteAccountVerificationEmail,
 	sendExistingAccountEmail,
+	sendMagicLinkEmail,
 	sendOrganizationInvitationEmail,
 	sendPasswordChangedEmail,
 	sendResetPasswordEmail,
@@ -17,8 +18,8 @@ import {
 import { getWebUrl } from "@server/infra/portless";
 import { API_KEY_PREFIX } from "@server/protocol/api-keys";
 import { usernamePluginOptions } from "@server/protocol/username";
-import { betterAuth } from "better-auth";
-import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
+import { type BetterAuthOptions, betterAuth } from "better-auth";
+import { admin, bearer, magicLink, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { z } from "zod";
 import { agentAuthPlugin } from "./agents";
@@ -29,6 +30,14 @@ import { cliLoginPlugin, recordCliLogin } from "./cli-login";
 import { authEmailNotificationsPlugin } from "./email-notifications";
 import { seatAwareAdapter } from "./seat-adapter";
 import { recordAccountCreation, validateSignupLegalAcceptance } from "./signup-legal";
+
+const socialProviders: NonNullable<BetterAuthOptions["socialProviders"]> = {};
+
+if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET)
+	socialProviders.github = { clientId: process.env.GITHUB_CLIENT_ID, clientSecret: process.env.GITHUB_CLIENT_SECRET };
+
+if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)
+	socialProviders.google = { clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET };
 
 export const auth = betterAuth({
 	appName: "yello",
@@ -117,6 +126,14 @@ export const auth = betterAuth({
 		avatarPlugin(),
 		authEmailNotificationsPlugin(),
 		cliLoginPlugin(),
+		// Passwordless sign-in. A link creates the account on first use, so there is no password for
+		// someone who registered the address first to keep.
+		magicLink({
+			expiresIn: 60 * 10,
+			sendMagicLink: async ({ email, url }) => {
+				await sendMagicLinkEmail(email, url);
+			},
+		}),
 		bearer(),
 		admin(),
 		openAPI(),
@@ -176,6 +193,9 @@ export const auth = betterAuth({
 	},
 	// Human profiles are completed during first-sign-in onboarding.
 	// Signup Methods
+	// Each provider turns on when its credentials are configured; the web app lists the same
+	// providers through VITE_SOCIAL_PROVIDERS.
+	socialProviders,
 	emailAndPassword: {
 		enabled: true,
 		requireEmailVerification: true,

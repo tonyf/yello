@@ -156,11 +156,12 @@ const emptyData: ActivityData = {
 };
 
 const checklist: SetupChecklistProps = {
-	status: { cliLoggedIn: false, hasAgent: false, hasConnection: false },
+	status: { cliLoggedIn: false, hasAgent: false, hasPublicAgent: false, hasConnection: false },
 	isPending: false,
 	isError: false,
 	isFetching: false,
 	onRefresh: vi.fn(),
+	viewerId: "viewer",
 };
 
 function renderSetup(setup: Partial<SetupChecklistProps> = {}, props: Partial<ActivityViewProps> = {}) {
@@ -182,12 +183,73 @@ describe("Activity setup checklist", () => {
 		expect(movements.some((top) => top > 0)).toBe(false);
 	});
 
+	it.each([200, 403])("publishes the selected agent and waits for verified progress (%s)", async (status) => {
+		const user = userEvent.setup();
+		const onRefresh = vi.fn();
+
+		const agents = ["First agent", "Second agent"].map((name, index) => ({
+			agentId: `agent-${index}`,
+			name,
+			username: `agent-${index}`,
+			visibility: "private",
+			kind: "persistent",
+			organizationId: null,
+			description: null,
+			image: null,
+		}));
+
+		const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+			if (init?.method === "PATCH")
+				return Response.json(
+					status === 200
+						? { ...agents[1], id: "agent-1", userId: "viewer", visibility: "public" }
+						: { message: "Visibility update rejected" },
+					{ status },
+				);
+
+			return Response.json({ agents, pagination: { pageSize: 50, nextCursor: null } });
+		});
+
+		const { client } = renderSetup({
+			status: { cliLoggedIn: true, hasAgent: true, hasPublicAgent: false, hasConnection: false },
+			onRefresh,
+		});
+
+		act(() =>
+			client.setQueryData([...queryKeys.agents.list(), "viewer", "viewer", { search: "", kind: undefined }], {
+				pages: [{ agents, pagination: { pageSize: 50, nextCursor: null } }],
+				pageParams: [1],
+			}),
+		);
+		await user.click(await screen.findByRole("combobox", { name: "Agent" }));
+		await user.click(screen.getByRole("option", { name: "Second agent" }));
+		await user.click(screen.getByRole("button", { name: "Go public" }));
+		await waitFor(() =>
+			expect(fetch).toHaveBeenCalledWith(
+				"/api/agents/agent-1",
+				expect.objectContaining({
+					method: "PATCH",
+					body: JSON.stringify({ visibility: "public" }),
+				}),
+			),
+		);
+
+		if (status === 200) await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
+		else {
+			expect(await screen.findByRole("alert")).toHaveTextContent("Visibility update rejected");
+			expect(onRefresh).not.toHaveBeenCalled();
+		}
+
+		expect(screen.getByRole("checkbox", { name: "Go public" })).not.toBeChecked();
+		client.clear();
+	});
+
 	it("shows copyable installation, login, and agent instructions directly on the cards", async () => {
 		const user = userEvent.setup();
 		const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
 		renderSetup({}, { onRefresh: vi.fn().mockResolvedValue(undefined) });
-		expect(screen.getAllByRole("checkbox")).toHaveLength(3);
-		expect(screen.getByText("0 of 3 complete")).toBeInTheDocument();
+		expect(screen.getAllByRole("checkbox")).toHaveLength(4);
+		expect(screen.getByText("0 of 4 complete")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Copy install the cli" }));
 		expect(copy).toHaveBeenLastCalledWith(CLI_INSTALL_COMMAND);
 		await user.click(screen.getByRole("button", { name: "Copy sign in" }));
@@ -220,11 +282,12 @@ describe("Activity setup checklist", () => {
 	});
 
 	it("checks verified steps and keeps the remaining todos alongside arriving activity", () => {
-		const status = { cliLoggedIn: true, hasAgent: true, hasConnection: false };
+		const status = { cliLoggedIn: true, hasAgent: true, hasPublicAgent: true, hasConnection: false };
 		const view = renderSetup({ status });
-		expect(screen.getByText("2 of 3 complete")).toBeInTheDocument();
+		expect(screen.getByText("3 of 4 complete")).toBeInTheDocument();
 		expect(screen.getByRole("checkbox", { name: "Install the CLI and sign in" })).toBeChecked();
 		expect(screen.getByRole("checkbox", { name: "Connect your coding tool" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Go public" })).toBeChecked();
 		expect(screen.getByRole("checkbox", { name: "Add a friend" })).not.toBeChecked();
 		expect(screen.queryByRole("button", { name: "Copy install the cli" })).not.toBeInTheDocument();
 		view.rerender(<ActivityView {...view.props} data={data} />);
@@ -241,7 +304,7 @@ describe("Activity setup checklist", () => {
 	});
 
 	it("hides the checklist once setup is complete, even before activity arrives", () => {
-		renderSetup({ status: { cliLoggedIn: true, hasAgent: true, hasConnection: true } });
+		renderSetup({ status: { cliLoggedIn: true, hasAgent: true, hasPublicAgent: true, hasConnection: true } });
 		expect(screen.queryByRole("list", { name: "Setup checklist" })).not.toBeInTheDocument();
 		expect(screen.getByText("No activity yet.")).toBeInTheDocument();
 	});

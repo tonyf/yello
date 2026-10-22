@@ -55,6 +55,7 @@ function ActivityPage() {
 				isError: setup.isError,
 				isFetching: setup.isFetching,
 				onRefresh: setup.refetch,
+				viewerId,
 			}}
 			friends={contacts.friends}
 			activeChatIds={updates.activeChatIds}

@@ -10,7 +10,7 @@ export type SetupStatus = Awaited<ReturnType<typeof loadSetupStatus>>;
 export const setupQueryKey = (viewerId: string | undefined) => ["setup", viewerId];
 
 export function isSetupComplete(status: SetupStatus) {
-	return status.cliLoggedIn && status.hasAgent && status.hasConnection;
+	return status.cliLoggedIn && status.hasAgent && status.hasPublicAgent && status.hasConnection;
 }
 
 function retryableSetupError(error: Error | null) {

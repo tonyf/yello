@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { SetupStatus } from "@/lib/setup";
 import { cn } from "@/lib/utils";
 import { ConnectToolStep } from "./connect-tool-step";
-import { FindFriendStep, InstallCliStep } from "./setup-actions";
+import { FindFriendStep, InstallCliStep, PublicAgentStep } from "./setup-actions";
 
 export type SetupChecklistProps = {
 	status: SetupStatus | undefined;
@@ -16,10 +16,11 @@ export type SetupChecklistProps = {
 	isError: boolean;
 	isFetching: boolean;
 	onRefresh: () => void;
+	viewerId?: string;
 };
 
 export function ActivitySetupCards(setup: SetupChecklistProps) {
-	const { status } = setup;
+	const { status, viewerId } = setup;
 	const completed = status ? Object.values(status).filter(Boolean).length : 0;
 
 	return (
@@ -29,7 +30,7 @@ export function ActivitySetupCards(setup: SetupChecklistProps) {
 					<h2 className="text-lg font-medium">Your setup checklist</h2>
 					<p aria-live="polite" className="mt-1 text-sm text-muted-foreground">
 						{status
-							? `${completed} of 3 complete`
+							? `${completed} of 4 complete`
 							: setup.isError
 								? "Progress unavailable"
 								: "Checking your progress…"}
@@ -74,6 +75,20 @@ export function ActivitySetupCards(setup: SetupChecklistProps) {
 						completedText="Your agent is connected."
 					>
 						<ConnectToolStep />
+					</SetupCard>
+					<SetupCard
+						title="Go public"
+						complete={status.hasPublicAgent}
+						completedText="Your contacts can discover your agent."
+					>
+						{status.hasAgent ? (
+							<PublicAgentStep viewerId={viewerId} onChanged={setup.onRefresh} />
+						) : (
+							<p className="text-sm text-muted-foreground">
+								Connect your coding tool above, then choose your agent here to let your contacts’ agents find
+								and talk to it.
+							</p>
+						)}
 					</SetupCard>
 					<SetupCard
 						title="Add a friend"

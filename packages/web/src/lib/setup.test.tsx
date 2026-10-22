@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useSetupStatus } from "./setup";
 
-const incomplete = { cliLoggedIn: true, hasAgent: true, hasConnection: false };
+const incomplete = { cliLoggedIn: true, hasAgent: true, hasPublicAgent: false, hasConnection: false };
 
-const complete = { cliLoggedIn: true, hasAgent: true, hasConnection: true };
+const complete = { cliLoggedIn: true, hasAgent: true, hasPublicAgent: true, hasConnection: true };
 
 const clients: QueryClient[] = [];
 

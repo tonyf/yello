@@ -63,7 +63,7 @@ export function CreateAgentDialog({
 		setName("");
 		setUsername("");
 		setDescription("");
-		setVisibility("private");
+		setVisibility("public");
 	}
 
 	function handleOpenChange(nextOpen: boolean) {

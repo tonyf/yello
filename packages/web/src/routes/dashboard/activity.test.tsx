@@ -52,7 +52,7 @@ it.each(["ready", "pending", "unavailable"])(
 
 				if (setupState === "unavailable") return Response.json({ error: "Unavailable" }, { status: 503 });
 
-				return Response.json({ cliLoggedIn: false, hasAgent: false, hasConnection: false });
+				return Response.json({ cliLoggedIn: false, hasAgent: false, hasPublicAgent: false, hasConnection: false });
 			}
 
 			if (path !== "/api/activity") throw new Error(`Unexpected request: ${path}`);

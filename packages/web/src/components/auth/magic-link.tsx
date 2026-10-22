@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { magicLinkPlugin } from "@/lib/auth/magic-link-plugin";
+import { isReauthenticating, withReauthentication } from "@/lib/auth/reauthentication";
 import { cn } from "@/lib/utils";
 import { isAuthFormFieldInvalid, useAuthForm } from "./auth-form";
 import { MAGIC_LINK_SENT_STORAGE_KEY } from "./magic-link-sent";
@@ -70,7 +71,7 @@ export function MagicLink({ className, socialLayout, socialPosition = "bottom" }
 			await signInMagicLink({
 				callbackURL: `${baseURL}${redirectTo}`,
 				// An expired or already-used link returns to sign-in with the reason.
-				errorCallbackURL: `${baseURL}${getAuthLinkURL("/auth/sign-in", redirectTo)}`,
+				errorCallbackURL: `${baseURL}${withReauthentication(getAuthLinkURL("/auth/sign-in", redirectTo), isReauthenticating())}`,
 				email: value.email,
 			}),
 	});

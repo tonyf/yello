@@ -20,6 +20,7 @@ import { useIsMutating } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { isReauthenticating, withReauthentication } from "@/lib/auth/reauthentication";
 import { cn } from "@/lib/utils";
 import { LastUsedBadge } from "./last-login-method/last-used-badge";
 
@@ -85,7 +86,7 @@ export function ProviderButton({
 		signInSocial({
 			provider: providerId,
 			callbackURL,
-			errorCallbackURL: `${baseURL}${getAuthLinkURL("/auth/sign-in", redirectTo)}`,
+			errorCallbackURL: `${baseURL}${withReauthentication(getAuthLinkURL("/auth/sign-in", redirectTo), isReauthenticating())}`,
 			fetchOptions,
 		});
 	};

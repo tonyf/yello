@@ -4,6 +4,7 @@ import { useIsMutating } from "@tanstack/react-query";
 import { Lock, Mail } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { magicLinkPlugin } from "@/lib/auth/magic-link-plugin";
+import { isReauthenticating, withReauthentication } from "@/lib/auth/reauthentication";
 import { cn } from "@/lib/utils";
 import { useIsHydrated } from "./use-is-hydrated";
 
@@ -17,12 +18,6 @@ export type MagicLinkButtonProps = {
  *
  * @param view - Current auth view. On `"magicLink"` this links back to password sign-in.
  */
-function withReauthentication(href: string, reauthenticate: boolean) {
-	if (!reauthenticate) return href;
-
-	return `${href}${href.includes("?") ? "&" : "?"}reauthenticate=true`;
-}
-
 export function MagicLinkButton({ view }: MagicLinkButtonProps) {
 	const { basePaths, emailAndPassword, viewPaths, localization, redirectTo, Link } = useAuth();
 	const isHydrated = useIsHydrated();
@@ -56,7 +51,7 @@ export function MagicLinkButton({ view }: MagicLinkButtonProps) {
 					`${basePaths.auth}/${isMagicLinkView ? viewPaths.auth.signIn : magicLinkViewPaths.auth.magicLink}`,
 					redirectTo,
 				),
-				isHydrated && new URLSearchParams(window.location.search).get("reauthenticate") === "true",
+				isHydrated && isReauthenticating(),
 			)}
 			aria-disabled={isPending || undefined}
 			tabIndex={isPending ? -1 : undefined}

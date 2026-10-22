@@ -149,13 +149,13 @@ describe("Better Auth database adapter", () => {
 		await expect(options.databaseHooks?.user?.create?.before?.({ id: "user" }, null)).resolves.toBeUndefined();
 		expect(options.emailAndPassword?.requireEmailVerification).toBe(true);
 	});
-	it("signs people in when they verify and continues to the dashboard", async () => {
+	it("continues verified people to the dashboard without signing in any browser", async () => {
 		await import("./auth");
 		const { sendVerificationEmail } = await import("@server/infra/email");
 
 		const options = mocks.betterAuth.mock.calls[0]?.[0] as {
 			emailVerification: {
-				autoSignInAfterVerification: boolean;
+				autoSignInAfterVerification?: boolean;
 				sendVerificationEmail: (input: { user: { email: string }; url: string }) => Promise<void>;
 			};
 		};
@@ -168,6 +168,7 @@ describe("Better Auth database adapter", () => {
 		expect(link.pathname).toBe("/verify-email");
 		expect(link.searchParams.get("token")).toBe("test-token");
 		expect(link.searchParams.get("callbackURL")).toBe("/dashboard");
-		expect(options.emailVerification.autoSignInAfterVerification).toBe(true);
+		// Sign-in after verification is bound to the signing-up browser by signupBrowserPlugin.
+		expect(options.emailVerification.autoSignInAfterVerification).toBeUndefined();
 	});
 });

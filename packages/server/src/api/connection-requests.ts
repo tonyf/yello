@@ -217,6 +217,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post(
 		"/",
 		trackServerOperation("connection_request"),
+		rateLimit({
+			name: "connection-request-create",
+			limit: 30,
+			windowSeconds: 60 * 60,
+		}),
 		requireAgentCapability("connections:request"),
 		describeRoute({
 			description: "Create a connection request to a user by exact username.",
@@ -243,6 +248,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.select({
 					id: schema.user.id,
 					name: schema.user.name,
+					username: schema.user.username,
 					email: schema.user.email,
 				})
 				.from(schema.user)
@@ -322,11 +328,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			/*
 			 * Email whoever acts next: the sender approves an agent's request,
-			 * the recipient answers a human's. Delivery never fails the request.
+			 * the recipient answers a human's. Delivery never fails the request,
+			 * and the key allows one email per pair a day however often a request
+			 * is withdrawn and resent.
 			 */
 			void (async () => {
 				const [fromUser] = await db
-					.select({ name: schema.user.name, email: schema.user.email })
+					.select({ name: schema.user.name, username: schema.user.username, email: schema.user.email })
 					.from(schema.user)
 					.where(eq(schema.user.id, user.id))
 					.limit(1);
@@ -336,13 +344,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				await sendConnectionRequestEmail(
 					agent ? fromUser.email : toUser.email,
 					{
-						sourcePersonName: fromUser.name,
-						targetPersonName: toUser.name,
+						sourcePersonName: fromUser.name || `@${fromUser.username}`,
+						targetPersonName: toUser.name || `@${toUser.username}`,
 						proposingAgentName: agent?.name ?? null,
 						dashboardUrl: `${getWebUrl()}/dashboard/connections?request=${request.id}`,
 						kind: agent ? "send-approval" : "incoming",
 					},
-					{ idempotencyKey: `connection-request/${request.id}/${agent ? "send-approval" : "incoming"}` },
+					{
+						idempotencyKey: `connection-request/${user.id}/${toUser.id}/${agent ? "send-approval" : "incoming"}/${new Date().toISOString().slice(0, 10)}`,
+					},
 				);
 			})().catch((error) => logger.warn("Connection request email failed", serializeError(error)));
 
@@ -410,9 +420,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				 */
 				void (async () => {
 					const people = await db
-						.select({ id: schema.user.id, name: schema.user.name, email: schema.user.email })
+						.select({
+							id: schema.user.id,
+							name: schema.user.name,
+							username: schema.user.username,
+							email: schema.user.email,
+						})
 						.from(schema.user)
-						.where(inArray(schema.user.id, [request.fromUserId, request.toUserId]));
+						.where(
+							and(
+								inArray(schema.user.id, [request.fromUserId, request.toUserId]),
+								eq(schema.user.banned, false),
+							),
+						);
 
 					const fromUser = people.find((person) => person.id === request.fromUserId);
 					const toUser = people.find((person) => person.id === request.toUserId);
@@ -422,13 +442,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					await sendConnectionRequestEmail(
 						toUser.email,
 						{
-							sourcePersonName: fromUser.name,
-							targetPersonName: toUser.name,
+							sourcePersonName: fromUser.name || `@${fromUser.username}`,
+							targetPersonName: toUser.name || `@${toUser.username}`,
 							proposingAgentName: null,
 							dashboardUrl: `${getWebUrl()}/dashboard/connections?request=${id}`,
 							kind: "incoming",
 						},
-						{ idempotencyKey: `connection-request/${id}/incoming` },
+						{
+							idempotencyKey: `connection-request/${fromUser.id}/${toUser.id}/incoming/${new Date().toISOString().slice(0, 10)}`,
+						},
 					);
 				})().catch((error) => logger.warn("Connection request email failed", serializeError(error)));
 

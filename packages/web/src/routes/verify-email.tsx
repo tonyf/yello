@@ -2,7 +2,7 @@ import { getAuthLinkURL } from "@better-auth-ui/core";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { z } from "zod";
-import { sessionQueryOptions } from "@/lib/auth-client";
+import { authClient, invalidateSessionQuery, sessionQueryOptions } from "@/lib/auth-client";
 import { verificationDestination } from "@/lib/auth/verification-redirect";
 import { queryClient } from "@/lib/query-client";
 
@@ -23,7 +23,7 @@ function VerifyEmailPage() {
 function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL: string }) {
 	const navigate = useNavigate();
 	const destination = verificationDestination(callbackURL, window.location.origin);
-	const [status, setStatus] = useState<"loading" | "success" | "error">(token ? "loading" : "error");
+	const [status, setStatus] = useState<"loading" | "success" | "signIn" | "error">(token ? "loading" : "error");
 	const [errorMessage, setErrorMessage] = useState(token ? "" : "No verification token provided.");
 
 	useEffect(() => {
@@ -31,20 +31,31 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 
 		const verify = async () => {
 			try {
-				const params = new URLSearchParams({ token });
-				// Better Auth mounts this wildcard route outside ApiType, so it intentionally remains a raw fetch.
-				const response = await fetch(`/api/auth/verify-email?${params.toString()}`, { redirect: "manual" });
+				const { error } = await authClient.verifyEmail({ query: { token } });
 
-				if (response.ok || response.status === 302 || response.type === "opaqueredirect") {
-					// The response carries the new session cookie; drop the signed-out cache before continuing.
-					await queryClient.invalidateQueries({ queryKey: sessionQueryOptions.queryKey });
-					setStatus("success");
-					setTimeout(() => navigate({ to: destination, replace: true }), 1000);
-				} else {
-					const data = await response.json().catch(() => null);
+				if (error) {
 					setStatus("error");
-					setErrorMessage(data?.message || "Failed to verify email. The link may have expired.");
+					setErrorMessage(error.message || "Failed to verify email. The link may have expired.");
+
+					return;
 				}
+
+				/*
+				 * The server signs you in only in the browser that signed up.
+				 * Anywhere else, the email is verified and you sign in as usual.
+				 */
+				await invalidateSessionQuery();
+				const session = await queryClient.fetchQuery(sessionQueryOptions);
+				const signedIn = !!session.data;
+				setStatus(signedIn ? "success" : "signIn");
+				setTimeout(
+					() =>
+						navigate({
+							to: signedIn ? destination : getAuthLinkURL("/auth/sign-in", destination),
+							replace: true,
+						}),
+					1000,
+				);
 			} catch {
 				setStatus("error");
 				setErrorMessage("An unexpected error occurred. Please try again.");
@@ -65,7 +76,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 					</>
 				)}
 
-				{status === "success" && (
+				{(status === "success" || status === "signIn") && (
 					<>
 						<div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-chart-2/15 dark:bg-chart-2/20">
 							<svg
@@ -87,7 +98,11 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 							</svg>
 						</div>
 						<h1 className="display text-2xl">Email verified</h1>
-						<p className="mt-2 text-muted-foreground">Your email is verified. Taking you to Yello&hellip;</p>
+						<p className="mt-2 text-muted-foreground">
+							{status === "success"
+								? "Your email is verified. Taking you to Yello…"
+								: "Your email is verified. Taking you to sign in…"}
+						</p>
 					</>
 				)}
 

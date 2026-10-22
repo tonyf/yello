@@ -216,8 +216,17 @@ describe("connection request list policy privacy", () => {
 
 describe("connection request emails", () => {
 	const requestId = "00000000-0000-4000-8000-0000000000aa";
-	const sender = { name: "Tony", email: "tony@example.test" };
-	const recipient = { id: "00000000-0000-4000-8000-000000000002", name: "Mira", email: "mira@example.test" };
+	const sender = { name: "Tony", username: "tony", email: "tony@example.test" };
+
+	const recipient = {
+		id: "00000000-0000-4000-8000-000000000002",
+		name: "Mira",
+		username: "mira",
+		email: "mira@example.test",
+	};
+
+	const today = new Date().toISOString().slice(0, 10);
+	const pairKey = (kind: string) => `connection-request/${mocks.userId}/${recipient.id}/${kind}/${today}`;
 
 	beforeEach(() => {
 		vi.resetAllMocks();
@@ -257,7 +266,30 @@ describe("connection request emails", () => {
 					dashboardUrl: `https://yello.test/dashboard/connections?request=${requestId}`,
 					kind: "incoming",
 				},
-				{ idempotencyKey: `connection-request/${requestId}/incoming` },
+				{ idempotencyKey: pairKey("incoming") },
+			),
+		);
+	});
+
+	it("names a sender who has no display name by handle", async () => {
+		mocks.select.mockReset();
+		mocks.select
+			.mockImplementationOnce(() => ({ from: () => ({ where: () => ({ limit: async () => [recipient] }) }) }))
+			.mockImplementationOnce(() => ({
+				from: () => ({ where: () => ({ limit: async () => [{ ...sender, name: "" }] }) }),
+			}));
+
+		await app.request("/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ username: "mira" }),
+		});
+
+		await vi.waitFor(() =>
+			expect(mocks.sendConnectionRequestEmail).toHaveBeenCalledWith(
+				"mira@example.test",
+				expect.objectContaining({ sourcePersonName: "@tony" }),
+				expect.anything(),
 			),
 		);
 	});
@@ -277,7 +309,7 @@ describe("connection request emails", () => {
 			expect(mocks.sendConnectionRequestEmail).toHaveBeenCalledWith(
 				"tony@example.test",
 				expect.objectContaining({ proposingAgentName: "trip-planner", kind: "send-approval" }),
-				{ idempotencyKey: `connection-request/${requestId}/send-approval` },
+				{ idempotencyKey: pairKey("send-approval") },
 			),
 		);
 	});
@@ -311,7 +343,7 @@ describe("connection request emails", () => {
 			expect(mocks.sendConnectionRequestEmail).toHaveBeenCalledWith(
 				"mira@example.test",
 				expect.objectContaining({ sourcePersonName: "Tony", kind: "incoming" }),
-				{ idempotencyKey: `connection-request/${requestId}/incoming` },
+				{ idempotencyKey: pairKey("incoming") },
 			),
 		);
 	});

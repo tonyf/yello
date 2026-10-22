@@ -28,6 +28,7 @@ import { billingPlugin } from "./billing-plugin";
 import { cliLoginPlugin, recordCliLogin } from "./cli-login";
 import { authEmailNotificationsPlugin } from "./email-notifications";
 import { seatAwareAdapter } from "./seat-adapter";
+import { signupBrowserPlugin } from "./signup-browser";
 import { recordAccountCreation, validateSignupLegalAcceptance } from "./signup-legal";
 
 export const auth = betterAuth({
@@ -117,6 +118,7 @@ export const auth = betterAuth({
 		avatarPlugin(),
 		authEmailNotificationsPlugin(),
 		cliLoginPlugin(),
+		signupBrowserPlugin(),
 		bearer(),
 		admin(),
 		openAPI(),
@@ -191,8 +193,6 @@ export const auth = betterAuth({
 	},
 	emailVerification: {
 		sendOnSignUp: true,
-		// Opening the link proves the inbox, so the person continues signed in.
-		autoSignInAfterVerification: true,
 		sendVerificationEmail: async ({ user, url, token: _token }, _request) => {
 			const webUrl = getWebUrl();
 			const originalUrl = new URL(url);

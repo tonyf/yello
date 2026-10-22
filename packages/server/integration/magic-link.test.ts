@@ -51,7 +51,7 @@ test("a magic link creates a verified account and signs it in on first use only"
 		new Request(`${base}/api/auth/sign-in/magic-link`, {
 			method: "POST",
 			headers: { "content-type": "application/json", origin: base },
-			body: JSON.stringify({ email, callbackURL: "/dashboard" }),
+			body: JSON.stringify({ email, callbackURL: "/dashboard", errorCallbackURL: "/auth/sign-in" }),
 		}),
 	);
 
@@ -71,4 +71,5 @@ test("a magic link creates a verified account and signs it in on first use only"
 	// The token is single-use.
 	const replay = await auth.handler(new Request(link?.url ?? ""));
 	expect(replay.headers.getSetCookie().join("\n")).not.toContain("session_token=");
+	expect(replay.headers.get("location")).toBe(`${base}/auth/sign-in?error=INVALID_TOKEN`);
 });

@@ -69,6 +69,8 @@ export function MagicLink({ className, socialLayout, socialPosition = "bottom" }
 		onSubmit: async ({ value }) =>
 			await signInMagicLink({
 				callbackURL: `${baseURL}${redirectTo}`,
+				// An expired or already-used link returns to sign-in with the reason.
+				errorCallbackURL: `${baseURL}/auth/sign-in`,
 				email: value.email,
 			}),
 	});

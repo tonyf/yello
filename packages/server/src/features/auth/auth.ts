@@ -19,6 +19,7 @@ import { getWebUrl } from "@server/infra/portless";
 import { API_KEY_PREFIX } from "@server/protocol/api-keys";
 import { usernamePluginOptions } from "@server/protocol/username";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { admin, bearer, magicLink, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { z } from "zod";
@@ -29,15 +30,24 @@ import { billingPlugin } from "./billing-plugin";
 import { cliLoginPlugin, recordCliLogin } from "./cli-login";
 import { authEmailNotificationsPlugin } from "./email-notifications";
 import { seatAwareAdapter } from "./seat-adapter";
+import { signupBrowserPlugin } from "./signup-browser";
 import { recordAccountCreation, validateSignupLegalAcceptance } from "./signup-legal";
 
 const socialProviders: NonNullable<BetterAuthOptions["socialProviders"]> = {};
 
 if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET)
-	socialProviders.github = { clientId: process.env.GITHUB_CLIENT_ID, clientSecret: process.env.GITHUB_CLIENT_SECRET };
+	socialProviders.github = {
+		clientId: process.env.GITHUB_CLIENT_ID,
+		clientSecret: process.env.GITHUB_CLIENT_SECRET,
+		requireEmailVerification: true,
+	};
 
 if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)
-	socialProviders.google = { clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET };
+	socialProviders.google = {
+		clientId: process.env.GOOGLE_CLIENT_ID,
+		clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+		requireEmailVerification: true,
+	};
 
 export const auth = betterAuth({
 	appName: "yello",
@@ -55,6 +65,8 @@ export const auth = betterAuth({
 		"/api-key/list",
 		"/api-key/delete-all-expired-api-keys",
 	],
+	// OAuth and magic-link failures return to sign-in, which explains the error code.
+	onAPIError: { errorURL: `${getWebUrl()}/auth/sign-in` },
 	databaseHooks: {
 		session: {
 			create: {
@@ -66,7 +78,17 @@ export const auth = betterAuth({
 		},
 		user: {
 			create: {
-				before: validateSignupLegalAcceptance,
+				before: async (user, context) => {
+					// A provider account can only create a user for an address the provider verified.
+					// Otherwise a GitHub account with someone else's unverified email could claim it.
+					if (context?.path.startsWith("/callback/") && !user.emailVerified)
+						throw new APIError("FORBIDDEN", {
+							code: "email_not_verified",
+							message: "Verify this email with your provider, or sign up with email instead.",
+						});
+
+					return validateSignupLegalAcceptance(user, context);
+				},
 				after: async (user, context) => {
 					await identifyAnalyticsUser(user.id);
 					await recordAccountCreation(user, context);
@@ -126,10 +148,12 @@ export const auth = betterAuth({
 		avatarPlugin(),
 		authEmailNotificationsPlugin(),
 		cliLoginPlugin(),
+		signupBrowserPlugin(),
 		// Passwordless sign-in. A link creates the account on first use, so there is no password for
 		// someone who registered the address first to keep.
 		magicLink({
 			expiresIn: 60 * 10,
+			storeToken: "hashed",
 			sendMagicLink: async ({ email, url }) => {
 				await sendMagicLinkEmail(email, url);
 			},
@@ -215,7 +239,7 @@ export const auth = betterAuth({
 			const webUrl = getWebUrl();
 			const originalUrl = new URL(url);
 			const callback = originalUrl.searchParams.get("callbackURL");
-			const callbackURL = !callback || callback === "/" ? "/auth/sign-in" : callback;
+			const callbackURL = !callback || callback === "/" ? "/dashboard" : callback;
 			const params = new URLSearchParams({ token: originalUrl.searchParams.get("token") ?? "", callbackURL });
 			const verifyUrl = `${webUrl}/verify-email?${params.toString()}`;
 			await sendVerificationEmail(user.email, verifyUrl);

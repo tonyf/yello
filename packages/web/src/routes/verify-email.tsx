@@ -1,7 +1,10 @@
+import { getAuthLinkURL } from "@better-auth-ui/core";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { z } from "zod";
-import { verificationSignInURL } from "@/lib/auth/verification-redirect";
+import { authClient, invalidateSessionQuery, sessionQueryOptions } from "@/lib/auth-client";
+import { verificationDestination } from "@/lib/auth/verification-redirect";
+import { queryClient } from "@/lib/query-client";
 
 export const Route = createFileRoute("/verify-email")({
 	validateSearch: (search) => ({
@@ -17,10 +20,10 @@ function VerifyEmailPage() {
 	return <VerifyEmailResult key={token} token={token} callbackURL={callbackURL} />;
 }
 
-function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL: string }) {
+export function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL: string }) {
 	const navigate = useNavigate();
-	const signInURL = verificationSignInURL(callbackURL, window.location.origin);
-	const [status, setStatus] = useState<"loading" | "success" | "error">(token ? "loading" : "error");
+	const destination = verificationDestination(callbackURL, window.location.origin);
+	const [status, setStatus] = useState<"loading" | "success" | "signIn" | "error">(token ? "loading" : "error");
 	const [errorMessage, setErrorMessage] = useState(token ? "" : "No verification token provided.");
 
 	useEffect(() => {
@@ -28,18 +31,37 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 
 		const verify = async () => {
 			try {
-				const params = new URLSearchParams({ token });
-				// Better Auth mounts this wildcard route outside ApiType, so it intentionally remains a raw fetch.
-				const response = await fetch(`/api/auth/verify-email?${params.toString()}`, { redirect: "manual" });
+				const { error } = await authClient.verifyEmail({ query: { token } });
 
-				if (response.ok || response.status === 302 || response.type === "opaqueredirect") {
-					setStatus("success");
-					setTimeout(() => navigate({ to: signInURL, replace: true }), 2000);
-				} else {
-					const data = await response.json().catch(() => null);
+				if (error) {
 					setStatus("error");
-					setErrorMessage(data?.message || "Failed to verify email. The link may have expired.");
+					setErrorMessage(error.message || "Failed to verify email. The link may have expired.");
+
+					return;
 				}
+
+				/*
+				 * The server signs you in only in the browser that signed up.
+				 * Anywhere else, the email is verified and you sign in as usual.
+				 */
+				await invalidateSessionQuery();
+				const session = await queryClient.fetchQuery(sessionQueryOptions);
+
+				// A browser signed in as someone else must not continue as them, so the
+				// session counts only when it belongs to the address this link verified.
+				// The server accepted the token, so its payload is a verified JWT body.
+				const payload = token.split(".")[1]?.replace(/-/g, "+").replace(/_/g, "/") ?? "";
+				const { email } = z.object({ email: z.string() }).parse(JSON.parse(atob(payload)));
+				const signedIn = session.data?.user.email === email;
+				setStatus(signedIn ? "success" : "signIn");
+				setTimeout(
+					() =>
+						navigate({
+							to: signedIn ? destination : getAuthLinkURL("/auth/sign-in", destination),
+							replace: true,
+						}),
+					1000,
+				);
 			} catch {
 				setStatus("error");
 				setErrorMessage("An unexpected error occurred. Please try again.");
@@ -47,7 +69,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 		};
 
 		verify();
-	}, [token, signInURL, navigate]);
+	}, [token, destination, navigate]);
 
 	return (
 		<div className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
@@ -60,7 +82,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 					</>
 				)}
 
-				{status === "success" && (
+				{(status === "success" || status === "signIn") && (
 					<>
 						<div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-chart-2/15 dark:bg-chart-2/20">
 							<svg
@@ -82,7 +104,11 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 							</svg>
 						</div>
 						<h1 className="display text-2xl">Email verified</h1>
-						<p className="mt-2 text-muted-foreground">Your email is verified. Taking you to sign in&hellip;</p>
+						<p className="mt-2 text-muted-foreground">
+							{status === "success"
+								? "Your email is verified. Taking you to Yello…"
+								: "Your email is verified. Taking you to sign in…"}
+						</p>
 					</>
 				)}
 
@@ -112,7 +138,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 						<h1 className="display text-2xl">Verification failed</h1>
 						<p className="mt-2 text-muted-foreground">{errorMessage}</p>
 						<Link
-							to={signInURL}
+							to={getAuthLinkURL("/auth/sign-in", destination)}
 							className="mt-6 inline-block text-sm text-highlight underline underline-offset-4 hover:no-underline"
 						>
 							Back to login

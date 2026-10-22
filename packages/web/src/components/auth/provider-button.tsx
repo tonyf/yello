@@ -81,7 +81,7 @@ export function ProviderButton({
 			return;
 		}
 
-		signInSocial({ provider: providerId, callbackURL, fetchOptions });
+		signInSocial({ provider: providerId, callbackURL, errorCallbackURL: `${baseURL}/auth/sign-in`, fetchOptions });
 	};
 
 	return (

@@ -67,7 +67,14 @@ export const signupBrowserPlugin = () =>
 						const current = await getSessionFromCtx(context);
 
 						if (current?.user.id === user.id) return;
-						const session = await context.context.internalAdapter.createSession(user.id);
+
+						/*
+						 * The email is already verified. If no session can be made (a ban, a storage
+						 * error), the person signs in as usual instead of seeing a failed verification.
+						 */
+						const session = await context.context.internalAdapter.createSession(user.id).catch(() => null);
+
+						if (!session) return;
 						await setSessionCookie(context, { session, user });
 					}),
 				},

@@ -263,7 +263,7 @@ describe("connection request emails", () => {
 					sourcePersonName: "Tony",
 					targetPersonName: "Mira",
 					proposingAgentName: null,
-					dashboardUrl: `https://yello.test/dashboard/connections?request=${requestId}`,
+					dashboardUrl: "https://yello.test/dashboard/connections?modal=requests&tab=incoming",
 					kind: "incoming",
 				},
 				{ idempotencyKey: pairKey("incoming") },

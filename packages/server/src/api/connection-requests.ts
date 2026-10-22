@@ -339,7 +339,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.where(eq(schema.user.id, user.id))
 					.limit(1);
 
-				if (!fromUser) return;
+				// A sender with neither a name nor a handle has nothing to show the recipient.
+				if (!fromUser?.username) return;
 
 				await sendConnectionRequestEmail(
 					agent ? fromUser.email : toUser.email,
@@ -347,7 +348,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						sourcePersonName: fromUser.name || `@${fromUser.username}`,
 						targetPersonName: toUser.name || `@${toUser.username}`,
 						proposingAgentName: agent?.name ?? null,
-						dashboardUrl: `${getWebUrl()}/dashboard/connections?request=${request.id}`,
+						// The link names no request id so a same-day resend matches the idempotency key's payload.
+						dashboardUrl: `${getWebUrl()}/dashboard/connections?modal=requests&tab=${agent ? "outgoing" : "incoming"}`,
 						kind: agent ? "send-approval" : "incoming",
 					},
 					{
@@ -437,7 +439,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					const fromUser = people.find((person) => person.id === request.fromUserId);
 					const toUser = people.find((person) => person.id === request.toUserId);
 
-					if (!fromUser || !toUser) return;
+					if (!fromUser?.username || !toUser) return;
 
 					await sendConnectionRequestEmail(
 						toUser.email,
@@ -445,7 +447,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							sourcePersonName: fromUser.name || `@${fromUser.username}`,
 							targetPersonName: toUser.name || `@${toUser.username}`,
 							proposingAgentName: null,
-							dashboardUrl: `${getWebUrl()}/dashboard/connections?request=${id}`,
+							dashboardUrl: `${getWebUrl()}/dashboard/connections?modal=requests&tab=incoming`,
 							kind: "incoming",
 						},
 						{

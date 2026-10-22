@@ -220,6 +220,7 @@ type ConnectionRequestActionsProps = {
 	denyPending: boolean;
 	withdrawPending: boolean;
 	onAccept: () => void;
+	onReviewRules: () => void;
 	onReject: () => void;
 	onApprove: () => void;
 	onDeny: () => void;
@@ -251,6 +252,7 @@ function IncomingRequestActions({
 	acceptPending,
 	rejectPending,
 	onAccept,
+	onReviewRules,
 	onReject,
 }: ConnectionRequestActionsProps) {
 	return (
@@ -274,6 +276,17 @@ function IncomingRequestActions({
 			>
 				{rejectPending ? <Spinner data-icon="inline-start" /> : <XIcon data-icon="inline-start" />}
 				Reject
+			</Button>
+			<Button
+				className={
+					actionSize === "default" ? "col-span-2 w-full sm:w-auto" : "col-span-2 h-11 w-full sm:h-7 sm:w-auto"
+				}
+				size={actionSize}
+				variant="ghost"
+				disabled={isMutating}
+				onClick={onReviewRules}
+			>
+				Review rules
 			</Button>
 		</div>
 	);
@@ -520,7 +533,14 @@ function RequestActionControls({
 			approvePending={approveSendMutation.isPending}
 			denyPending={denySendMutation.isPending}
 			withdrawPending={withdrawMutation.isPending}
-			onAccept={() => setPolicyAction("accept")}
+			onAccept={() =>
+				// Accepting without a policy applies your default rules; Review rules sets them first.
+				acceptMutation.mutate(
+					{ requestId: request.id },
+					{ onError: (error) => showRequestActionError(error, "Could not accept connection request") },
+				)
+			}
+			onReviewRules={() => setPolicyAction("accept")}
 			onReject={() =>
 				rejectMutation.mutate(request.id, {
 					onError: (error) => showRequestActionError(error, "Could not reject connection request"),

@@ -9,7 +9,13 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useOwnedAgents, useUpdateAgent } from "@/lib/queries";
-import { CLI_INSTALL_COMMAND, CLI_LOGIN_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
+import {
+	CLI_INSTALL_COMMAND,
+	CLI_LOGIN_COMMAND,
+	CLI_PRIVACY_SETUP_COMMAND,
+	CLI_WINDOWS_INSTALL_COMMAND,
+	PRIVACY_SETUP_DESCRIPTION,
+} from "@/lib/setup-commands";
 
 export function InstallCliStep() {
 	return (
@@ -30,6 +36,11 @@ export function InstallCliStep() {
 				</TabsContent>
 			</Tabs>
 			<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
+			<SetupCommand
+				label="Download the privacy model"
+				command={CLI_PRIVACY_SETUP_COMMAND}
+				description={PRIVACY_SETUP_DESCRIPTION}
+			/>
 			<details className="text-xs text-muted-foreground">
 				<summary className="cursor-pointer">Already signed in?</summary>
 				<p className="mt-2">

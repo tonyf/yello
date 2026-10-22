@@ -140,6 +140,8 @@ export function AddConnectionDialog({
 	const normalizedInput = normalizeHandle(input);
 	const currentEpoch = dialogEpoch;
 	const profileBio = profile.data?.profile.bio?.trim();
+	const isCurrent = () => open && currentEpoch === committedEpoch.current;
+	const close = () => onOpenChange(false);
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -156,9 +158,9 @@ export function AddConnectionDialog({
 						key={policyTarget.username}
 						name={policyTarget.name}
 						username={policyTarget.username}
-						isCurrent={() => open && currentEpoch === committedEpoch.current}
+						isCurrent={isCurrent}
 						onBack={() => setPolicyTarget(undefined)}
-						onSent={() => onOpenChange(false)}
+						onSent={close}
 					/>
 				) : (
 					<>
@@ -188,6 +190,8 @@ export function AddConnectionDialog({
 							profile={profile}
 							setPolicyTarget={setPolicyTarget}
 							normalizedInput={normalizedInput}
+							isCurrent={isCurrent}
+							onSent={close}
 						/>
 					</>
 				)}
@@ -241,7 +245,7 @@ function ConnectionLookupForm({
 						</InputGroupAddon>
 					</InputGroup>
 					<FieldDescription>
-						Ask your contact for their handle. You’ll review sharing rules before sending a request.
+						Ask your contact for their handle. Your default sharing rules apply, and you can review them first.
 					</FieldDescription>
 				</Field>
 			</FieldGroup>
@@ -254,31 +258,62 @@ function ConnectionLookupActions({
 	profile,
 	setPolicyTarget,
 	normalizedInput,
+	isCurrent,
+	onSent,
 }: {
 	onOpenChange: (open: boolean) => void;
 	profile: ReturnType<typeof useConnectionRequestTarget>;
 	setPolicyTarget: (target: { name: string; username: string }) => void;
 	normalizedInput: string;
+	isCurrent: () => boolean;
+	onSent: () => void;
 }) {
+	const username = profile.data?.profile.username;
+	const request = useCreateDiscoveryConnectionRequest();
+	const sending = request.isPending;
+
+	// Without a policy body the connection uses your default rules, which stay editable afterward.
+	const sendWithDefaults = async (target: string) => {
+		try {
+			await request.mutateAsync({ username: target });
+
+			if (!isCurrent()) return;
+			onSent();
+			toast.success("Connection request sent");
+		} catch (error) {
+			if (!isCurrent()) return;
+			toast.error(error instanceof Error ? error.message : "Could not send request");
+		}
+	};
+
 	return (
 		<DialogFooter>
 			<Button variant="outline" onClick={() => onOpenChange(false)}>
 				Cancel
 			</Button>
 			{profile.data ? (
-				<Button
-					className="w-full sm:w-auto"
-					disabled={!profile.data.profile.username}
-					onClick={() => {
-						const username = profile.data?.profile.username;
-
-						if (!username) return;
-						setPolicyTarget({ name: profile.data.profile.name, username });
-					}}
-				>
-					<UserPlusIcon data-icon="inline-start" />
-					Review rules
-				</Button>
+				<>
+					<Button
+						variant="outline"
+						disabled={!username || sending}
+						onClick={() => {
+							if (!username || !profile.data) return;
+							setPolicyTarget({ name: profile.data.profile.name, username });
+						}}
+					>
+						Review rules
+					</Button>
+					<Button
+						className="w-full sm:w-auto"
+						disabled={!username || sending}
+						onClick={() => {
+							if (username) void sendWithDefaults(username);
+						}}
+					>
+						{sending ? <Spinner data-icon="inline-start" /> : <UserPlusIcon data-icon="inline-start" />}
+						Send request
+					</Button>
+				</>
 			) : (
 				<Button form="contact-lookup-form" disabled={!normalizedInput || profile.isFetching} type="submit">
 					{profile.isFetching ? <Spinner data-icon="inline-start" /> : <SearchIcon data-icon="inline-start" />}

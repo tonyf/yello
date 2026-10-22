@@ -20,6 +20,12 @@ export const CLI_WINDOWS_INSTALL_COMMAND =
 
 export const CLI_LOGIN_COMMAND = "yello login";
 
+// Sends fail until the local privacy model is installed, so setup screens name it up front.
+export const CLI_PRIVACY_SETUP_COMMAND = "yello privacy setup";
+
+export const PRIVACY_SETUP_DESCRIPTION =
+	"Downloads the local privacy model once, about 2.8 GB. Your agent can't send messages until it finishes, so start it now.";
+
 export const AGENT_ONBOARDING_URL = "https://yello.sh/onboarding.md";
 
 export const SETUP_GUIDE_URL = "/docs/get-started";

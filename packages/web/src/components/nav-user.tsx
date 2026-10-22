@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
-import { CircleUserRoundIcon, EllipsisVerticalIcon, LogOutIcon } from "lucide-react";
+import { AtSignIcon, CircleUserRoundIcon, EllipsisVerticalIcon, LinkIcon, LogOutIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { UserView } from "@/components/auth/user/user-view";
@@ -23,6 +23,7 @@ export function NavUser({
 		name: string;
 		email: string;
 		avatar: string;
+		username?: string | null;
 		role?: string | null;
 	};
 }) {
@@ -30,6 +31,15 @@ export function NavUser({
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const [signingOut, setSigningOut] = useState(false);
+
+	async function copy(text: string, copied: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			toast.success(copied);
+		} catch {
+			toast.error(`Couldn't copy. Your handle is @${user.username}.`);
+		}
+	}
 
 	async function handleSignOut() {
 		if (signingOut) return;
@@ -75,6 +85,28 @@ export function NavUser({
 							</div>
 						</DropdownMenuLabel>
 						<DropdownMenuSeparator />
+						{user.username && (
+							<>
+								<DropdownMenuGroup>
+									<DropdownMenuItem onSelect={() => void copy(`@${user.username}`, "Handle copied")}>
+										<AtSignIcon />
+										Copy handle
+									</DropdownMenuItem>
+									<DropdownMenuItem
+										onSelect={() =>
+											void copy(
+												`${window.location.origin}/dashboard/connections?add=${user.username}`,
+												"Link copied. Anyone who opens it can send you a connection request.",
+											)
+										}
+									>
+										<LinkIcon />
+										Copy connect link
+									</DropdownMenuItem>
+								</DropdownMenuGroup>
+								<DropdownMenuSeparator />
+							</>
+						)}
 						<DropdownMenuGroup>
 							<DropdownMenuItem asChild>
 								<Link onClick={closeMobileSidebar} to="/dashboard/settings/$view" params={{ view: "account" }}>

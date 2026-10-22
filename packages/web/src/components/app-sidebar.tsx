@@ -76,6 +76,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 							name: user.name,
 							email: user.email,
 							avatar: user.image ?? "",
+							username: user.username,
 						}}
 					/>
 				)}

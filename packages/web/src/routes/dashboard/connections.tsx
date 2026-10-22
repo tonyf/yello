@@ -27,6 +27,7 @@ import { useConnectionRequests, useOrganizations, useOwnedAgents } from "@/lib/q
 
 type ConnectionsSearch = {
 	modal?: "add" | "requests";
+	add?: string;
 	person?: string;
 	request?: string;
 	history?: string;
@@ -54,7 +55,14 @@ function policyActionForRequest(dialog: PolicyDialogState, requestId: string) {
 
 export const Route = createFileRoute("/dashboard/connections")({
 	validateSearch: (search): ConnectionsSearch => ({
-		modal: search.modal === "add" || search.modal === "requests" ? search.modal : undefined,
+		// A shared connect link (?add=handle) opens the add dialog with that handle filled in.
+		modal:
+			search.add !== undefined || search.modal === "add"
+				? "add"
+				: search.modal === "requests"
+					? "requests"
+					: undefined,
+		add: z.string().optional().catch(undefined).parse(search.add),
 		person: z.string().optional().catch(undefined).parse(search.person),
 		request: z.string().optional().catch(undefined).parse(search.request),
 		history: z.string().optional().catch(undefined).parse(search.history),
@@ -71,6 +79,7 @@ function useConnectionsController() {
 
 	const {
 		modal,
+		add: addHandle,
 		person: requestedPersonId,
 		request: requestedRequestId,
 		history: historyRequestId,
@@ -274,6 +283,7 @@ function useConnectionsController() {
 
 	return {
 		modal,
+		addHandle,
 		historyRequestId,
 		openAdd,
 		closeAdd,
@@ -324,6 +334,7 @@ type ConnectionsController = ReturnType<typeof useConnectionsController> & { vie
 function ConnectionsView({ controller }: { controller: ConnectionsController }) {
 	const {
 		modal,
+		addHandle,
 		historyRequestId,
 		openAdd,
 		closeAdd,
@@ -349,7 +360,12 @@ function ConnectionsView({ controller }: { controller: ConnectionsController }) 
 	} = controller;
 
 	const addDialog = (
-		<AddConnectionDialog onOpenChange={(open) => (open ? openAdd() : closeAdd())} open={modal === "add"} />
+		<AddConnectionDialog
+			key={addHandle}
+			initialHandle={addHandle}
+			onOpenChange={(open) => (open ? openAdd() : closeAdd())}
+			open={modal === "add"}
+		/>
 	);
 
 	const dialogs = (
@@ -855,7 +871,9 @@ function acceptSelectedRequest(controller: ConnectionsController, request: Conne
 
 function connectionDialogActions(navigate: ReturnType<typeof Route.useNavigate>) {
 	const openAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: "add" }), replace: true });
-	const closeAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: undefined }), replace: true });
+
+	const closeAdd = () =>
+		void navigate({ search: (previous) => ({ ...previous, modal: undefined, add: undefined }), replace: true });
 
 	const openRequestHistory = (tab: ConnectionRequestsTab = "incoming") =>
 		void navigate({ search: (previous) => ({ ...previous, modal: "requests", tab }), replace: true });

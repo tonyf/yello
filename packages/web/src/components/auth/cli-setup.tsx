@@ -11,9 +11,11 @@ import {
 	CODEX_PLUGIN_COMMAND,
 	CLI_INSTALL_COMMAND,
 	CLI_LOGIN_COMMAND,
+	CLI_PRIVACY_SETUP_COMMAND,
 	CLI_WINDOWS_INSTALL_COMMAND,
 	HOST_SETUP_GUIDES,
 	PI_INSTALL_COMMAND,
+	PRIVACY_SETUP_DESCRIPTION,
 	SKILL_INSTALL_COMMAND,
 } from "@/lib/setup-commands";
 
@@ -64,6 +66,13 @@ export function CLISetup({ destination }: { destination: string }) {
 						command={CLI_LOGIN_COMMAND}
 						description="Your browser will open to approve the CLI connection."
 					/>
+					{platform === "unix" && (
+						<SetupCommand
+							label="Download the privacy model"
+							command={CLI_PRIVACY_SETUP_COMMAND}
+							description={PRIVACY_SETUP_DESCRIPTION}
+						/>
+					)}
 					{platform === "windows" ? (
 						<FieldDescription>
 							Messaging in Codex, Claude Code, and Pi requires WSL on Windows. The PowerShell installer supports

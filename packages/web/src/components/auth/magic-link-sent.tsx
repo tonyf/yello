@@ -1,3 +1,4 @@
+import { getAuthLinkURL } from "@better-auth-ui/core";
 import { useAuth, useAuthPlugin } from "@better-auth-ui/react";
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,7 +27,7 @@ export type MagicLinkSentProps = {
  * @returns The magic-link-sent card React element
  */
 export function MagicLinkSent({ className }: MagicLinkSentProps) {
-	const { basePaths, emailAndPassword, localization, viewPaths, Link } = useAuth();
+	const { basePaths, emailAndPassword, localization, redirectTo, viewPaths, Link } = useAuth();
 	const { localization: magicLinkLocalization } = useAuthPlugin(magicLinkPlugin);
 
 	const isHydrated = useIsHydrated();
@@ -57,7 +58,10 @@ export function MagicLinkSent({ className }: MagicLinkSentProps) {
 					<div className="flex flex-col gap-3 items-center w-full mt-4">
 						<FieldDescription className="text-center">
 							{localization.auth.needToCreateAnAccount}{" "}
-							<Link href={`${basePaths.auth}/${viewPaths.auth.signUp}`} className="underline underline-offset-4">
+							<Link
+								href={getAuthLinkURL(`${basePaths.auth}/${viewPaths.auth.signUp}`, redirectTo)}
+								className="underline underline-offset-4"
+							>
 								{localization.auth.signUp}
 							</Link>
 						</FieldDescription>

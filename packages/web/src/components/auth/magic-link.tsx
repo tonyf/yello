@@ -173,7 +173,10 @@ export function MagicLink({ className, socialLayout, socialPosition = "bottom" }
 					<div className="flex flex-col gap-3 items-center w-full mt-4">
 						<FieldDescription className="text-center">
 							{localization.auth.needToCreateAnAccount}{" "}
-							<Link href={`${basePaths.auth}/${viewPaths.auth.signUp}`} className="underline underline-offset-4">
+							<Link
+								href={getAuthLinkURL(`${basePaths.auth}/${viewPaths.auth.signUp}`, redirectTo)}
+								className="underline underline-offset-4"
+							>
 								{localization.auth.signUp}
 							</Link>
 						</FieldDescription>

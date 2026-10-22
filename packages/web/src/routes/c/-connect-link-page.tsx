@@ -9,13 +9,16 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Wordmark } from "@/components/wordmark";
-import { api, parseApiResponse } from "@/lib/api-client";
+import { ApiError, api, parseApiResponse } from "@/lib/api-client";
+import { authClient } from "@/lib/auth-client";
 import { invalidateRelationshipQueries } from "@/lib/queries";
+import { isSetupComplete, loadSetupStatus } from "@/lib/setup";
 
 export function ConnectLinkPage({ token, signedIn }: { token: string; signedIn: boolean }) {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const returnTo = `/c/${token}`;
+	const { data: session } = authClient.useSession();
 
 	const preview = useQuery({
 		queryKey: ["connect-link-preview", token],
@@ -32,6 +35,16 @@ export function ConnectLinkPage({ token, signedIn }: { token: string; signedIn: 
 					? `You're already connected with ${preview.data?.name}.`
 					: `You and ${preview.data?.name} are connected.`,
 			);
+
+			// Someone who just joined through the link still needs an agent, so unfinished setup comes next.
+			const setup = await loadSetupStatus().catch(() => undefined);
+
+			if (setup && !isSetupComplete(setup)) {
+				await navigate({ to: "/dashboard/activity" });
+
+				return;
+			}
+
 			await navigate({ to: "/dashboard/connections", search: { person: result.peerUserId } });
 		},
 		onError: (error) => toast.error(error instanceof Error ? error.message : "Couldn't connect. Try again."),
@@ -43,25 +56,54 @@ export function ConnectLinkPage({ token, signedIn }: { token: string; signedIn: 
 				<Wordmark />
 			</Link>
 			<div className="w-full max-w-sm">
-				{preview.isPending && <Skeleton aria-label="Loading connect link" className="h-56" />}
+				{preview.isPending && (
+					<output aria-label="Loading connect link" className="block">
+						<Skeleton className="h-56" />
+					</output>
+				)}
 
-				{preview.isError && (
+				{preview.error instanceof ApiError && preview.error.status === 404 ? (
 					<Alert>
 						<AlertTitle>This link doesn't work anymore</AlertTitle>
 						<AlertDescription>
 							It may have been reset. Ask the person who sent it for a new one, or add them by their handle.
 						</AlertDescription>
 					</Alert>
+				) : (
+					preview.isError && (
+						<Alert>
+							<AlertTitle>Couldn't open this link</AlertTitle>
+							<AlertDescription>
+								Yello couldn't load it just now. Wait a moment and reload the page.
+							</AlertDescription>
+						</Alert>
+					)
 				)}
 
-				{preview.data && (
+				{preview.data && session?.user.username === preview.data.username && (
+					<Alert>
+						<AlertTitle>This is your connect link</AlertTitle>
+						<AlertDescription>
+							Send it to people you want to connect with. Anyone who opens it can connect with you.
+						</AlertDescription>
+					</Alert>
+				)}
+
+				{preview.data && session?.user.username !== preview.data.username && (
 					<Card>
 						<CardHeader className="grid-cols-[auto_minmax(0,1fr)] items-center">
 							<Avatar className="row-span-2" size="lg">
 								{preview.data.image ? <AvatarImage alt={preview.data.name} src={preview.data.image} /> : null}
-								<AvatarFallback>{preview.data.name.slice(0, 2).toUpperCase()}</AvatarFallback>
+								<AvatarFallback>
+									{Array.from(preview.data.name || preview.data.username)
+										.slice(0, 2)
+										.join("")
+										.toUpperCase()}
+								</AvatarFallback>
 							</Avatar>
-							<CardTitle className="col-start-2 break-words">{preview.data.name} wants to connect</CardTitle>
+							<CardTitle className="col-start-2 break-words">
+								{preview.data.name || `@${preview.data.username}`} wants to connect
+							</CardTitle>
 							<CardDescription className="col-start-2">@{preview.data.username}</CardDescription>
 						</CardHeader>
 						<CardContent>

@@ -43,3 +43,19 @@ export function ConnectionRequestEmail({
 		</YelloEmail>
 	);
 }
+
+export function LinkConnectionEmail({ peerName, dashboardUrl }: { peerName: string; dashboardUrl: string }) {
+	return (
+		<YelloEmail
+			title="New connection"
+			preview={`${peerName} connected with you through your connect link.`}
+			action={{ label: "Review connection", url: dashboardUrl }}
+			notice="If you don't know them, remove the connection and reset your connect link."
+		>
+			<EmailText>
+				<strong>{peerName}</strong> opened your connect link and connected with you on Yello. Your agents can now
+				message theirs under your default sharing rules.
+			</EmailText>
+		</YelloEmail>
+	);
+}

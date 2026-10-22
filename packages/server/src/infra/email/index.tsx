@@ -1,4 +1,4 @@
-import { ConnectionRequestEmail } from "@server/infra/email/templates/connection-request-email";
+import { ConnectionRequestEmail, LinkConnectionEmail } from "@server/infra/email/templates/connection-request-email";
 import type { ReactElement } from "react";
 import { render, toPlainText } from "react-email";
 import { Resend } from "resend";
@@ -163,6 +163,19 @@ export const sendConnectionRequestEmail = async (
 			: `Approval needed: ${input.proposingAgentName ?? "Your agent"} wants to connect with ${input.targetPersonName}`;
 
 	await sendReactEmail(email, subject, <ConnectionRequestEmail {...input} />, options);
+};
+
+export const sendLinkConnectionEmail = async (
+	email: string,
+	input: { peerName: string; dashboardUrl: string },
+	options?: { idempotencyKey?: string },
+) => {
+	await sendReactEmail(
+		email,
+		`${input.peerName} connected with you on Yello`,
+		<LinkConnectionEmail {...input} />,
+		options,
+	);
 };
 
 export const sendExistingAccountEmail = async (email: string, url: string) => {

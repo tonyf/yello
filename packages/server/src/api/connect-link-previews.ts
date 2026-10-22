@@ -36,10 +36,10 @@ const app = new Hono().get(
 					.limit(1)
 			: [];
 
-		if (!owner?.username) return c.json({ error: "This connect link doesn't work anymore." }, 404);
-
 		c.header("Cache-Control", "no-store");
 		c.header("X-Robots-Tag", "noindex");
+
+		if (!owner?.username) return c.json({ error: "This connect link doesn't work anymore." }, 404);
 
 		return c.json({ name: owner.name, username: owner.username, image: owner.image }, 200);
 	},

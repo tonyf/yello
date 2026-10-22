@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
 	accept: vi.fn(),
 	navigate: vi.fn(),
 	success: vi.fn(),
+	username: null as string | null,
+	setup: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -19,7 +21,23 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("sonner", () => ({ toast: { success: mocks.success, error: vi.fn() } }));
 
+vi.mock("@/lib/auth-client", () => ({
+	authClient: { useSession: () => ({ data: mocks.username ? { user: { username: mocks.username } } : null }) },
+}));
+
+vi.mock("@/lib/setup", () => ({
+	loadSetupStatus: mocks.setup,
+	isSetupComplete: (status: { done: boolean }) => status.done,
+}));
+
+class ApiError extends Error {
+	constructor(readonly status: number) {
+		super("failed");
+	}
+}
+
 vi.mock("@/lib/api-client", () => ({
+	ApiError,
 	api: {
 		"connect-link-previews": { ":token": { $get: mocks.preview } },
 		"connect-links": { ":token": { accept: { $post: mocks.accept } } },
@@ -50,6 +68,8 @@ function renderPage(signedIn: boolean) {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.preview.mockResolvedValue({ name: "Tony", username: "tony", image: null });
+	mocks.username = null;
+	mocks.setup.mockResolvedValue({ done: true });
 });
 
 describe("ConnectLinkPage", () => {
@@ -79,10 +99,36 @@ describe("ConnectLinkPage", () => {
 		expect(mocks.success).toHaveBeenCalledWith("You and Tony are connected.");
 	});
 
+	test("sends someone with unfinished setup to the checklist after connecting", async () => {
+		mocks.accept.mockResolvedValue({ peerUserId: "tony-id", alreadyConnected: false });
+		mocks.setup.mockResolvedValue({ done: false });
+		renderPage(true);
+
+		await userEvent.click(await screen.findByRole("button", { name: "Connect with Tony" }));
+
+		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/dashboard/activity" }));
+	});
+
 	test("explains a link that was reset", async () => {
-		mocks.preview.mockResolvedValue(new Error("This connect link doesn't work anymore."));
+		mocks.preview.mockResolvedValue(new ApiError(404));
 		renderPage(false);
 
 		expect(await screen.findByText("This link doesn't work anymore")).toBeInTheDocument();
+	});
+
+	test("doesn't blame the link for a rate limit or outage", async () => {
+		mocks.preview.mockResolvedValue(new ApiError(429));
+		renderPage(false);
+
+		expect(await screen.findByText("Couldn't open this link")).toBeInTheDocument();
+		expect(screen.queryByText("This link doesn't work anymore")).not.toBeInTheDocument();
+	});
+
+	test("recognizes the owner's own link", async () => {
+		mocks.username = "tony";
+		renderPage(true);
+
+		expect(await screen.findByText("This is your connect link")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Connect with/ })).not.toBeInTheDocument();
 	});
 });

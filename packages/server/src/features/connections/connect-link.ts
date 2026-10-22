@@ -1,14 +1,21 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { eq } from "drizzle-orm";
 
-const developmentKey = randomBytes(32);
-
 const MAC_BYTES = 16;
 
+/*
+ * Links outlive deploys, so their key derives from the auth secret under its own label. Production
+ * refuses to start without BETTER_AUTH_SECRET (infra/env.ts); development falls back to a key that
+ * lasts one process. Rotating the auth secret invalidates every shared link.
+ */
+const linkKey = process.env.BETTER_AUTH_SECRET
+	? Buffer.from(hkdfSync("sha256", process.env.BETTER_AUTH_SECRET, "", "yello:connect-link:v1", 32))
+	: randomBytes(32);
+
 function mac(userId: string, version: number) {
-	return createHmac("sha256", process.env.BETTER_AUTH_SECRET ?? developmentKey)
+	return createHmac("sha256", linkKey)
 		.update(`yello:connect-link:v1:${userId}:${version}`)
 		.digest()
 		.subarray(0, MAC_BYTES);
@@ -26,7 +33,7 @@ export function connectLinkToken(userId: string, version: number) {
 export async function resolveConnectLinkToken(token: string) {
 	const bytes = Buffer.from(token, "base64url");
 
-	if (token.length > 64 || bytes.length !== 16 + MAC_BYTES) return null;
+	if (bytes.length !== 16 + MAC_BYTES) return null;
 	const hex = bytes.subarray(0, 16).toString("hex");
 	const userId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 

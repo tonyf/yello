@@ -2,13 +2,16 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAuth, requireHuman } from "@server/features/auth";
+import { usersShareOrganization } from "@server/features/connections/access";
 import { connectLinkToken, resolveConnectLinkToken } from "@server/features/connections/connect-link";
 import { serverUsageIdentity } from "@server/http/server-usage";
+import { sendLinkConnectionEmail } from "@server/infra/email";
+import { logger, serializeError } from "@server/infra/logger";
 import { getWebUrl } from "@server/infra/portless";
 import { rateLimit } from "@server/infra/rate-limit";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { ConnectLinkAcceptResponse, ConnectLinkResponse, ConnectLinkTokenParams } from "@server/schemas/connect-links";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
@@ -67,6 +70,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post(
 		"/:token/accept",
 		rateLimit({ name: "connect-link-accept", limit: 30, windowSeconds: 60 * 60 }),
+		// Accepting connects the signed-in person, so only Yello's own pages may ask for it.
+		async (c, next) => {
+			const origin = c.req.header("origin");
+
+			if (origin && origin !== new URL(getWebUrl()).origin && origin !== new URL(c.req.url).origin)
+				return c.json({ error: "This request must come from Yello." }, 403);
+
+			await next();
+		},
 		describeRoute({
 			description:
 				"Connect with the person who shared this link. Sharing the link was their consent, so no request is filed.",
@@ -86,14 +98,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			const [owner] = ownerId
 				? await db
-						.select({ id: schema.user.id })
+						.select({ id: schema.user.id, name: schema.user.name, email: schema.user.email })
 						.from(schema.user)
-						.where(and(eq(schema.user.id, ownerId), eq(schema.user.banned, false)))
+						.where(
+							and(eq(schema.user.id, ownerId), eq(schema.user.banned, false), isNotNull(schema.user.username)),
+						)
 						.limit(1)
 				: [];
 
 			/*
-			 * A reset or forged link and a banned owner look the same to the visitor.
+			 * A reset or forged link, a banned owner, and an owner without a profile look the same.
 			 */
 			if (!owner) return c.json({ error: "This connect link doesn't work anymore." }, 404);
 
@@ -103,11 +117,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (owner.id === user.id) return c.json({ error: "This is your own connect link." }, 400);
 
 			const [userAId, userBId] = user.id < owner.id ? [user.id, owner.id] : [owner.id, user.id];
+			const shareOrganization = await usersShareOrganization(user.id, owner.id);
 
 			/*
-			 * One transaction creates the connection, starts both directions on live default rules
-			 * (clearing any custom policy from an earlier connection), and retires pending requests
-			 * between the pair, which the connection now answers.
+			 * One transaction creates the connection and settles both directions' rules.
+			 *
+			 * A pending request between the pair is accepted rather than discarded, and its sender
+			 * keeps the policy they chose. People who share an organization keep any rules they
+			 * already set for each other. Otherwise each direction starts on live defaults, which
+			 * clears a custom policy left from an earlier connection.
 			 */
 			const alreadyConnected = await db.transaction(async (tx) => {
 				const [created] = await tx
@@ -118,21 +136,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 				if (!created) return true;
 
-				for (const [from, to] of [
-					[user.id, owner.id],
-					[owner.id, user.id],
-				] as const) {
-					await tx
-						.insert(schema.connectionPreference)
-						.values({ userId: from, peerUserId: to, policy: null })
-						.onConflictDoUpdate({
-							target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
-							set: { policy: null },
-						});
-				}
-
-				await tx
-					.delete(schema.connectionRequest)
+				const pending = await tx
+					.update(schema.connectionRequest)
+					.set({ acceptedAt: new Date() })
 					.where(
 						and(
 							inArray(schema.connectionRequest.status, ["pending_send_approval", "pending"]),
@@ -147,12 +153,66 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 								),
 							),
 						),
-					);
+					)
+					.returning({ fromUserId: schema.connectionRequest.fromUserId, policy: schema.connectionRequest.policy });
+
+				for (const [from, to] of [
+					[user.id, owner.id],
+					[owner.id, user.id],
+				] as const) {
+					const requested = pending.find((request) => request.fromUserId === from && request.policy !== null);
+
+					if (requested) {
+						await tx
+							.insert(schema.connectionPreference)
+							.values({ userId: from, peerUserId: to, policy: requested.policy })
+							.onConflictDoUpdate({
+								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
+								set: { policy: requested.policy },
+							});
+
+						continue;
+					}
+
+					const reset = tx
+						.insert(schema.connectionPreference)
+						.values({ userId: from, peerUserId: to, policy: null });
+
+					await (shareOrganization
+						? reset.onConflictDoNothing()
+						: reset.onConflictDoUpdate({
+								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
+								set: { policy: null },
+							}));
+				}
 
 				return false;
 			});
 
-			if (!alreadyConnected) captureServerUsage({ event: "connect_link_accepted" }, serverUsageIdentity(c));
+			if (!alreadyConnected) {
+				captureServerUsage({ event: "connect_link_accepted" }, serverUsageIdentity(c));
+
+				/*
+				 * Tell the owner who used their link, so a stranger with a leaked link is noticed.
+				 * Delivery never fails the accept.
+				 */
+				void (async () => {
+					const [visitor] = await db
+						.select({ name: schema.user.name, username: schema.user.username })
+						.from(schema.user)
+						.where(eq(schema.user.id, user.id))
+						.limit(1);
+
+					await sendLinkConnectionEmail(
+						owner.email,
+						{
+							peerName: visitor?.name || `@${visitor?.username}`,
+							dashboardUrl: `${getWebUrl()}/dashboard/connections?person=${user.id}`,
+						},
+						{ idempotencyKey: `connect-link/${owner.id}/${user.id}` },
+					);
+				})().catch((error) => logger.warn("Connect link email failed", serializeError(error)));
+			}
 
 			return c.json({ peerUserId: owner.id, alreadyConnected }, 200);
 		},

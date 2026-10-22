@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-export const ConnectLinkTokenParams = z.strictObject({ token: z.string().min(1).max(64) });
+// Tokens are exactly 32 bytes of unpadded base64url, so every link has one spelling.
+export const ConnectLinkTokenParams = z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 
 export const ConnectLinkResponse = z.object({ url: z.url() });
 

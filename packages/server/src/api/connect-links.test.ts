@@ -24,6 +24,10 @@ vi.mock("@server/infra/rate-limit", () => ({
 
 vi.mock("@server/infra/portless", () => ({ getWebUrl: () => "https://yello.test" }));
 
+const email = vi.hoisted(() => ({ send: vi.fn().mockResolvedValue(undefined) }));
+
+vi.mock("@server/infra/email", () => ({ sendLinkConnectionEmail: email.send }));
+
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import previews from "./connect-link-previews";
@@ -64,6 +68,8 @@ beforeAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
+	email.send.mockClear();
+	await db.delete(s.organization);
 	await db.delete(s.user);
 	await db.insert(s.user).values([
 		{ id: tony, name: "Tony", username: "tony", email: "tony@example.test", createdAt: now },
@@ -83,13 +89,12 @@ describe("connect links", () => {
 		expect(await response.json()).toEqual({ name: "Tony", username: "tony", image: null });
 	});
 
-	it("connects on accept with live default rules and retires pending requests", async () => {
+	it("connects on accept with live default rules and tells the owner", async () => {
 		await db.insert(s.connectionPreference).values({
 			userId: mira,
 			peerUserId: tony,
 			policy: { version: 1, rules: { communication: { pii: { modes: { email: "allow" } } } } },
 		});
-		await db.insert(s.connectionRequest).values({ fromUserId: mira, toUserId: tony, sendApprovedAt: now });
 
 		const token = await linkOf(tony);
 		const response = await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" });
@@ -100,10 +105,56 @@ describe("connect links", () => {
 		// A custom policy from an earlier connection doesn't carry over.
 		const preferences = await db.select().from(s.connectionPreference);
 		expect(preferences.map((row) => row.policy)).toEqual([null, null]);
-		expect(await db.select().from(s.connectionRequest)).toHaveLength(0);
+		await vi.waitFor(() =>
+			expect(email.send).toHaveBeenCalledWith(
+				"tony@example.test",
+				{ peerName: "Mira", dashboardUrl: `https://yello.test/dashboard/connections?person=${mira}` },
+				{ idempotencyKey: `connect-link/${tony}/${mira}` },
+			),
+		);
 
 		const again = await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" });
 		expect(await again.json()).toEqual({ peerUserId: tony, alreadyConnected: true });
+	});
+
+	it("accepts a pending request between the pair and keeps its sender's policy", async () => {
+		const chosen = { version: 1 as const, rules: { communication: { pii: { modes: { email: "deny" as const } } } } };
+		await db
+			.insert(s.connectionRequest)
+			.values({ fromUserId: tony, toUserId: mira, sendApprovedAt: now, policy: chosen });
+
+		const token = await linkOf(tony);
+		expect((await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" })).status).toBe(200);
+
+		const [request] = await db.select().from(s.connectionRequest);
+		expect(request?.status).toBe("accepted");
+
+		const [tonyToMira] = await db
+			.select()
+			.from(s.connectionPreference)
+			.where(and(eq(s.connectionPreference.userId, tony), eq(s.connectionPreference.peerUserId, mira)));
+
+		expect(tonyToMira?.policy).toEqual(chosen);
+	});
+
+	it("keeps rules organization members already set for each other", async () => {
+		const chosen = { version: 1 as const, rules: { communication: { pii: { modes: { phone: "deny" as const } } } } };
+		const [org] = await db.insert(s.organization).values({ name: "Acme", slug: "acme", createdAt: now }).returning();
+		await db.insert(s.member).values([
+			{ userId: tony, organizationId: org!.id, role: "member", createdAt: now },
+			{ userId: mira, organizationId: org!.id, role: "member", createdAt: now },
+		]);
+		await db.insert(s.connectionPreference).values({ userId: tony, peerUserId: mira, policy: chosen });
+
+		const token = await linkOf(tony);
+		expect((await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" })).status).toBe(200);
+
+		const [tonyToMira] = await db
+			.select()
+			.from(s.connectionPreference)
+			.where(and(eq(s.connectionPreference.userId, tony), eq(s.connectionPreference.peerUserId, mira)));
+
+		expect(tonyToMira?.policy).toEqual(chosen);
 	});
 
 	it("stops accepting a link once it is reset", async () => {
@@ -117,12 +168,26 @@ describe("connect links", () => {
 		expect((await as(mira).request(`/connect-links/${fresh}/accept`, { method: "POST" })).status).toBe(200);
 	});
 
+	it("refuses accepts sent from another site", async () => {
+		const token = await linkOf(tony);
+
+		const response = await as(mira).request(`/connect-links/${token}/accept`, {
+			method: "POST",
+			headers: { origin: "https://evil.test" },
+		});
+
+		expect(response.status).toBe(403);
+		expect(await db.select().from(s.connection)).toHaveLength(0);
+	});
+
 	it("rejects forged tokens, your own link, and banned owners", async () => {
 		const token = await linkOf(tony);
 		const forged = `${token.slice(0, -2)}AA`;
 
 		expect((await as(mira).request(`/connect-links/${forged}/accept`, { method: "POST" })).status).toBe(404);
-		expect((await as(mira).request("/connect-links/not-a-token/accept", { method: "POST" })).status).toBe(404);
+		// Only the canonical 43-character spelling is a token.
+		expect((await as(mira).request("/connect-links/not-a-token/accept", { method: "POST" })).status).toBe(400);
+		expect((await as(mira).request(`/connect-links/${token}=/accept`, { method: "POST" })).status).toBe(400);
 		expect((await as(tony).request(`/connect-links/${token}/accept`, { method: "POST" })).status).toBe(400);
 
 		await db.update(s.user).set({ banned: true }).where(eq(s.user.id, tony));

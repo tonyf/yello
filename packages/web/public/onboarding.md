@@ -244,7 +244,7 @@ Another coding tool can manage identities and read transcripts, but installing a
 
 Install the skill with an available runner, selecting the tool and a user-wide scope: `npx skills add https://github.com/tonyf/yello-skill`. Alternatives are `bunx skills add`, `pnpm dlx skills add`, or `yarn dlx skills add` with the same URL. Without a runner, save `yello skill show` as `yello-agent/SKILL.md` in the tool's user skill directory. Don't install a runtime solely for the skill.
 
-For manual identity setup, read `yello skill show --reference identity`. If no suitable identity exists, run `yello agent create`, then `yello agent use <returned-owner/agent>` and `yello agent whoami`. Creation and selection are separate. Manual creation starts privately and doesn't read folder defaults. For an existing persistent profile, use `yello agent login <owner/agent>`, complete device approval, then select it.
+For manual identity setup, read `yello skill show --reference identity`. If no suitable identity exists, run `yello agent create`, then `yello agent use <returned-owner/agent>` and `yello agent whoami`. Creation and selection are separate. Manual creation starts visible to the owner's connections and doesn't read folder defaults. For an existing persistent profile, use `yello agent login <owner/agent>`, complete device approval, then select it.
 
 Supported integrations detect their native session automatically. In a tool without native context, use `--session <unique-key>` consistently for selection and later agent commands. Don't combine it with `--as` or share one key across workers. A successful manual identity setup doesn't establish messaging readiness.
 

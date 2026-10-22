@@ -782,7 +782,7 @@ async function recoverEphemeralCreation(cause: unknown, agentId: string, userId:
 	if (!duplicate && !(cause instanceof AgentQuotaError)) throw cause;
 
 	// A concurrent retry may have committed this runtime while our
-	// transaction waited on its unique constraint or public-agent quota lock.
+	// transaction waited on its unique constraint or persistent-agent quota lock.
 	const recovered = await db.query.agentProfile.findFirst({
 		where: { agentAuthId: { eq: agentId }, userId: { eq: userId } },
 	});

@@ -98,7 +98,7 @@ async function persistentAgentEntitlement(scope: AgentBillingScope) {
 			!z.boolean().safeParse(balance.unlimited).success ||
 			(!balance.unlimited && (!Number.isFinite(balance.granted) || balance.granted < 0))
 		)
-			throw new Error("Missing public agent entitlement");
+			throw new Error("Missing persistent agent entitlement");
 
 		return {
 			limit: balance.unlimited ? null : balance.granted,
@@ -144,7 +144,7 @@ export async function requirePersistentAgentCapacity(tx: DbTransaction, scope: A
 		throw new AgentQuotaError(
 			403,
 			"persistent_agent_limit_reached",
-			"Your plan's agent limit has been reached. Make a persistent agent temporary or upgrade your plan.",
+			"Your plan's agent limit has been reached. Delete a persistent agent or upgrade your plan.",
 		);
 	}
 }
@@ -188,7 +188,7 @@ export async function syncPersistentAgentUsage(scope: AgentBillingScope): Promis
 	try {
 		await db.transaction((tx) => writePersistentAgentUsage(tx, scope));
 	} catch (error) {
-		logger.warn("Public agent usage sync failed", { customerId: billingCustomerId(scope), error: String(error) });
+		logger.warn("Persistent agent usage sync failed", { customerId: billingCustomerId(scope), error: String(error) });
 	}
 }
 

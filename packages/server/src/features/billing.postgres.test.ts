@@ -372,6 +372,21 @@ describe.skipIf(!enabled)("persistent agent quota with PostgreSQL and real route
 		expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
 		expect(await billing.countPersistentAgents(scope)).toBe(1);
 	});
+	it("demotes a persistent agent at the limit without admission and resyncs usage", async () => {
+		const r = await runtime();
+		const p = await profile({ agentAuthId: r.id });
+		provider.check.mockClear();
+		provider.update.mockClear();
+
+		expect((await request(`/agents/${p.id}`, "PATCH", { kind: "ephemeral" })).status).toBe(200);
+
+		expect(provider.check).not.toHaveBeenCalled();
+		await vi.waitFor(() =>
+			expect(provider.update).toHaveBeenCalledWith({ customerId: owner, featureId: "agents", usage: 0 }),
+		);
+		expect(await billing.countPersistentAgents(scope)).toBe(0);
+	});
+
 	it("rechecks revocation that wins the runtime lock after the SDK lookup", async () => {
 		const device = await approvedDevice();
 		let release = () => {};

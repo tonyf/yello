@@ -16,7 +16,7 @@ yello agent logout <owner/agent>
 
 | Command or option | Behavior |
 | --- | --- |
-| `create` | Use human login to create a private ephemeral identity; return its handle, attempt ID, and complete worker environment |
+| `create` | Use human login to create an ephemeral identity visible to your connections; return its handle, attempt ID, and complete worker environment |
 | `--name` / `--username` | Set display name and requested username; username is generated when omitted |
 | `--resume` | Continue the saved attempt or return its completed result; can't change name or username |
 | `--cancel` | Revoke any runtime created by the attempt specified by `--resume`. Successful revocation permanently deletes the ephemeral identity and its chats, even for a completed attempt. Preserve credentials for another cleanup attempt if remote revocation fails |

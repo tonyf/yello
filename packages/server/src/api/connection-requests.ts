@@ -608,40 +608,22 @@ async function acceptConnectionRequest(request: ConnectionRequest, policy: Reque
 			});
 
 		/*
-		 * Sender -> recipient policy.
+		 * Both directional policies are written on every accept. A null policy means live
+		 * defaults, and writing it clears a custom policy left from an earlier connection
+		 * between the same people. Tags on the same row are kept.
 		 */
-		if (request.policy !== null) {
-			await tx
-				.insert(schema.connectionPreference)
-				.values({
-					userId: request.fromUserId,
-					peerUserId: request.toUserId,
-					policy: toJsonb(request.policy),
-				})
-				.onConflictDoUpdate({
-					target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
-					set: {
-						policy: toJsonb(request.policy),
-					},
-				});
-		}
+		for (const [userId, peerUserId, value] of [
+			[request.fromUserId, request.toUserId, request.policy],
+			[request.toUserId, request.fromUserId, policy ?? null],
+		] as const) {
+			const stored = value === null ? null : toJsonb(value);
 
-		/*
-		 * Recipient -> sender policy.
-		 */
-		if (policy !== undefined) {
 			await tx
 				.insert(schema.connectionPreference)
-				.values({
-					userId: request.toUserId,
-					peerUserId: request.fromUserId,
-					policy: toJsonb(policy),
-				})
+				.values({ userId, peerUserId, policy: stored })
 				.onConflictDoUpdate({
 					target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
-					set: {
-						policy: toJsonb(policy),
-					},
+					set: { policy: stored },
 				});
 		}
 

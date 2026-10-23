@@ -12,7 +12,7 @@ export function profileDestination(redirectTo: string | undefined, origin: strin
 	const target = getSafeRedirectTo(redirectTo, origin);
 	const pathname = new URL(target, origin).pathname;
 
-	return pathname === "/" || pathname === "/onboarding" || pathname === "/onboarding/" ? "/dashboard/agents" : target;
+	return pathname === "/" || pathname === "/onboarding" || pathname === "/onboarding/" ? "/dashboard" : target;
 }
 
 /** Existing CLI authorization should finish without another installation prompt. */

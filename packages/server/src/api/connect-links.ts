@@ -126,7 +126,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (owner.id === user.id) return c.json({ error: "This is your own connect link." }, 400);
 
 			const [userAId, userBId] = user.id < owner.id ? [user.id, owner.id] : [owner.id, user.id];
-			const shareOrganization = await usersShareOrganization(user.id, owner.id);
 
 			/*
 			 * One transaction creates the connection and settles both directions' rules.
@@ -143,6 +142,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (!(await resolveConnectLinkToken(token, tx))) return { outcome: "reset" } as const;
 
 				await lockConnectionPair(tx, user.id, owner.id);
+
+				const shareOrganization = await usersShareOrganization(user.id, owner.id, undefined, tx);
 
 				const [created] = await tx
 					.insert(schema.connection)
@@ -168,17 +169,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							),
 						),
 					)
-					.returning({ fromUserId: schema.connectionRequest.fromUserId, policy: schema.connectionRequest.policy });
+					.returning({
+						fromUserId: schema.connectionRequest.fromUserId,
+						sendApprovedAt: schema.connectionRequest.sendApprovedAt,
+						policy: schema.connectionRequest.policy,
+					});
 
 				for (const [from, to] of [
 					[user.id, owner.id],
 					[owner.id, user.id],
 				] as const) {
-					const requested = pending.find((request) => request.fromUserId === from);
+					const requested = pending.find(
+						(request) => request.fromUserId === from && request.sendApprovedAt !== null,
+					);
 
 					/*
-					 * A sender's request carries their choice, and a null policy chose live defaults. Writing
-					 * it matches accepting the request directly, even over an organization rule.
+					 * A sender's approved request carries their choice, and a null policy chose live defaults.
+					 * Writing it matches accepting the request directly, even over an organization rule. An
+					 * agent's proposal the sender never approved is settled but chose nothing.
 					 */
 					if (requested) {
 						const stored = requested.policy === null ? null : toJsonb(requested.policy);

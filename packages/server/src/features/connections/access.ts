@@ -38,10 +38,15 @@ export async function usersHaveExplicitConnection(userId: string, peerUserId: st
  * Returns whether two users are current members of the specified organization,
  * or of any shared organization when no organization is specified.
  */
+/**
+ * Passing a transaction locks the shared membership rows until it commits, so a removal from that
+ * organization waits for the caller's decision instead of landing in the middle of it.
+ */
 export async function usersShareOrganization(
 	userId: string,
 	peerUserId: string,
 	organizationId?: string,
+	tx?: Pick<typeof db, "select">,
 ): Promise<boolean> {
 	if (userId === peerUserId) return false;
 	const peerMember = alias(schema.member, "peer_member");
@@ -54,7 +59,7 @@ export async function usersShareOrganization(
 
 	if (organizationId) conditions.push(eq(schema.member.organizationId, organizationId));
 
-	const [sharedOrganization] = await db
+	const query = (tx ?? db)
 		.select({ organizationId: schema.member.organizationId })
 		.from(schema.member)
 		.innerJoin(
@@ -63,6 +68,8 @@ export async function usersShareOrganization(
 		)
 		.where(and(...conditions))
 		.limit(1);
+
+	const [sharedOrganization] = tx ? await query.for("share") : await query;
 
 	return sharedOrganization !== undefined;
 }

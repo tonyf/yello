@@ -6,6 +6,7 @@ import { cliCommand } from "@/lib/current-cli";
 import { getHumanSession } from "@/lib/human-agent-bootstrap";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
 import { type AgentRuntime, getServerUrl } from "@/lib/runtime";
+import { sharing, sharingArgs } from "./visibility";
 
 export { type AssignedAgentResult, provisionAssignedAgent as createAssignedAgent } from "@/lib/assigned-agent";
 
@@ -45,17 +46,25 @@ const createCommand = define({
 	name: "create",
 	description: "Create an assigned ephemeral agent using your human login",
 	examples: `$ yello agent create --name "Research assistant"
-$ yello agent create --name "Coordinator" --username coordinator`,
+$ yello agent create --name "Coordinator" --username coordinator
+$ yello agent create --name "Reviewer" --visibility private`,
 	args: {
 		name: { type: "string", description: "Display name" },
 		username: { type: "string", description: "Agent username; generated from the display name when omitted" },
+		...sharingArgs,
 		resume: { type: "string", description: "Resume the returned provisioning attempt ID" },
 		cancel: { type: "boolean", default: false, description: "Cancel the attempt specified by --resume" },
 		pretty: prettyArg,
 	},
 	run: async ({ values }) => {
-		if (values.resume && (values.name !== undefined || values.username !== undefined))
-			throw new CliError("A resumed attempt cannot change its name or username.", "invalid_arguments");
+		if (
+			values.resume &&
+			[values.name, values.username, values.visibility, values.organization].some((value) => value !== undefined)
+		)
+			throw new CliError("A resumed attempt cannot change its name, username, or visibility.", "invalid_arguments");
+
+		if (values.organization && !values.visibility)
+			throw new CliError("Provide --visibility with --organization.", "invalid_arguments");
 
 		if (
 			values.resume &&
@@ -76,7 +85,13 @@ $ yello agent create --name "Coordinator" --username coordinator`,
 			return;
 		}
 
-		await provisionAssignedAgent({ ...values, session: values.resume });
+		await provisionAssignedAgent({
+			name: values.name,
+			username: values.username,
+			sharing: values.visibility === undefined ? undefined : sharing(values.visibility, values.organization),
+			session: values.resume,
+			pretty: values.pretty,
+		});
 	},
 });
 

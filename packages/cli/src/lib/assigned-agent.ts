@@ -6,7 +6,13 @@ import { acquireLoginLease, FileAgentStorage, type ProvisioningAttempt, resolveS
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
 import { YelloApi } from "@/lib/api";
 import { cliCommand } from "@/lib/current-cli";
-import { acquireBootstrapLease, bootstrapEphemeralAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
+import type { AgentSharing } from "@/lib/directory-sharing";
+import {
+	acquireBootstrapLease,
+	assertOrganizationMember,
+	bootstrapEphemeralAgent,
+	prepareAgentHost,
+} from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument, event, isBrokenPipeError, printDocument, printSuccess } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 import { standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
@@ -24,6 +30,8 @@ type Options = {
 	nonInteractive?: boolean;
 	name?: string;
 	username?: string;
+	/** Omitted sharing leaves visibility to the server default. */
+	sharing?: AgentSharing;
 	session?: string;
 	command?: string;
 	emit?: boolean;
@@ -65,6 +73,7 @@ function prepareAttempt(c: Context): ProvisioningAttempt {
 	const chosenUsername = username ?? friendlyAgentUsername([runtimeName]);
 
 	const attempt: ProvisioningAttempt = {
+		sharing: c.options.sharing,
 		name: runtimeName,
 		username: chosenUsername,
 		phase: "ready",
@@ -100,6 +109,7 @@ function printApproval(c: Context, attempt: ProvisioningAttempt): void {
 }
 
 async function register(c: Context, auth: Auth, attempt: ProvisioningAttempt): Promise<void> {
+	if (attempt.sharing?.organizationId) await assertOrganizationMember(c.serverUrl, attempt.sharing.organizationId);
 	const { provider } = await preflightLoginCapabilities(auth, c.serverUrl, WORKFLOW_CAPABILITIES);
 	const host = await c.storage.ensureHostIdentity();
 

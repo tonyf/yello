@@ -319,13 +319,8 @@ export class FileAgentStorage implements Storage {
 		return this.read().startups[contextKey] ?? null;
 	}
 
-	/** Commit all questions returned by one verified startup in the same durable write. */
-	offerStartupQuestions(
-		target: PreferenceTarget,
-		assignmentRevision: string,
-		offers: { sharing: boolean; deliveryRevision?: string },
-	) {
-		if (!offers.sharing && offers.deliveryRevision === undefined) return;
+	/** Record the startup delivery question against the verified assignment that returned it. */
+	offerDeliveryQuestion(target: PreferenceTarget, assignmentRevision: string, deliveryRevision: string) {
 		let preference: DeliveryPreference | undefined;
 		this.update((state) => {
 			assertPreferenceAssignment(state, target, assignmentRevision);
@@ -333,22 +328,14 @@ export class FileAgentStorage implements Storage {
 
 			if (!record || record.assignmentRevision !== assignmentRevision || record.serverUrl !== target.serverUrl)
 				throw new CliError("Startup selection changed.", "assignment_changed");
-
-			if (offers.deliveryRevision !== undefined) {
-				const saved = preferenceForUpdate(state, target, assignmentRevision, offers.deliveryRevision);
-				preference = saved.questionOffered
-					? saved
-					: { ...saved, questionOffered: true, revision: crypto.randomUUID() };
-			}
+			const saved = preferenceForUpdate(state, target, assignmentRevision, deliveryRevision);
+			preference = saved.questionOffered
+				? saved
+				: { ...saved, questionOffered: true, revision: crypto.randomUUID() };
 
 			return {
 				...state,
-				startups: offers.sharing
-					? { ...state.startups, [target.contextKey]: { ...record, sharingQuestionOffered: true } }
-					: state.startups,
-				deliveryPreferences: preference
-					? { ...state.deliveryPreferences, [preferenceKey(target)]: preference }
-					: state.deliveryPreferences,
+				deliveryPreferences: { ...state.deliveryPreferences, [preferenceKey(target)]: preference },
 			};
 		});
 

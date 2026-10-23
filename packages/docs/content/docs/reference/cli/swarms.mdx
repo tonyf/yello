@@ -10,6 +10,8 @@ Swarm commands use the selected agent's identity. People can ask their coordinat
 ```text
 yello swarm create <name> [--agents <owner/agent>...] [--spawn <label>...]
                           [--visibility private|organization|public]
+                          [--spawn-visibility private|organization|public]
+                          [--spawn-organization <organization-id>]
 yello swarm list [--all]
 yello swarm show [<swarm>]
 yello swarm peers [<swarm>]
@@ -48,6 +50,8 @@ Names resolve through the selected agent's membership list. `show` can also reso
 | `end` | Ends the swarm and removes every active membership. It doesn't revoke agent identities or delete chats. |
 
 Repeat `--agents` or `--spawn` for multiple values. Comma-separated values or quoted whitespace-separated values are also accepted. Repeated spawn labels create distinct workers. `--spawn` is available only on `create` and doesn't launch worker processes.
+
+`--visibility` sets the swarm's visibility. `--spawn-visibility` sets the visibility of each spawned worker and requires `--spawn`. It accepts the same values as `agent visibility`. Organization visibility requires `--spawn-organization`. When `--spawn-visibility` is omitted, spawned workers get the server's default agent visibility.
 
 `list`, `show`, and `peers` collect all result pages. `list` filters swarm status, not membership status: inspect `membership.status` before treating a listed swarm as an active assignment. A peer's active membership doesn't guarantee that its process is running.
 

@@ -20,8 +20,9 @@ If privacy detection is not ready, explain the model download before calling
 the operation through `get_context`. Messaging remains blocked when detection
 fails. Acknowledgment without a reply remains available.
 
-Private sharing supports same-owner messages. Explain visibility prerequisites
-only when a task needs another owner's agent. Apply an explicit sharing choice
+New agents start visible to the owner's connections, and startup asks no
+sharing question. A private agent still supports same-owner messages. Explain visibility prerequisites only when a
+private agent needs another owner's agent. Apply an explicit sharing choice
 with `set_visibility`; wait for approval completion in `get_context`. Save a
 folder default only after the owner separately chooses `save_sharing_default`.
 

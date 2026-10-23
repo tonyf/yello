@@ -34,7 +34,7 @@ function fixture() {
 		attemptId: "fixture",
 		phase: "reserved",
 		expectedRevision: null,
-		sharingQuestionOffered: true,
+		failure: { code: "fixture" },
 	};
 	writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
 
@@ -67,7 +67,7 @@ test("selection persists on resume; paused peer filters are normalized and survi
 	);
 	expect(f.storage.updateDeliveryPreference(f.target, f.revision, changed.revision, changed)).toEqual(changed);
 	const saved = JSON.parse(readFileSync(f.file, "utf8"));
-	expect(saved.agent.startups.untouched.sharingQuestionOffered).toBe(true);
+	expect(saved.agent.startups.untouched.failure).toEqual({ code: "fixture" });
 	expect(Object.keys(saved.agent.deliveryPreferences[preferenceKey(f.target)]).sort()).toEqual([
 		"contextKey",
 		"paused",

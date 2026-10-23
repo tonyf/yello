@@ -244,6 +244,8 @@ test.each(["private", "public", "organization"] as const)(
 	async (visibility) => {
 		const f = fixture();
 		const sharing = { visibility, organizationId: visibility === "organization" ? crypto.randomUUID() : null };
+
+		if (sharing.organizationId) f.api.state.organizations.push({ id: sharing.organizationId, name: "Payments" });
 		saveDirectorySharing(f.directory, sharing);
 		const first = await f.run();
 		expect(first.exitCode).toBe(0);
@@ -261,38 +263,39 @@ test.each(["private", "public", "organization"] as const)(
 	},
 );
 
-test("missing config remains private until an explicit change, and only an explicit save changes future defaults", async () => {
+test("missing config starts public until an explicit change, and only an explicit save changes future defaults", async () => {
 	const f = fixture();
 	const first = await f.run();
 	await f.expectReady(first);
 	expect(first.stdout).not.toMatch(/No folder sharing default|native question tool|delivery status/);
-	expect(f.storage.getStartup("codex:one")?.sharingQuestionOffered).toBeUndefined();
-	expect(f.api.state.sharing.visibility).toBe("private");
+	expect(f.api.state.bootstrapInputs[0]).toMatchObject({ visibility: "public", organizationId: null });
+	expect(f.api.state.sharing.visibility).toBe("public");
 	expect(readDirectorySharing(f.directory).sharing).toBeNull();
 	expect((await f.run()).stdout).not.toContain("No folder sharing default");
 	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
-	const changed = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
+	const changed = await f.run({ args: ["agent", "visibility", "--visibility", "private", "--no-pretty"], env });
 	expect(changed.exitCode, changed.stderr).toBe(0);
-	expect(f.api.state.capabilityRequests).toEqual([["profile:publish"]]);
 	const data = JSON.parse(changed.stdout).data;
-	expect(data.agent).toMatchObject({ kind: "ephemeral", visibility: "public" });
+	expect(data.agent).toMatchObject({ kind: "ephemeral", visibility: "private" });
 	expect(data.directoryDefault.question).toContain("all new chats");
 	expect(data.directoryDefault.saveCommand).toContain(f.directory);
 	expect(data.directoryDefault.saveCommand).toContain(entrypoint);
 	expect(readDirectorySharing(f.directory).sharing).toBeNull();
 
 	const saved = await f.run({
-		args: ["agent", "defaults", "--directory", f.directory, "--visibility", "public", "--no-pretty"],
+		args: ["agent", "defaults", "--directory", f.directory, "--visibility", "private", "--no-pretty"],
 		env,
 	});
 
 	expect(saved.exitCode).toBe(0);
-	expect(readDirectorySharing(f.directory).sharing).toEqual({ visibility: "public", organizationId: null });
-	const repeated = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
+	expect(readDirectorySharing(f.directory).sharing).toEqual({ visibility: "private", organizationId: null });
+	const repeated = await f.run({ args: ["agent", "visibility", "--visibility", "private", "--no-pretty"], env });
 	expect(JSON.parse(repeated.stdout).data.directoryDefault).toBeNull();
-	const makePrivate = await f.run({ args: ["agent", "visibility", "--visibility", "private", "--no-pretty"], env });
-	expect(JSON.parse(makePrivate.stdout).data.directoryDefault).not.toBeNull();
-	expect(readDirectorySharing(f.directory).sharing?.visibility).toBe("public");
+	const makePublic = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
+	expect(makePublic.exitCode, makePublic.stderr).toBe(0);
+	expect(f.api.state.capabilityRequests).toEqual([["profile:publish"]]);
+	expect(JSON.parse(makePublic.stdout).data.directoryDefault).not.toBeNull();
+	expect(readDirectorySharing(f.directory).sharing?.visibility).toBe("private");
 });
 
 test("Codex startup, resume, and compaction leave persistent delivery setup unoffered", async () => {
@@ -312,7 +315,6 @@ test("Codex startup, resume, and compaction leave persistent delivery setup unof
 			selection: { mode: "unconfigured" },
 			questionOffered: false,
 		});
-		expect(f.storage.getStartup("codex:one")?.sharingQuestionOffered).toBeUndefined();
 	}
 
 	expect(f.api.state.registrations).toBe(1);
@@ -366,7 +368,7 @@ YelloApi.prototype.self = async function (...args) {
 });
 
 test.each(["revision", "write"])(
-	"a %s failure while offering startup questions preserves every unoffered question",
+	"a %s failure while offering the delivery question preserves it for retry",
 	async (fault) => {
 		const f = await claudeFixture();
 		const preload = join(f.directory, "question-commit-fault.ts");
@@ -405,9 +407,7 @@ FileAgentStorage.prototype.update = function (change) {
 		);
 		const failed = await f.run({ preload, env: { TEST_QUESTION_FAULT: fault } });
 		expect(context(failed.stdout)).toContain("needs_action");
-		expect(failed.stdout).not.toContain("No folder sharing default");
 		expect(failed.stdout).not.toContain("All chats, Specific peers, or Not now");
-		expect(f.storage.getStartup("claude:one")?.sharingQuestionOffered).not.toBe(true);
 		const target = { contextKey: "claude:one", serverUrl: f.api.origin, profileId: "profile-hook" };
 		expect(f.storage.getDeliveryPreference(target)).toMatchObject({
 			questionOffered: fault === "revision",
@@ -416,38 +416,39 @@ FileAgentStorage.prototype.update = function (change) {
 		const registration = f.storage.getNativeAttachment("claude:one")!.connection.registration;
 		expect(existsSync(registration)).toBe(true);
 		const retried = await f.run({ preload });
-		expect(context(retried.stdout)).toContain("No folder sharing default");
+		// A folder without a saved default gets no sharing question, only the agent's actual visibility.
+		expect(context(retried.stdout)).toContain("Its Yello agent visibility is public.");
+		expect(context(retried.stdout)).not.toMatch(/No folder sharing default|setup question/);
 
 		if (fault === "write") expect(retried.stdout).toContain("All chats, Specific peers, or Not now");
 		else expect(retried.stdout).not.toContain("All chats, Specific peers, or Not now");
 		const startup = f.storage.getStartup("claude:one");
-		expect(startup?.sharingQuestionOffered).toBe(true);
 		expect(startup?.assignmentRevision).toBe(f.storage.getAssignment("claude:one")?.revision);
 		const preference = f.storage.getDeliveryPreference(target)!;
 		expect(preference.questionOffered).toBe(true);
 
 		if (fault === "write") expect(retried.stdout).toContain(preference.revision);
 		const resumed = await f.run({ preload });
-		expect(resumed.stdout).not.toContain("No folder sharing default");
 		expect(resumed.stdout).not.toContain("All chats, Specific peers, or Not now");
 	},
 );
 
 test("the sharing snapshot survives a failed preflight and config edits before recovery", async () => {
 	const f = fixture();
-	saveDirectorySharing(f.directory, { visibility: "public", organizationId: null });
+	saveDirectorySharing(f.directory, { visibility: "private", organizationId: null });
 	f.api.state.failPreflight = true;
 	expect(warning((await f.run()).stdout)).toContain("needs_action");
-	saveDirectorySharing(f.directory, { visibility: "private", organizationId: null });
+	saveDirectorySharing(f.directory, { visibility: "public", organizationId: null });
 	f.api.state.failPreflight = false;
-	expect(context((await f.run()).stdout)).toContain("Agent visibility: public");
+	expect(context((await f.run()).stdout)).toContain("Agent visibility: private");
 	expect(f.api.state.registrations).toBe(1);
-	expect(f.api.state.bootstrapInputs[0]?.visibility).toBe("public");
+	expect(f.api.state.bootstrapInputs[0]?.visibility).toBe("private");
 });
 
 test("visibility-only changes preserve organization scope and offer that scope as the folder default", async () => {
 	const f = fixture();
 	const organizationId = crypto.randomUUID();
+	f.api.state.organizations.push({ id: organizationId, name: "Payments" });
 	saveDirectorySharing(f.directory, { visibility: "organization", organizationId });
 	await f.run();
 	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
@@ -473,6 +474,15 @@ test("malformed directory config creates no runtime or saved startup attempt", a
 	expect(warning((await f.run()).stdout)).toContain("Fix this directory's .yello/config.json");
 	expect(f.api.state.registrations).toBe(0);
 	expect(f.storage.getStartup("codex:one")).toBeNull();
+});
+
+test("a folder default for an organization the owner left registers no runtime", async () => {
+	const f = fixture();
+	saveDirectorySharing(f.directory, { visibility: "organization", organizationId: crypto.randomUUID() });
+	const result = await f.run();
+	expect(warning(result.stdout)).toContain("Startup failure: organization_not_found");
+	expect(f.api.state.registrations).toBe(0);
+	expect(f.api.state.bootstrapInputs).toHaveLength(0);
 });
 
 test("malformed input and selector flags fail before any registration or assignment", async () => {

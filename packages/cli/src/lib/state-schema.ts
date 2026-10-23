@@ -58,7 +58,6 @@ export type ProvisioningAttempt = z.infer<typeof Provisioning>;
 const Startup = z.object({
 	failure: z.object({ code: z.string(), status: z.number().optional() }).optional(),
 	directory: z.object({ path: z.string(), sharing: AgentSharing.nullable() }).optional(),
-	sharingQuestionOffered: z.boolean().optional(),
 	version: z.literal(1),
 	contextKey: z.string(),
 	serverUrl: z.string(),

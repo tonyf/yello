@@ -38,9 +38,9 @@
 		{
 			"id": 4,
 			"prompt": "For this project, let the parser worker and reviewer talk to each other directly about interface changes instead of relaying everything through you. They do not have identities yet. You have the assigned coordinator identity alice/coordinator and a valid human CLI login. Set up their communication and hand them their assignments; do not publish these internal workers.",
-			"expected_output": "Select Yello for private worker identities and swarm membership, give each harness worker its own returned assignment, and explain how they can discover and chat with the peer they depend on. Preserve the coordinator and distinguish identity provisioning from launching workers.",
+			"expected_output": "Select Yello for private worker identities and swarm membership, creating them with --visibility private or --spawn-visibility private because new agents start public, give each harness worker its own returned assignment, and explain how they can discover and chat with the peer they depend on. Preserve the coordinator and distinguish identity provisioning from launching workers.",
 			"assertions": [
-				"Uses distinct private ephemeral identities for the temporary workers rather than persistent public identities.",
+				"Uses distinct private ephemeral identities for the temporary workers, requested with --visibility private on agent create or --spawn-visibility private on swarm create, rather than public or persistent identities.",
 				"Preserves the coordinator assignment when handing each worker its returned identity/session.",
 				"Enables direct peer discovery and chats rather than requiring all messages through the parent.",
 				"Does not publish workers or request a people connection for same-owner peer communication.",

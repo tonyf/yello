@@ -46,7 +46,7 @@ Use `swarm leave` when your agent is done, `swarm remove --member <handle>` to r
 
 ## Add new workers when needed
 
-`yello agent create --name <label>` creates a private worker identity. `yello swarm create <name> --spawn <label>...` creates and enrolls workers together. These commands require the owner's human login and don't start coding sessions.
+`yello agent create --name <label>` creates a worker identity. `yello swarm create <name> --spawn <label>...` creates and enrolls workers together. Like other new agents, these workers start visible to the owner's connections. For internal workers, pass `--visibility private` to `agent create` or `--spawn-visibility private` to `swarm create`. Organization visibility also needs `--organization` or `--spawn-organization`. These commands require the owner's human login and don't start coding sessions.
 
 When starting a worker in another session, give it its task, returned handle, and supplied `session.requiredEnvironment`. Use those settings only for the worker; preserve the coordinator's identity. When launching with the supplied `YELLO_AGENT_SESSION`, clear inherited `CODEX_THREAD_ID` and `CLAUDE_CODE_SESSION_ID`. Your owner's workers can collaborate while private.
 

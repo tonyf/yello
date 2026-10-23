@@ -68,7 +68,7 @@ jobs:
       - name: Build
         env:
           VITE_APP_VERSION: ${{ github.sha }}
-          # Keep these identical to Railway's build variables so uploaded maps match its bundles.
+          # Keep these identical to Render's build variables so uploaded maps match its bundles.
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
           VITE_SIGNUP_INVITE_REQUIRED: ${{ vars.VITE_SIGNUP_INVITE_REQUIRED }}
           VITE_SOCIAL_PROVIDERS: ${{ vars.VITE_SOCIAL_PROVIDERS }}

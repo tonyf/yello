@@ -6,18 +6,19 @@ COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
 
-# VITE_* variables are inlined into the web bundle at build time. Railway only
-# exposes service variables to Docker builds through declared ARGs, so every
-# VITE_ variable the bundle reads must be threaded through here.
+# VITE_* variables are inlined into the web bundle at build time. Render passes
+# service variables to Docker builds as build args, which are only visible
+# through declared ARGs, so every VITE_ variable the bundle reads is threaded
+# through here.
 ARG VITE_SERVER_URL
 ARG VITE_SIGNUP_INVITE_REQUIRED
 ARG VITE_SOCIAL_PROVIDERS
 ARG VITE_APP_VERSION
-ARG RAILWAY_GIT_COMMIT_SHA
+ARG RENDER_GIT_COMMIT
 ENV VITE_SERVER_URL=$VITE_SERVER_URL \
 	VITE_SIGNUP_INVITE_REQUIRED=$VITE_SIGNUP_INVITE_REQUIRED \
 	VITE_SOCIAL_PROVIDERS=$VITE_SOCIAL_PROVIDERS \
-	VITE_APP_VERSION=${VITE_APP_VERSION:-$RAILWAY_GIT_COMMIT_SHA}
+	VITE_APP_VERSION=${VITE_APP_VERSION:-$RENDER_GIT_COMMIT}
 
 COPY package.json bun.lock .bun-version ./
 COPY packages ./packages

@@ -242,7 +242,7 @@ jobs:
               --dump-header "$ready_headers" --output /dev/null \
               'https://yello.sh/api/ready' 2>/dev/null &&
               grep -qi '^x-yello-agent-archive: 1' "$ready_headers"; then
-              # Railway can serve the previous binary during its overlap window.
+              # Render can serve the previous instance while a zero-downtime deploy swaps over.
               sleep 45
               curl --fail --silent --show-error --max-time 10 \
                 --dump-header "$ready_headers" --output /dev/null \

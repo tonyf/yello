@@ -15,7 +15,7 @@ if the secret is missing or is a sandbox key.
 
 The Autumn production environment must have live Stripe connected. The deployed application uses
 the live key as `AUTUMN_SECRET_KEY`; the publishing CLI uses `AUTUMN_PROD_SECRET_KEY` with `--prod`.
-Publishing the catalog does not deploy the application or change Railway environment variables.
+Publishing the catalog does not deploy the application or change Render environment variables.
 
 ## Versioning and retries
 

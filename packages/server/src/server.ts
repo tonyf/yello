@@ -21,7 +21,7 @@ validateEnv();
 
 legalPublished();
 
-// Leave headroom inside Railway's 10s drain window (railway.toml drainingSeconds).
+// Leave headroom inside Render's 10s shutdown window (render.yaml maxShutdownDelaySeconds).
 const SHUTDOWN_GRACE_MS = 8_000;
 
 if (import.meta.main) {

@@ -6,6 +6,17 @@ Postgres 17 and a Render Key Value (Redis-compatible) instance in Oregon, next t
 change is reversible. `railway.toml` and the `RAILWAY_GIT_COMMIT_SHA` fallbacks stay until
 Railway is decommissioned, so a Railway deploy in the meantime still runs migrations.
 
+## Before moving data
+
+Every published privacy policy names Railway for hosting, databases and related infrastructure,
+and none names Render. Published text can't change in place (`docs/legal-readiness.md`), so before
+the data moves:
+
+1. Review Render as a vendor: its DPA, data location and subprocessors. Add a Render row to
+   `docs/legal/vendor-inventory.md`.
+2. Publish a new legal version whose privacy policy names Render and keeps Railway for the
+   rollback window, then set `YELLO_LEGAL_VERSION` to it.
+
 ## Create the Blueprint
 
 1. Run `psql "$RAILWAY_DATABASE_PUBLIC_URL" -c 'show server_version'`. If Railway is newer than
@@ -130,7 +141,6 @@ traffic lands, or dump Render into Railway the same way as above.
 ## Decommission Railway
 
 After a week without rollback, delete the Railway project. Then delete `railway.toml` and the
-`RAILWAY_GIT_COMMIT_SHA` fallbacks in `Dockerfile` and `packages/server/src/app.ts`, and update the Railway rows in
-`docs/legal/vendor-inventory.md` and the subprocessor list. Published privacy policy text
-can't change in place (see `docs/legal-readiness.md`), so naming Render requires a new legal
-version.
+`RAILWAY_GIT_COMMIT_SHA` fallbacks in `Dockerfile` and `packages/server/src/app.ts`, remove the
+Railway row from `docs/legal/vendor-inventory.md`, and drop Railway from the privacy policy in
+the next legal version.

@@ -256,6 +256,17 @@ jobs:
                 echo "Production serves $live_sha, which contains $source_sha."
                 break
               fi
+              # Commits that touch nothing in render.yaml's build filter never deploy, so production
+              # is current when everything it lacks is outside the filter. Compare lists at most 300
+              # files; a longer list keeps waiting.
+              if [ "$status" = behind ]; then
+                missing="$(gh api "repos/$GITHUB_REPOSITORY/compare/$live_sha...$source_sha" \
+                  --jq 'if (.files | length) < 300 then .files[].filename else "render.yaml" end')"
+                if [ "$(printf '%s\n' "$missing" | bun .github/scripts/deploys-render.ts)" = skips ]; then
+                  echo "Production serves $live_sha; nothing after it up to $source_sha deploys."
+                  break
+                fi
+              fi
             fi
             if [ "$attempt" -eq 120 ]; then
               echo "Production never served a commit containing $source_sha (last seen: ${live_sha:-none})." >&2

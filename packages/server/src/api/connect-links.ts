@@ -43,32 +43,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	)
 
 	.post(
-		"/me/reset",
-		rateLimit({ name: "connect-link-reset", limit: 10, windowSeconds: 60 * 60 }),
-		describeRoute({
-			description: "Replace your connect link. Every earlier link stops working.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				200: { description: "Success", content: { "application/json": { schema: resolver(ConnectLinkResponse) } } },
-			},
-		}),
-		async (c) => {
-			const user = c.get("user");
-
-			const [link] = await db
-				.insert(schema.connectLink)
-				.values({ userId: user.id, version: 1 })
-				.onConflictDoUpdate({
-					target: schema.connectLink.userId,
-					set: { version: sql`${schema.connectLink.version} + 1`, rotatedAt: new Date() },
-				})
-				.returning({ version: schema.connectLink.version });
-
-			return c.json({ url: `${getWebUrl()}/c/${connectLinkToken(user.id, link?.version ?? 1)}` }, 200);
-		},
-	)
-
-	.post(
 		"/:token/accept",
 		rateLimit({ name: "connect-link-accept", limit: 30, windowSeconds: 60 * 60 }),
 		// Accepting connects the signed-in person, so only Yello's own pages may ask for it.
@@ -122,11 +96,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 * which clears a custom policy left from an earlier connection.
 			 */
 			const outcome = await db.transaction(async (tx) => {
-				if (!(await resolveConnectLinkToken(token, tx))) return { outcome: "unavailable" } as const;
-
 				/*
-				 * A banned owner and an owner without a profile can't be connected with. The row stays
-				 * share-locked, so a ban or handle removal waits for this decision to commit.
+				 * A deleted or banned owner and an owner without a profile can't be connected with. The row
+				 * stays share-locked, so a ban, handle removal or deletion waits for this decision to commit.
+				 * It runs before the link recheck, which writes a row that needs the owner to exist.
 				 */
 				const [owner] = await tx
 					.select({ id: schema.user.id, name: schema.user.name, email: schema.user.email })
@@ -146,6 +119,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.for("share");
 
 				if (!owner) return { outcome: "unavailable" } as const;
+
+				if (!(await resolveConnectLinkToken(token, tx))) return { outcome: "unavailable" } as const;
 
 				await lockConnectionPair(tx, user.id, owner.id);
 
@@ -271,3 +246,36 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	);
 
 export default app;
+
+/*
+ * Resetting a link revokes it, so it is account maintenance and stays available to people who
+ * haven't accepted revised terms. index.ts mounts this before the legal guard.
+ */
+export const connectLinkReset = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.use("*", requireAuth)
+	.use("*", requireHuman)
+	.post(
+		"/me/reset",
+		rateLimit({ name: "connect-link-reset", limit: 10, windowSeconds: 60 * 60 }),
+		describeRoute({
+			description: "Replace your connect link. Every earlier link stops working.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: { description: "Success", content: { "application/json": { schema: resolver(ConnectLinkResponse) } } },
+			},
+		}),
+		async (c) => {
+			const user = c.get("user");
+
+			const [link] = await db
+				.insert(schema.connectLink)
+				.values({ userId: user.id, version: 1 })
+				.onConflictDoUpdate({
+					target: schema.connectLink.userId,
+					set: { version: sql`${schema.connectLink.version} + 1`, rotatedAt: new Date() },
+				})
+				.returning({ version: schema.connectLink.version });
+
+			return c.json({ url: `${getWebUrl()}/c/${connectLinkToken(user.id, link?.version ?? 1)}` }, 200);
+		},
+	);

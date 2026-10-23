@@ -24,6 +24,11 @@ describe("Sentry token scrubbing", () => {
 		[`redirectTo=%2Fc%2F${token}`, "redirectTo=%2Fc%2F[token]"],
 		[{ redirectTo: `/c/${token}` }, { redirectTo: "/c/[token]" }],
 		[[["redirectTo", `/c/${token}`]], [["redirectTo", "/c/[token]"]]],
+		[
+			{ token: "secret", callbackURL: "/" },
+			{ token: "[token]", callbackURL: "/" },
+		],
+		[[["token", "secret"]], [["token", "[token]"]]],
 	])("scrubs a query string given as %j", (query_string, expected) => {
 		expect(scrubSentryEvent({ request: { query_string } }).request?.query_string).toEqual(expected);
 	});

@@ -11,7 +11,7 @@ import apiKeys from "./api-keys";
 import billing from "./billing";
 import chats from "./chats";
 import connectLinkPreviews from "./connect-link-previews";
-import connectLinks from "./connect-links";
+import connectLinks, { connectLinkReset } from "./connect-links";
 import connections from "./connections";
 import events from "./events";
 import inbox from "./inbox";
@@ -33,6 +33,7 @@ export const authenticatedApi = new Hono<{ Variables: AuthType }>({ strict: fals
 	.route("/legal", legal)
 	.route("/billing", billing)
 	.route("/analytics", analytics)
+	.route("/connect-links", connectLinkReset)
 	.use("*", requireLegalAcceptance)
 	.route("/mcp/owner", hostedOwnerApi)
 	.route("/media", media)

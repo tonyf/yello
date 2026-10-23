@@ -23,13 +23,17 @@ export function scrubSentryEvent<T extends Event>(event: T) {
 		.or(
 			z
 				.array(z.tuple([z.string(), z.string()]))
-				.transform((pairs) => pairs.map(([key, value]): [string, string] => [key, scrubTokens(value)])),
+				.transform((pairs) =>
+					pairs.map(([key, value]): [string, string] => [key, key === "token" ? "[token]" : scrubTokens(value)]),
+				),
 		)
 		.or(
 			z
 				.record(z.string(), z.string())
 				.transform((record) =>
-					Object.fromEntries(Object.entries(record).map(([key, value]) => [key, scrubTokens(value)])),
+					Object.fromEntries(
+						Object.entries(record).map(([key, value]) => [key, key === "token" ? "[token]" : scrubTokens(value)]),
+					),
 				),
 		)
 		.safeParse(event.request?.query_string);

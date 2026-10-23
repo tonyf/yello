@@ -68,6 +68,12 @@ export function ConnectLinkPage({ token, signedIn }: { token: string; signedIn: 
 						<AlertDescription>
 							It may have been reset. Ask the person who sent it for a new one, or add them by their handle.
 						</AlertDescription>
+						{/* Signup through a link skips the setup step, so this is the way back to it. */}
+						{signedIn && (
+							<Button className="mt-3 w-full" variant="outline" asChild>
+								<Link to="/dashboard">Continue to Yello</Link>
+							</Button>
+						)}
 					</Alert>
 				) : (
 					preview.isError && (

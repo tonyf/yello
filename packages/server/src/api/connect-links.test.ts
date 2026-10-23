@@ -31,7 +31,7 @@ vi.mock("@server/infra/email", () => ({ sendLinkConnectionEmail: email.send }));
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import previews from "./connect-link-previews";
-import connectLinks from "./connect-links";
+import connectLinks, { connectLinkReset } from "./connect-links";
 
 const client = dbPool as unknown as PGlite;
 
@@ -50,6 +50,7 @@ function as(userId: string) {
 			c.set("activeOrganizationId", null);
 			await next();
 		})
+		.route("/connect-links", connectLinkReset)
 		.route("/connect-links", connectLinks);
 }
 
@@ -226,6 +227,13 @@ describe("connect links", () => {
 			.where(and(eq(s.connectionPreference.userId, tony), eq(s.connectionPreference.peerUserId, mira)));
 
 		expect(tonyToMira?.policy).toEqual(chosen);
+	});
+
+	it("treats a deleted owner's link as unavailable", async () => {
+		const token = await linkOf(tony);
+		await db.delete(s.user).where(eq(s.user.id, tony));
+
+		expect((await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" })).status).toBe(404);
 	});
 
 	it("stops accepting a link once it is reset", async () => {

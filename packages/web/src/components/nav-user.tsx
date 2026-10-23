@@ -127,7 +127,8 @@ export function NavUser({
 										Copy handle
 									</DropdownMenuItem>
 									<DropdownMenuItem
-										disabled={!connectLink.data}
+										// Opening the menu refetches; copying waits so a reset elsewhere isn't missed.
+										disabled={!connectLink.data || connectLink.isFetching}
 										onSelect={() => {
 											if (connectLink.data)
 												void copy(

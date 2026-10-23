@@ -9,7 +9,13 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useOwnedAgents, useUpdateAgent } from "@/lib/queries";
-import { CLI_INSTALL_COMMAND, CLI_LOGIN_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
+import {
+	CLI_INSTALL_COMMAND,
+	CLI_LOGIN_COMMAND,
+	CLI_PRIVACY_SETUP_COMMAND,
+	CLI_WINDOWS_INSTALL_COMMAND,
+	PRIVACY_SETUP_DESCRIPTION,
+} from "@/lib/setup-commands";
 
 export function InstallCliStep() {
 	return (
@@ -22,14 +28,25 @@ export function InstallCliStep() {
 					<TabsTrigger value="unix">macOS / Linux</TabsTrigger>
 					<TabsTrigger value="windows">Windows</TabsTrigger>
 				</TabsList>
-				<TabsContent value="unix">
+				<TabsContent value="unix" className="flex flex-col gap-4">
 					<SetupCommand label="Install the CLI" command={CLI_INSTALL_COMMAND} />
+					{/* Signing in completes this card, so the download comes first and stays seen. */}
+					<SetupCommand
+						label="Download the privacy model"
+						command={CLI_PRIVACY_SETUP_COMMAND}
+						description={PRIVACY_SETUP_DESCRIPTION}
+					/>
+					<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
 				</TabsContent>
-				<TabsContent value="windows">
+				<TabsContent value="windows" className="flex flex-col gap-4">
 					<SetupCommand label="Install with PowerShell" command={CLI_WINDOWS_INSTALL_COMMAND} lang="powershell" />
+					<p className="text-sm text-muted-foreground">
+						Messaging runs in WSL on Windows. Open a WSL terminal and follow the macOS / Linux steps there,
+						including the privacy model download.
+					</p>
+					<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
 				</TabsContent>
 			</Tabs>
-			<SetupCommand label="Sign in" command={CLI_LOGIN_COMMAND} />
 			<details className="text-xs text-muted-foreground">
 				<summary className="cursor-pointer">Already signed in?</summary>
 				<p className="mt-2">

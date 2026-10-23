@@ -64,6 +64,18 @@ describe("AddConnectionDialog", () => {
 		expect(mocks.request).not.toHaveBeenCalled();
 	});
 
+	test("sends a request under the default rules without reviewing them", async () => {
+		const user = userEvent.setup();
+		const onOpenChange = vi.fn();
+		render(<AddConnectionDialog onOpenChange={onOpenChange} open initialHandle="alice" />);
+
+		await user.click(screen.getByRole("button", { name: "Send request" }));
+
+		expect(mocks.request).toHaveBeenCalledWith({ username: "alice" });
+		await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+		expect(mocks.success).toHaveBeenCalledWith("Connection request sent");
+	});
+
 	test("does not show a lookup in progress before a handle is submitted", () => {
 		render(<AddConnectionDialog onOpenChange={() => undefined} open />);
 

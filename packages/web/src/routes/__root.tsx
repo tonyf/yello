@@ -16,6 +16,7 @@ import { ThemeProvider, useTheme } from "@/components/ui/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
 import { deleteUserPlugin } from "@/lib/auth/delete-user-plugin";
+import { magicLinkPlugin } from "@/lib/auth/magic-link-plugin";
 import { themePlugin } from "@/lib/auth/theme-plugin";
 import { queryClient } from "@/lib/query-client";
 
@@ -60,6 +61,13 @@ function RootComponent() {
 		</QueryClientProvider>
 	);
 }
+
+const SocialProviders = z
+	.string()
+	.default("")
+	.transform((value) => value.split(",").map((provider) => provider.trim()))
+	.pipe(z.array(z.enum(["github", "google"]).or(z.literal("")).catch("")))
+	.transform((providers) => providers.filter((provider) => provider !== ""));
 
 function YelloAuthProvider({ children }: { children: ReactNode }) {
 	const navigate = useNavigate();
@@ -118,7 +126,10 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 					setTheme: (nextTheme) => setTheme(z.enum(["dark", "light", "system"]).parse(nextTheme)),
 				}),
 				deleteUserPlugin({ sendDeleteAccountVerification: true }),
+				magicLinkPlugin(),
 			]}
+			// Providers turn on per deployment once the server has their OAuth credentials.
+			socialProviders={SocialProviders.parse(import.meta.env.VITE_SOCIAL_PROVIDERS)}
 			navigate={({ to, replace }) => void navigate({ to, replace })}
 			Link={({ href, ...props }) => <Link to={href} {...props} />}
 		>

@@ -25,7 +25,13 @@ export function createWebRoutes(root = WEB_DIST_ROOT) {
 			serveStatic<AppEnv>({
 				root,
 				path: "index.html",
-				onFound: (_path, c) => c.header("Cache-Control", "no-cache"),
+				onFound: (_path, c) => {
+					c.header("Cache-Control", "no-cache");
+
+					// Connect links name their owner and connect whoever opens them; crawlers that skip
+					// JavaScript never see the page's own robots meta.
+					if (c.req.path.startsWith("/c/")) c.header("X-Robots-Tag", "noindex");
+				},
 			}),
 		);
 }

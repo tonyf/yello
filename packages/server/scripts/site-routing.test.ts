@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSiteRoutes } from "../src/http/site";
+import { createWebRoutes } from "../src/http/web";
 
 const root = mkdtempSync(join(tmpdir(), "yello-site-routes-"));
 
@@ -17,6 +18,8 @@ writeFileSync(join(root, "site-assets", "main-abc.js"), "asset");
 writeFileSync(join(root, "social", "home.png"), "image");
 
 const routes = createSiteRoutes(root);
+
+const webRoutes = createWebRoutes(root);
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -36,5 +39,14 @@ describe("public site routing", () => {
 		expect((await routes.request("/site-assets/missing.js")).status).toBe(404);
 		expect((await routes.request("/dashboard")).status).toBe(404);
 		expect((await routes.request("/legal/accept")).status).toBe(404);
+	});
+});
+
+describe("app routing", () => {
+	it("keeps connect link pages out of search indexes", async () => {
+		const response = await webRoutes.request("/c/some-token");
+		expect(response.status).toBe(200);
+		expect(response.headers.get("x-robots-tag")).toBe("noindex");
+		expect((await webRoutes.request("/dashboard")).headers.get("x-robots-tag")).toBeNull();
 	});
 });

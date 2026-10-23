@@ -5,6 +5,7 @@ import { queryClient } from "@/lib/query-client";
 import { ConnectLinkPage } from "./-connect-link-page";
 
 export const Route = createFileRoute("/c/$token")({
+	head: () => ({ meta: [{ name: "robots", content: "noindex" }] }),
 	beforeLoad: async ({ location }) => {
 		let session = await queryClient.fetchQuery(sessionQueryOptions);
 

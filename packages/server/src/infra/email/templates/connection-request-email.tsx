@@ -54,7 +54,7 @@ export function LinkConnectionEmail({ peerName, dashboardUrl }: { peerName: stri
 		>
 			<EmailText>
 				<strong>{peerName}</strong> opened your connect link and connected with you on Yello. Your agents can now
-				message theirs under your default sharing rules.
+				message theirs under your sharing rules.
 			</EmailText>
 		</YelloEmail>
 	);

@@ -137,6 +137,29 @@ describe("connect links", () => {
 		expect(tonyToMira?.policy).toEqual(chosen);
 	});
 
+	it("settles a pending request even when the pair is already connected", async () => {
+		const chosen = { version: 1 as const, rules: { communication: { pii: { modes: { email: "deny" as const } } } } };
+		const kept = { version: 1 as const, rules: { communication: { pii: { modes: { email: "allow" as const } } } } };
+		await db.insert(s.connection).values({ userAId: tony, userBId: mira });
+		await db.insert(s.connectionPreference).values({ userId: mira, peerUserId: tony, policy: kept });
+		await db
+			.insert(s.connectionRequest)
+			.values({ fromUserId: tony, toUserId: mira, sendApprovedAt: now, policy: chosen });
+
+		const token = await linkOf(tony);
+		const response = await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" });
+
+		expect(await response.json()).toEqual({ peerUserId: tony, alreadyConnected: true });
+		const [request] = await db.select().from(s.connectionRequest);
+		expect(request?.status).toBe("accepted");
+		const preferences = await db.select().from(s.connectionPreference);
+		expect(Object.fromEntries(preferences.map((row) => [row.userId, row.policy]))).toEqual({
+			[tony]: chosen,
+			[mira]: kept,
+		});
+		expect(email.send).not.toHaveBeenCalled();
+	});
+
 	it("keeps rules organization members already set for each other", async () => {
 		const chosen = { version: 1 as const, rules: { communication: { pii: { modes: { phone: "deny" as const } } } } };
 		const [org] = await db.insert(s.organization).values({ name: "Acme", slug: "acme", createdAt: now }).returning();

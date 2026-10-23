@@ -1,4 +1,5 @@
 import { db } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAuth, requireHuman } from "@server/features/auth";
@@ -122,19 +123,21 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			/*
 			 * One transaction creates the connection and settles both directions' rules.
 			 *
-			 * A pending request between the pair is accepted rather than discarded, and its sender
-			 * keeps the policy they chose. People who share an organization keep any rules they
-			 * already set for each other. Otherwise each direction starts on live defaults, which
-			 * clears a custom policy left from an earlier connection.
+			 * The link is checked again under a lock on its row, so a reset that returned before this
+			 * commits really did stop the link. A pending request between the pair is accepted rather
+			 * than discarded, even when the pair is already connected, and its sender keeps the policy
+			 * they chose. When this creates the connection, people who share an organization keep any
+			 * rules they already set for each other; otherwise each direction starts on live defaults,
+			 * which clears a custom policy left from an earlier connection.
 			 */
-			const alreadyConnected = await db.transaction(async (tx) => {
+			const outcome = await db.transaction(async (tx) => {
+				if (!(await resolveConnectLinkToken(token, tx))) return "reset" as const;
+
 				const [created] = await tx
 					.insert(schema.connection)
 					.values({ userAId, userBId })
 					.onConflictDoNothing({ target: [schema.connection.userAId, schema.connection.userBId] })
 					.returning({ id: schema.connection.id });
-
-				if (!created) return true;
 
 				const pending = await tx
 					.update(schema.connectionRequest)
@@ -165,14 +168,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					if (requested) {
 						await tx
 							.insert(schema.connectionPreference)
-							.values({ userId: from, peerUserId: to, policy: requested.policy })
+							.values({ userId: from, peerUserId: to, policy: toJsonb(requested.policy) })
 							.onConflictDoUpdate({
 								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
-								set: { policy: requested.policy },
+								set: { policy: toJsonb(requested.policy) },
 							});
 
 						continue;
 					}
+
+					/*
+					 * An existing connection keeps the rules it already has.
+					 */
+					if (!created) continue;
 
 					const reset = tx
 						.insert(schema.connectionPreference)
@@ -186,8 +194,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							}));
 				}
 
-				return false;
+				return created ? ("connected" as const) : ("alreadyConnected" as const);
 			});
+
+			/*
+			 * The owner reset the link while this request was in flight.
+			 */
+			if (outcome === "reset") return c.json({ error: "This connect link doesn't work anymore." }, 404);
+
+			const alreadyConnected = outcome === "alreadyConnected";
 
 			if (!alreadyConnected) {
 				captureServerUsage({ event: "connect_link_accepted" }, serverUsageIdentity(c));

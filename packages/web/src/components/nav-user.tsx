@@ -52,7 +52,10 @@ export function NavUser({
 		mutationFn: () => parseApiResponse(api["connect-links"].me.reset.$post()),
 		onSuccess: (link) => {
 			queryClient.setQueryData(["connect-link", "me"], link);
-			void copy(link.url, "New link copied. Your old link no longer works.");
+			// The reset outlives the click's user activation, so copying waits for a fresh click.
+			toast.success("Link reset. Your old link no longer works.", {
+				action: { label: "Copy new link", onClick: () => void copy(link.url, "New link copied") },
+			});
 		},
 		onError: () => toast.error("Couldn't reset your connect link. Try again."),
 	});

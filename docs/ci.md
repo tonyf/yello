@@ -7,7 +7,7 @@ tests remain in the repository for focused local debugging; CI does not run them
 
 `ci.yml` runs lint, formatting, typechecking, and the workspace build on Ubuntu. It retains
 Sentry source uploads after successful main builds. The duplicate Docker image build is removed;
-Railway builds the deployment image.
+Render builds the deployment image (`render.yaml`).
 
 Changes to CLI, server, SDK, shared runtime packages, or CI inputs also run
 `bun run test:cli:e2e`. This command exercises the standalone CLI against a live server,

@@ -1,0 +1,134 @@
+# Production Blueprint: https://render.com/docs/blueprint-spec
+# Secrets use `sync: false`. Render asks for them only when the Blueprint is
+# first created and never overwrites them on later syncs. Copy them from the
+# previous host; regenerating any of the auth, encryption or signing keys
+# invalidates existing sessions, connect links, encrypted secrets or chat
+# signatures. See docs/render-cutover.md.
+services:
+  - type: web
+    name: yello
+    runtime: docker
+    region: oregon
+    plan: 1c-2g
+    dockerfilePath: ./Dockerfile
+    preDeployCommand: bun run --cwd packages/server db:migrate
+    healthCheckPath: /api/ready
+    # Not checksPass: publish-main's release checks attach to the same main commit and wait
+    # for this deploy, so gating the deploy on them would deadlock.
+    autoDeployTrigger: commit
+    # Leaves server.ts SHUTDOWN_GRACE_MS headroom before SIGKILL.
+    maxShutdownDelaySeconds: 10
+    buildFilter:
+      paths:
+        - .bun-version
+        - Dockerfile
+        - bun.lock
+        - package.json
+        - patches/**
+        - packages/docs/**
+        - packages/privacy/**
+        - packages/server/**
+        - packages/site/**
+        - packages/web/**
+        - render.yaml
+    domains:
+      - yello.sh
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: yello-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: yello-redis
+          property: connectionString
+      - key: BETTER_AUTH_URL
+        value: https://yello.sh
+      - key: WEB_URL
+        value: https://yello.sh
+      # VITE_* values reach the Dockerfile as build args.
+      - key: VITE_SERVER_URL
+        sync: false
+      - key: VITE_SIGNUP_INVITE_REQUIRED
+        sync: false
+      - key: VITE_SOCIAL_PROVIDERS
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        sync: false
+      - key: SECRETS_ENCRYPTION_KEY
+        sync: false
+      - key: CHAT_MESSAGE_SIGNING_PRIVATE_JWK
+        sync: false
+      - key: CHAT_SHARE_HASH_SECRET
+        sync: false
+      - key: S2_BASIN
+        sync: false
+      - key: S2_ACCESS_TOKEN
+        sync: false
+      - key: S2_BASIN_ENDPOINT
+        sync: false
+      - key: YELLO_MCP_RESOURCE_URL
+        sync: false
+      - key: YELLO_MCP_WEBHOOK_ENCRYPTION_KEY
+        sync: false
+      - key: YELLO_MCP_LOCAL_GATEWAY_KEY
+        sync: false
+      - key: AUTUMN_SECRET_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: TURBOPUFFER_API_KEY
+        sync: false
+      - key: TURBOPUFFER_REGION
+        sync: false
+      - key: TURBOPUFFER_NAMESPACE
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: SENTRY_DSN
+        sync: false
+      - key: POSTHOG_API_KEY
+        sync: false
+      - key: POSTHOG_HOST
+        sync: false
+      - key: POSTHOG_API_HOST
+        sync: false
+      - key: POSTHOG_PERSONAL_API_KEY
+        sync: false
+      - key: POSTHOG_PROJECT_ID
+        sync: false
+      - key: TYPESAFE_API_KEY
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: YELLO_LEGAL_VERSION
+        sync: false
+
+  - type: keyvalue
+    name: yello-redis
+    region: oregon
+    plan: 256mb
+    # Every key carries a TTL; evicting a username reservation or rate-limit
+    # counter early would break its guarantee, so fail writes instead.
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+databases:
+  - name: yello-postgres
+    region: oregon
+    plan: 1c-2g
+    postgresMajorVersion: "17"
+    databaseName: yello
+    user: yello
+    ipAllowList: []

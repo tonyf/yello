@@ -38,7 +38,7 @@ Delivery and conversation replay keep their strict sequence checks.
 4. Deploy the migration and application, then verify that due queue entries
    reconcile and actual S2 stream policies match the billing decisions.
 5. Verify Activity in production against the previously failing account, and
-   check Sentry and Railway for renewed errors.
+   check Sentry and Render for renewed errors.
 
 Increasing retention does not restore records already removed by S2. The
 September 20 incident involved six chats whose September 12 records had expired

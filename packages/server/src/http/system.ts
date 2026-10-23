@@ -38,7 +38,10 @@ export function createSystemRoutes(dependencies: SystemRouteDependencies = produ
 		.get("/api/ready", async (c) => {
 			try {
 				await dependencies.checkDatabase();
-				c.header("X-Yello-Agent-Archive", "1");
+				// CLI releases wait until production serves a commit that contains their source.
+				const commit = process.env.RENDER_GIT_COMMIT ?? process.env.RAILWAY_GIT_COMMIT_SHA;
+
+				if (commit) c.header("X-Yello-Commit", commit);
 
 				return c.json({ ready: true, checks: { database: "ok" } } as const);
 			} catch (error) {

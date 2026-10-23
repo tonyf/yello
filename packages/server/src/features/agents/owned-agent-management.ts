@@ -4,9 +4,9 @@ import { deleteManagedAvatar } from "@server/features/avatars/service";
 import {
 	type AgentBillingScope,
 	billingCustomerId,
-	lockPublicAgentScope,
-	requirePublicAgentCapacity,
-	syncPublicAgentUsage,
+	lockPersistentAgentScope,
+	requirePersistentAgentCapacity,
+	syncPersistentAgentUsage,
 } from "@server/features/billing";
 import { logger } from "@server/infra/logger";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
@@ -97,24 +97,23 @@ export async function updateOwnedAgent(agentId: string, userId: string, body: Ow
 			await validateOrganization(tx, userId, profile, body);
 			const next = { ...profile, ...body };
 
-			// Serialize public kind changes with admissions before checking expiry:
-			// an ephemeral identity must not disappear from the count mid-conversion.
-			if (next.kind !== profile.kind && next.visibility === "public") await lockPublicAgentScope(tx, next);
+			// Serialize kind changes with admissions: the plan's agent limit counts persistent agents.
+			if (next.kind !== profile.kind) await lockPersistentAgentScope(tx, next);
 			validateKindRuntime(profile, runtime, next.kind);
 
 			if (
-				next.visibility === "public" &&
-				(profile.visibility !== "public" || billingCustomerId(profile) !== billingCustomerId(next))
+				next.kind === "persistent" &&
+				(profile.kind !== "persistent" || billingCustomerId(profile) !== billingCustomerId(next))
 			) {
-				await requirePublicAgentCapacity(tx, next);
+				await requirePersistentAgentCapacity(tx, next);
 			}
 
 			// Entitlement lookup can take time; recheck wall-clock expiry before committing a kind change.
 			validateKindRuntime(profile, runtime, next.kind);
 
-			if (profile.visibility === "public") syncScopes.push(profile);
+			if (profile.kind === "persistent") syncScopes.push(profile);
 
-			if (next.visibility === "public") syncScopes.push(next);
+			if (next.kind === "persistent") syncScopes.push(next);
 
 			const [updated] = await tx
 				.update(schema.agentProfile)
@@ -128,7 +127,7 @@ export async function updateOwnedAgent(agentId: string, userId: string, body: Ow
 		});
 
 		for (const scope of new Map(syncScopes.map((scope) => [billingCustomerId(scope), scope])).values())
-			void syncPublicAgentUsage(scope);
+			void syncPersistentAgentUsage(scope);
 
 		return result;
 	} catch (error) {
@@ -178,7 +177,7 @@ async function cleanUpDeletedAgent(deleted: {
 	image: string | null;
 	deletedChatIds: string[];
 }) {
-	if (deleted.profile.visibility === "public") void syncPublicAgentUsage(deleted.profile);
+	if (deleted.profile.kind === "persistent") void syncPersistentAgentUsage(deleted.profile);
 	await Promise.all([
 		...deleted.deletedChatIds.map(async (chatId) => {
 			try {

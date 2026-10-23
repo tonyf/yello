@@ -43,7 +43,7 @@ describe("CreateAgentDialog", () => {
 			name: "Research Agent",
 			username: "research-agent",
 			description: undefined,
-			visibility: "private",
+			visibility: "public",
 		});
 		const command = "yello agent login alice/research-agent --open";
 		await screen.findByRole("heading", { name: "Agent created" });

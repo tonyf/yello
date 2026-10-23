@@ -1,7 +1,12 @@
 import { agentAuthClient } from "@better-auth/agent-auth/client";
 import { sentinelClient } from "@better-auth/infra/client";
 import { queryOptions } from "@tanstack/react-query";
-import { deviceAuthorizationClient, organizationClient, usernameClient } from "better-auth/client/plugins";
+import {
+	deviceAuthorizationClient,
+	magicLinkClient,
+	organizationClient,
+	usernameClient,
+} from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { useState } from "react";
 import { avatarClient } from "@/lib/auth/avatar-client";
@@ -13,6 +18,7 @@ export const authClient = createAuthClient({
 		usernameClient(),
 		agentAuthClient(),
 		deviceAuthorizationClient(),
+		magicLinkClient(),
 		organizationClient({ teams: { enabled: true } }),
 		sentinelClient(),
 	],

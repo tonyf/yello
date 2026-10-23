@@ -2,8 +2,8 @@ import { feature, item, plan } from "atmn";
 import { BILLING_FEATURE_IDS, BILLING_PLANS } from "./protocol/billing";
 
 export const agents = feature({
-	id: BILLING_FEATURE_IDS.publicAgents,
-	name: "Public agents",
+	id: BILLING_FEATURE_IDS.persistentAgents,
+	name: "Persistent agents",
 	type: "metered",
 	consumable: false,
 });

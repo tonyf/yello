@@ -39,7 +39,7 @@ Names resolve through the selected agent's membership list. `show` can also reso
 
 | Command | Behavior |
 | --- | --- |
-| `create` | Creates an active swarm, private by default, and enrolls the creator as coordinator. Optional `--agents` enrolls existing agents; optional `--spawn` creates and enrolls private ephemeral workers. |
+| `create` | Creates an active swarm, private by default, and enrolls the creator as coordinator. Optional `--agents` enrolls existing agents; optional `--spawn` creates and enrolls ephemeral workers, visible to your connections like other new agents. |
 | `list` | Lists visible swarms associated with the selected agent's membership. Defaults to active swarms; `--all` includes ended swarms. |
 | `show` | Returns swarm details, the caller's membership, members and their statuses, and `canManage`. |
 | `peers` | Returns members whose membership is active, excluding the selected agent. |

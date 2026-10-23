@@ -13,8 +13,8 @@ const mocks = vi.hoisted(() => ({
 	transaction: vi.fn(),
 	update: vi.fn(),
 	updateOwnedAgent: vi.fn(),
-	requirePublicAgentCapacity: vi.fn(),
-	syncPublicAgentUsage: vi.fn(),
+	requirePersistentAgentCapacity: vi.fn(),
+	syncPersistentAgentUsage: vi.fn(),
 	userId: "00000000-0000-4000-8000-000000000001",
 	activeOrganizationId: null as string | null,
 	allowedCapabilities: null as string[] | null,
@@ -48,8 +48,8 @@ vi.mock("@server/features/agents/owned-agent-management", async (original) => ({
 
 vi.mock("@server/features/billing", async (original) => ({
 	...(await original<typeof import("@server/features/billing")>()),
-	requirePublicAgentCapacity: mocks.requirePublicAgentCapacity,
-	syncPublicAgentUsage: mocks.syncPublicAgentUsage,
+	requirePersistentAgentCapacity: mocks.requirePersistentAgentCapacity,
+	syncPersistentAgentUsage: mocks.syncPersistentAgentUsage,
 }));
 
 vi.mock("@server/features/auth", () => ({
@@ -75,7 +75,7 @@ vi.mock("@server/features/auth", () => ({
 }));
 
 import { DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
-import { PublicAgentQuotaError } from "@server/features/billing";
+import { AgentQuotaError } from "@server/features/billing";
 import app from "./agents";
 
 const profileId = "00000000-0000-4000-8000-000000000002";
@@ -139,6 +139,12 @@ describe("agent lifecycle routes", () => {
 			expect.objectContaining({ organizationId, visibility: "organization", userId: mocks.userId }),
 		);
 		expect(await response.json()).toMatchObject({ organizationId, visibility: "organization" });
+		// Persistent agents count toward the plan's agent limit even when they aren't public.
+		expect(mocks.requirePersistentAgentCapacity).toHaveBeenCalledWith(expect.anything(), {
+			userId: mocks.userId,
+			organizationId,
+		});
+		expect(mocks.syncPersistentAgentUsage).toHaveBeenCalledWith(created);
 	});
 
 	it("lists live agents only for the authenticated human owner", async () => {
@@ -275,7 +281,7 @@ describe("agent lifecycle routes", () => {
 				agentId: newAgentAuthId,
 				userCode: "ABCD-1234",
 				username: "session-agent",
-				isPublic: false,
+				isPublic: true,
 			}),
 		);
 		expect(await response.json()).toEqual({
@@ -363,13 +369,9 @@ describe("agent lifecycle routes", () => {
 			);
 			expect(mocks.select).toHaveBeenCalled();
 
-			if (visibility === "public") {
-				expect(mocks.requirePublicAgentCapacity).toHaveBeenCalledWith(expect.anything(), {
-					userId: mocks.userId,
-					organizationId,
-				});
-				expect(mocks.syncPublicAgentUsage).toHaveBeenCalledWith(result);
-			} else expect(mocks.requirePublicAgentCapacity).not.toHaveBeenCalled();
+			// Temporary agents never count toward the plan's agent limit, whatever their visibility.
+			expect(mocks.requirePersistentAgentCapacity).not.toHaveBeenCalled();
+			expect(mocks.syncPersistentAgentUsage).not.toHaveBeenCalled();
 		},
 	);
 
@@ -393,54 +395,32 @@ describe("agent lifecycle routes", () => {
 		expect(mocks.update).not.toHaveBeenCalled();
 	});
 
-	it("public startup obeys the owner's public-agent quota and does not alter a profile on retry", async () => {
+	it("starts a temporary agent public without consulting the plan's agent limit", async () => {
 		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
 		mocks.grantFindMany.mockResolvedValue(
 			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
 		);
 		mocks.profileFindFirst.mockResolvedValue(null);
-		mocks.requirePublicAgentCapacity.mockRejectedValue(
-			new PublicAgentQuotaError(403, "public_agent_limit_reached", "Limit reached"),
+		mocks.requirePersistentAgentCapacity.mockRejectedValue(
+			new AgentQuotaError(403, "persistent_agent_limit_reached", "Limit reached"),
 		);
 
-		const request = () =>
-			app.request("/ephemeral/bootstrap", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ agentId: newAgentAuthId, visibility: "public", organizationId: null }),
-			});
+		const values = vi.fn(() => ({
+			returning: async () => [{ ...profile, kind: "ephemeral", visibility: "public" }],
+		}));
 
-		expect((await request()).status).toBe(403);
-		expect(mocks.insert).not.toHaveBeenCalled();
-		mocks.profileFindFirst.mockResolvedValue({ ...profile, kind: "ephemeral" });
-		const existing = await request();
-		expect(existing.status).toBe(200);
-		expect(await existing.json()).toMatchObject({ visibility: "private", kind: "ephemeral" });
-		expect(mocks.requirePublicAgentCapacity).toHaveBeenCalledOnce();
-		expect(mocks.update).not.toHaveBeenCalled();
-	});
-
-	it("returns a concurrently committed profile when its quota admission wins", async () => {
-		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
-		mocks.grantFindMany.mockResolvedValue(
-			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
-		);
-		mocks.profileFindFirst
-			.mockResolvedValueOnce(null)
-			.mockResolvedValueOnce({ ...profile, kind: "ephemeral", visibility: "public" });
-		mocks.requirePublicAgentCapacity.mockRejectedValue(
-			new PublicAgentQuotaError(403, "public_agent_limit_reached", "Limit reached"),
-		);
+		mocks.insert.mockReturnValue({ values });
+		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
 
 		const response = await app.request("/ephemeral/bootstrap", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ agentId: newAgentAuthId, visibility: "public", organizationId: null }),
+			body: JSON.stringify({ agentId: newAgentAuthId }),
 		});
 
-		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ id: profileId, visibility: "public", kind: "ephemeral" });
-		expect(mocks.insert).not.toHaveBeenCalled();
+		expect(response.status).toBe(201);
+		expect(values).toHaveBeenCalledWith(expect.objectContaining({ visibility: "public", kind: "ephemeral" }));
+		expect(mocks.requirePersistentAgentCapacity).not.toHaveBeenCalled();
 	});
 
 	for (const sameRuntime of [true, false]) {

@@ -26,6 +26,9 @@ The refresh covers 90 files: 45 UI, 39 auth, five auth helpers, and `use-mobile.
 - `src/components/auth/error-toaster.tsx`
 - `src/components/auth/forgot-password.tsx`
 - `src/components/auth/last-login-method/last-used-badge.tsx`
+- `src/components/auth/magic-link-button.tsx`
+- `src/components/auth/magic-link-sent.tsx`
+- `src/components/auth/magic-link.tsx`
 - `src/components/auth/open-email-button.tsx`
 - `src/components/auth/password-strength-meter.tsx`
 - `src/components/auth/provider-button.tsx`

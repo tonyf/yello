@@ -103,7 +103,7 @@ describe("DeviceApprovePage", () => {
 		expect(screen.getByText("Signed in as Alice (alice@example.com)")).toBeInTheDocument();
 		expect(mocks.pendingArgs).toHaveBeenCalledWith("agent-1", "ABCD-1234");
 		expect(screen.getByLabelText("Agent username")).toHaveValue("local-runtime-agent1");
-		expect(screen.getByRole("switch", { name: "Public profile" })).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Visible to your connections" })).toBeChecked();
 	});
 
 	test("activates through Yello with the selected identity and visibility", async () => {
@@ -113,7 +113,7 @@ describe("DeviceApprovePage", () => {
 
 		await user.clear(screen.getByLabelText("Agent username"));
 		await user.type(screen.getByLabelText("Agent username"), "research-helper");
-		await user.click(screen.getByRole("switch", { name: "Public profile" }));
+		await user.click(screen.getByRole("switch", { name: "Visible to your connections" }));
 		await user.click(screen.getByRole("button", { name: "Approve" }));
 
 		await waitFor(() => expect(screen.getByText("Agent Connected")).toBeInTheDocument());
@@ -121,7 +121,7 @@ describe("DeviceApprovePage", () => {
 			agentId: "agent-1",
 			userCode: "ABCD-1234",
 			username: "research-helper",
-			isPublic: true,
+			isPublic: false,
 		});
 	});
 
@@ -133,7 +133,7 @@ describe("DeviceApprovePage", () => {
 		render(<DeviceApprovePage />);
 
 		expect(screen.queryByLabelText("Agent username")).not.toBeInTheDocument();
-		expect(screen.queryByRole("switch", { name: "Public profile" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Visible to your connections" })).not.toBeInTheDocument();
 		expect(screen.getByText("@profile-persistent")).toBeInTheDocument();
 		expect(
 			screen.getByText('Bind this runtime to persistent profile "alice/profile-persistent".'),

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	setOpenMobile: vi.fn(),
 	signOut: vi.fn(),
 	toastError: vi.fn(),
+	toastSuccess: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ clear: mocks.clear }) }));
@@ -22,7 +23,7 @@ vi.mock("@tanstack/react-router", () => ({
 	useRouter: () => ({ navigate: mocks.navigate }),
 }));
 
-vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
+vi.mock("sonner", () => ({ toast: { error: mocks.toastError, success: mocks.toastSuccess } }));
 
 vi.mock("@/lib/auth-client", () => ({ authClient: { signOut: mocks.signOut } }));
 
@@ -97,5 +98,24 @@ describe("NavUser", () => {
 		await waitFor(() => expect(mocks.clear).toHaveBeenCalledTimes(1));
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/sign-in" });
 		expect(mocks.toastError).not.toHaveBeenCalled();
+	});
+});
+
+describe("NavUser sharing", () => {
+	test("copies a connect link that opens the add dialog with your handle", async () => {
+		const user = userEvent.setup();
+		const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+
+		render(<NavUser user={{ name: "Tony", email: "tony@example.test", avatar: "", username: "tony" }} />);
+		await user.click(screen.getByRole("button", { name: "Copy connect link" }));
+
+		expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/dashboard/connections?add=@tony`);
+		expect(mocks.toastSuccess).toHaveBeenCalled();
+	});
+
+	test("hides sharing until a handle exists", () => {
+		render(<NavUser user={{ name: "Tony", email: "tony@example.test", avatar: "" }} />);
+
+		expect(screen.queryByRole("button", { name: "Copy handle" })).not.toBeInTheDocument();
 	});
 });

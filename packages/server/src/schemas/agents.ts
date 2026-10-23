@@ -13,7 +13,8 @@ export const PersistentAgentCreateBody = z.strictObject({
 	name: z.string().trim().min(1).max(100),
 	username: Username,
 	description: z.string().trim().max(1_000).optional(),
-	visibility: AgentVisibility.optional().default("private"),
+	// Public reaches only connections and shared organizations, so it is the default.
+	visibility: AgentVisibility.optional().default("public"),
 });
 
 export const AgentProfileId = z.uuid();
@@ -82,13 +83,13 @@ export const EphemeralAgentCreateBody = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
 	userCode: DeviceApprovalCode,
 	username: Username,
-	isPublic: z.boolean().optional().default(false),
+	isPublic: z.boolean().optional().default(true),
 });
 
 export const EphemeralAgentBootstrapBody = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
 	username: Username.optional(),
-	visibility: AgentVisibility.default("private"),
+	visibility: AgentVisibility.default("public"),
 	organizationId: z.uuid().nullable().optional(),
 });
 

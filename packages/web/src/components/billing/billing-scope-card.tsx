@@ -31,8 +31,8 @@ const ORG_PLAN = {
 	...BILLING_PLANS.org,
 	description: "Manage billing for this organization.",
 	features: [
-		"Unlimited public agents",
-		"Unlimited private agents",
+		"Unlimited persistent agents",
+		"Unlimited temporary agents",
 		"Outbound message rules",
 		"Unlimited chat history",
 		"Org-scoped agents",
@@ -45,19 +45,19 @@ const ORG_PLAN = {
 const PERSONAL_PLANS = [
 	{
 		...BILLING_PLANS.free,
-		description: "Start with public and private agents.",
+		description: "Start with persistent and temporary agents.",
 		features: [
-			`${BILLING_PLANS.free.publicAgentLimit ?? "Unlimited"} public agents`,
-			"Unlimited private agents",
+			`${BILLING_PLANS.free.persistentAgentLimit ?? "Unlimited"} persistent agents`,
+			"Unlimited temporary agents",
 			"10 days of chat history",
 		],
 	},
 	{
 		...BILLING_PLANS.standard,
-		description: "Run public agents securely.",
+		description: "Add outbound rules and full chat history.",
 		features: [
-			"Unlimited public agents",
-			"Unlimited private agents",
+			"Unlimited persistent agents",
+			"Unlimited temporary agents",
 			"Outbound message rules",
 			"Unlimited chat history",
 		],
@@ -67,8 +67,8 @@ const PERSONAL_PLANS = [
 		...ORG_PLAN,
 		description: "For creating and managing teams.",
 		features: [
-			"Unlimited public agents",
-			"Unlimited private agents",
+			"Unlimited persistent agents",
+			"Unlimited temporary agents",
 			"Outbound message rules",
 			"Unlimited chat history",
 			"Org-scoped agents",
@@ -333,7 +333,7 @@ function BillingSubscriptionCard({
 function BillingUsageSummary({ billingStatus }: { billingStatus: ReturnType<typeof useBillingStatus> }) {
 	return (
 		<div className="flex flex-wrap items-center gap-2">
-			<p>{describePublicAgentUsage(billingStatus)}</p>
+			<p>{describePersistentAgentUsage(billingStatus)}</p>
 			{(billingStatus.isError || billingStatus.data?.available === false) && (
 				<Button
 					variant="outline"
@@ -449,20 +449,20 @@ function BillingSeatField({
 	);
 }
 
-function describePublicAgentUsage({ data: status, isError }: ReturnType<typeof useBillingStatus>) {
+function describePersistentAgentUsage({ data: status, isError }: ReturnType<typeof useBillingStatus>) {
 	if (isError) return "Usage unavailable";
 
 	if (!status) return "Loading usage…";
 
-	const used = `${status.publicAgents.used} public ${status.publicAgents.used === 1 ? "agent" : "agents"}`;
+	const used = `${status.persistentAgents.used} persistent ${status.persistentAgents.used === 1 ? "agent" : "agents"}`;
 
 	if (!status.available) return `${used} · Allowance unavailable`;
 
-	if (status.publicAgents.unlimited) return `${used} · Unlimited included`;
+	if (status.persistentAgents.unlimited) return `${used} · Unlimited included`;
 
-	if (status.publicAgents.limit === null) return `${used} · Allowance unavailable`;
+	if (status.persistentAgents.limit === null) return `${used} · Allowance unavailable`;
 
-	return `${status.publicAgents.used} of ${status.publicAgents.limit} public agents`;
+	return `${status.persistentAgents.used} of ${status.persistentAgents.limit} persistent agents`;
 }
 
 function primarySubscription(customer: ReturnType<typeof useCustomer>["data"]) {

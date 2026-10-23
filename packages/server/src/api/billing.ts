@@ -1,6 +1,6 @@
 import { db } from "@server/db";
 import { type AuthenticatedAuthType, requireAuth, requireHuman } from "@server/features/auth";
-import { getPublicAgentBillingStatus } from "@server/features/billing";
+import { getPersistentAgentBillingStatus } from "@server/features/billing";
 import { getOrganizationCreationStatus } from "@server/features/organization-billing";
 import { countOrganizationMembers } from "@server/features/organization-seats";
 import { BillingStatusResponse, OrganizationCreationStatusResponse } from "@server/schemas/billing";
@@ -35,7 +35,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			const scope = { userId, organizationId };
-			const status = await getPublicAgentBillingStatus(scope);
+			const status = await getPersistentAgentBillingStatus(scope);
 
 			return c.json(
 				{ ...status, organizationMembers: organizationId ? await countOrganizationMembers(organizationId) : null },

@@ -55,9 +55,7 @@ vi.mock("@/lib/queries", () => ({ invalidateRelationshipQueries: async () => und
 
 const { ConnectLinkPage } = await import("./-connect-link-page");
 
-function renderPage(signedIn: boolean) {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
+function renderPage(signedIn: boolean, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return render(
 		<QueryClientProvider client={client}>
 			<ConnectLinkPage token="abc" signedIn={signedIn} />
@@ -114,6 +112,18 @@ describe("ConnectLinkPage", () => {
 		renderPage(false);
 
 		expect(await screen.findByText("This link doesn't work anymore")).toBeInTheDocument();
+	});
+
+	test("drops the invitation when a refetch finds the link was reset", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderPage(false, client);
+		expect(await screen.findByText("Tony wants to connect")).toBeInTheDocument();
+
+		mocks.preview.mockResolvedValue(new ApiError(404));
+		await client.refetchQueries();
+
+		expect(await screen.findByText("This link doesn't work anymore")).toBeInTheDocument();
+		expect(screen.queryByText("Tony wants to connect")).not.toBeInTheDocument();
 	});
 
 	test("doesn't blame the link for a rate limit or outage", async () => {

@@ -80,7 +80,7 @@ export function ConnectLinkPage({ token, signedIn }: { token: string; signedIn: 
 					)
 				)}
 
-				{preview.data && session?.user.username === preview.data.username && (
+				{preview.isSuccess && session?.user.username === preview.data.username && (
 					<Alert>
 						<AlertTitle>This is your connect link</AlertTitle>
 						<AlertDescription>
@@ -89,7 +89,7 @@ export function ConnectLinkPage({ token, signedIn }: { token: string; signedIn: 
 					</Alert>
 				)}
 
-				{preview.data && session?.user.username !== preview.data.username && (
+				{preview.isSuccess && session?.user.username !== preview.data.username && (
 					<Card>
 						<CardHeader className="grid-cols-[auto_minmax(0,1fr)] items-center">
 							<Avatar className="row-span-2" size="lg">

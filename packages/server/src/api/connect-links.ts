@@ -97,41 +97,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { token } = c.req.valid("param");
 			const ownerId = await resolveConnectLinkToken(token);
 
-			const [owner] = ownerId
-				? await db
-						.select({ id: schema.user.id, name: schema.user.name, email: schema.user.email })
-						.from(schema.user)
-						.where(
-							and(
-								eq(schema.user.id, ownerId),
-								or(
-									isNull(schema.user.banned),
-									eq(schema.user.banned, false),
-									lte(schema.user.banExpires, new Date()),
-								),
-								isNotNull(schema.user.username),
-							),
-						)
-						.limit(1)
-				: [];
-
 			/*
-			 * A reset or forged link, a banned owner, and an owner without a profile look the same.
+			 * A reset or forged link looks the same as one whose owner can't be reached.
 			 */
-			if (!owner) return c.json({ error: "This connect link doesn't work anymore." }, 404);
+			if (!ownerId) return c.json({ error: "This connect link doesn't work anymore." }, 404);
 
 			/*
 			 * Opening your own link is a no-op worth explaining.
 			 */
-			if (owner.id === user.id) return c.json({ error: "This is your own connect link." }, 400);
+			if (ownerId === user.id) return c.json({ error: "This is your own connect link." }, 400);
 
-			const [userAId, userBId] = user.id < owner.id ? [user.id, owner.id] : [owner.id, user.id];
+			const [userAId, userBId] = user.id < ownerId ? [user.id, ownerId] : [ownerId, user.id];
 
 			/*
 			 * One transaction creates the connection and settles both directions' rules.
 			 *
-			 * The link is checked again under a lock on its row, so a reset that returned before this
-			 * commits really did stop the link. The pair lock then orders this against requests being
+			 * Every check that decides the outcome runs here under a lock. The link is checked again
+			 * under a lock on its row, so a reset that returned before this commits really did stop the
+			 * link, and the owner's row is share-locked while their eligibility is checked. The pair lock then orders this against requests being
 			 * filed or accepted between the same people. A pending request between the pair is accepted rather
 			 * than discarded, even when the pair is already connected, and its sender keeps the policy
 			 * they chose. When this creates the connection, people who share an organization keep any
@@ -139,7 +122,30 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 * which clears a custom policy left from an earlier connection.
 			 */
 			const outcome = await db.transaction(async (tx) => {
-				if (!(await resolveConnectLinkToken(token, tx))) return { outcome: "reset" } as const;
+				if (!(await resolveConnectLinkToken(token, tx))) return { outcome: "unavailable" } as const;
+
+				/*
+				 * A banned owner and an owner without a profile can't be connected with. The row stays
+				 * share-locked, so a ban or handle removal waits for this decision to commit.
+				 */
+				const [owner] = await tx
+					.select({ id: schema.user.id, name: schema.user.name, email: schema.user.email })
+					.from(schema.user)
+					.where(
+						and(
+							eq(schema.user.id, ownerId),
+							or(
+								isNull(schema.user.banned),
+								eq(schema.user.banned, false),
+								lte(schema.user.banExpires, new Date()),
+							),
+							isNotNull(schema.user.username),
+						),
+					)
+					.limit(1)
+					.for("share");
+
+				if (!owner) return { outcome: "unavailable" } as const;
 
 				await lockConnectionPair(tx, user.id, owner.id);
 
@@ -220,14 +226,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				}
 
 				return created
-					? ({ outcome: "connected", connectionId: created.id } as const)
-					: ({ outcome: "alreadyConnected" } as const);
+					? ({ outcome: "connected", connectionId: created.id, owner } as const)
+					: ({ outcome: "alreadyConnected", owner } as const);
 			});
 
 			/*
-			 * The owner reset the link while this request was in flight.
+			 * The link was reset, or its owner banned or left without a profile, while this was in flight.
 			 */
-			if (outcome.outcome === "reset") return c.json({ error: "This connect link doesn't work anymore." }, 404);
+			if (outcome.outcome === "unavailable")
+				return c.json({ error: "This connect link doesn't work anymore." }, 404);
+
+			const { owner } = outcome;
 
 			const alreadyConnected = outcome.outcome === "alreadyConnected";
 

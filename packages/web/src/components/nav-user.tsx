@@ -50,7 +50,9 @@ export function NavUser({
 
 	const resetLink = useMutation({
 		mutationFn: () => parseApiResponse(api["connect-links"].me.reset.$post()),
-		onSuccess: (link) => {
+		onSuccess: async (link) => {
+			// A menu-open refetch still in flight read the old link and would overwrite this one.
+			await queryClient.cancelQueries({ queryKey: ["connect-link", "me"] });
 			queryClient.setQueryData(["connect-link", "me"], link);
 			// The reset outlives the click's user activation, so copying waits for a fresh click.
 			toast.success("Link reset. Your old link no longer works.", {

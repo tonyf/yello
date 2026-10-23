@@ -181,6 +181,29 @@ describe("connect links", () => {
 		expect(tonyToMira?.policy).toEqual(chosen);
 	});
 
+	it("applies a pending request's live defaults over an organization rule", async () => {
+		const chosen = { version: 1 as const, rules: { communication: { pii: { modes: { phone: "deny" as const } } } } };
+		const [org] = await db.insert(s.organization).values({ name: "Acme", slug: "acme", createdAt: now }).returning();
+		await db.insert(s.member).values([
+			{ userId: tony, organizationId: org!.id, role: "member", createdAt: now },
+			{ userId: mira, organizationId: org!.id, role: "member", createdAt: now },
+		]);
+		await db.insert(s.connectionPreference).values({ userId: tony, peerUserId: mira, policy: chosen });
+		await db
+			.insert(s.connectionRequest)
+			.values({ fromUserId: tony, toUserId: mira, sendApprovedAt: now, policy: null });
+
+		const token = await linkOf(tony);
+		expect((await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" })).status).toBe(200);
+
+		const [tonyToMira] = await db
+			.select()
+			.from(s.connectionPreference)
+			.where(and(eq(s.connectionPreference.userId, tony), eq(s.connectionPreference.peerUserId, mira)));
+
+		expect(tonyToMira?.policy).toBeNull();
+	});
+
 	it("stops accepting a link once it is reset", async () => {
 		const old = await linkOf(tony);
 		const reset = await as(tony).request("/connect-links/me/reset", { method: "POST" });

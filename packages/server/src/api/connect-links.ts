@@ -174,15 +174,21 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					[user.id, owner.id],
 					[owner.id, user.id],
 				] as const) {
-					const requested = pending.find((request) => request.fromUserId === from && request.policy !== null);
+					const requested = pending.find((request) => request.fromUserId === from);
 
+					/*
+					 * A sender's request carries their choice, and a null policy chose live defaults. Writing
+					 * it matches accepting the request directly, even over an organization rule.
+					 */
 					if (requested) {
+						const stored = requested.policy === null ? null : toJsonb(requested.policy);
+
 						await tx
 							.insert(schema.connectionPreference)
-							.values({ userId: from, peerUserId: to, policy: toJsonb(requested.policy) })
+							.values({ userId: from, peerUserId: to, policy: stored })
 							.onConflictDoUpdate({
 								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
-								set: { policy: toJsonb(requested.policy) },
+								set: { policy: stored },
 							});
 
 						continue;

@@ -12,7 +12,7 @@ import { getWebUrl } from "@server/infra/portless";
 import { rateLimit } from "@server/infra/rate-limit";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { ConnectLinkAcceptResponse, ConnectLinkResponse, ConnectLinkTokenParams } from "@server/schemas/connect-links";
-import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
@@ -102,7 +102,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						.select({ id: schema.user.id, name: schema.user.name, email: schema.user.email })
 						.from(schema.user)
 						.where(
-							and(eq(schema.user.id, ownerId), eq(schema.user.banned, false), isNotNull(schema.user.username)),
+							and(
+								eq(schema.user.id, ownerId),
+								or(
+									isNull(schema.user.banned),
+									eq(schema.user.banned, false),
+									lte(schema.user.banExpires, new Date()),
+								),
+								isNotNull(schema.user.username),
+							),
 						)
 						.limit(1)
 				: [];
@@ -132,7 +140,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 * which clears a custom policy left from an earlier connection.
 			 */
 			const outcome = await db.transaction(async (tx) => {
-				if (!(await resolveConnectLinkToken(token, tx))) return "reset" as const;
+				if (!(await resolveConnectLinkToken(token, tx))) return { outcome: "reset" } as const;
 
 				await lockConnectionPair(tx, user.id, owner.id);
 
@@ -197,17 +205,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							}));
 				}
 
-				return created ? ("connected" as const) : ("alreadyConnected" as const);
+				return created
+					? ({ outcome: "connected", connectionId: created.id } as const)
+					: ({ outcome: "alreadyConnected" } as const);
 			});
 
 			/*
 			 * The owner reset the link while this request was in flight.
 			 */
-			if (outcome === "reset") return c.json({ error: "This connect link doesn't work anymore." }, 404);
+			if (outcome.outcome === "reset") return c.json({ error: "This connect link doesn't work anymore." }, 404);
 
-			const alreadyConnected = outcome === "alreadyConnected";
+			const alreadyConnected = outcome.outcome === "alreadyConnected";
 
-			if (!alreadyConnected) {
+			if (outcome.outcome === "connected") {
 				captureServerUsage({ event: "connect_link_accepted" }, serverUsageIdentity(c));
 
 				/*
@@ -227,7 +237,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							peerName: visitor?.name || `@${visitor?.username}`,
 							dashboardUrl: `${getWebUrl()}/dashboard/connections?person=${user.id}`,
 						},
-						{ idempotencyKey: `connect-link/${owner.id}/${user.id}` },
+						// A visitor who reconnects after a removal is a new event worth its own email.
+						{ idempotencyKey: `connect-link/${outcome.connectionId}` },
 					);
 				})().catch((error) => logger.warn("Connect link email failed", serializeError(error)));
 			}

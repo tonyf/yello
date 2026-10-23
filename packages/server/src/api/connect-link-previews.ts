@@ -3,7 +3,7 @@ import * as schema from "@server/db/schema";
 import { resolveConnectLinkToken } from "@server/features/connections/connect-link";
 import { rateLimit } from "@server/infra/rate-limit";
 import { ConnectLinkPreviewResponse, ConnectLinkTokenParams } from "@server/schemas/connect-links";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
@@ -32,7 +32,17 @@ const app = new Hono().get(
 			? await db
 					.select({ name: schema.user.name, username: schema.user.username, image: schema.user.image })
 					.from(schema.user)
-					.where(and(eq(schema.user.id, ownerId), eq(schema.user.banned, false), isNotNull(schema.user.username)))
+					.where(
+						and(
+							eq(schema.user.id, ownerId),
+							or(
+								isNull(schema.user.banned),
+								eq(schema.user.banned, false),
+								lte(schema.user.banExpires, new Date()),
+							),
+							isNotNull(schema.user.username),
+						),
+					)
 					.limit(1)
 			: [];
 

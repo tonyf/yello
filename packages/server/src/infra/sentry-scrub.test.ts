@@ -1,5 +1,8 @@
+import type { Event } from "@sentry/bun";
 import { describe, expect, it } from "vitest";
 import { scrubSentryEvent, scrubSentrySpan, scrubTokens } from "./sentry-scrub";
+
+type QueryString = NonNullable<Event["request"]>["query_string"];
 
 const token = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq";
 
@@ -15,6 +18,14 @@ describe("Sentry token scrubbing", () => {
 		["/api/connect-links/me", "/api/connect-links/me"],
 	])("scrubs %s", (url, expected) => {
 		expect(scrubTokens(url)).toBe(expected);
+	});
+
+	it.each<[QueryString, QueryString]>([
+		[`redirectTo=%2Fc%2F${token}`, "redirectTo=%2Fc%2F[token]"],
+		[{ redirectTo: `/c/${token}` }, { redirectTo: "/c/[token]" }],
+		[[["redirectTo", `/c/${token}`]], [["redirectTo", "/c/[token]"]]],
+	])("scrubs a query string given as %j", (query_string, expected) => {
+		expect(scrubSentryEvent({ request: { query_string } }).request?.query_string).toEqual(expected);
 	});
 
 	it("scrubs request, transaction, and span URLs", () => {

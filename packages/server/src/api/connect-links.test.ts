@@ -101,7 +101,8 @@ describe("connect links", () => {
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ peerUserId: tony, alreadyConnected: false });
-		expect(await db.select().from(s.connection)).toHaveLength(1);
+		const [connection] = await db.select().from(s.connection);
+		expect(connection).toBeDefined();
 		// A custom policy from an earlier connection doesn't carry over.
 		const preferences = await db.select().from(s.connectionPreference);
 		expect(preferences.map((row) => row.policy)).toEqual([null, null]);
@@ -109,7 +110,7 @@ describe("connect links", () => {
 			expect(email.send).toHaveBeenCalledWith(
 				"tony@example.test",
 				{ peerName: "Mira", dashboardUrl: `https://yello.test/dashboard/connections?person=${mira}` },
-				{ idempotencyKey: `connect-link/${tony}/${mira}` },
+				{ idempotencyKey: `connect-link/${connection?.id}` },
 			),
 		);
 
@@ -221,5 +222,23 @@ describe("connect links", () => {
 				.from(s.connection)
 				.where(and(eq(s.connection.userAId, tony), eq(s.connection.userBId, mira))),
 		).toHaveLength(0);
+
+		// A ban that has expired no longer blocks the link, even before the flag is cleared.
+		await db
+			.update(s.user)
+			.set({ banExpires: new Date(Date.now() - 60_000) })
+			.where(eq(s.user.id, tony));
+		expect((await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" })).status).toBe(200);
+	});
+
+	it("emails the owner again when a removed visitor reconnects", async () => {
+		const token = await linkOf(tony);
+		await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" });
+		await db.delete(s.connection);
+		await as(mira).request(`/connect-links/${token}/accept`, { method: "POST" });
+
+		await vi.waitFor(() => expect(email.send).toHaveBeenCalledTimes(2));
+		const keys = email.send.mock.calls.map((call) => (call[2] as { idempotencyKey: string }).idempotencyKey);
+		expect(new Set(keys).size).toBe(2);
 	});
 });

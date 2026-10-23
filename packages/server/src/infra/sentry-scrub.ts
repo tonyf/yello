@@ -16,10 +16,25 @@ export function scrubTokens(value: string) {
 export function scrubSentryEvent<T extends Event>(event: T) {
 	if (event.request?.url) event.request.url = scrubTokens(event.request.url);
 
-	// Only the string form of query_string is scrubbed; Sentry also allows parsed objects.
-	const query = z.string().safeParse(event.request?.query_string);
+	// Sentry's query_string is a raw string, a record, or key/value pairs; every form can hold a token.
+	const query = z
+		.string()
+		.transform(scrubTokens)
+		.or(
+			z
+				.array(z.tuple([z.string(), z.string()]))
+				.transform((pairs) => pairs.map(([key, value]): [string, string] => [key, scrubTokens(value)])),
+		)
+		.or(
+			z
+				.record(z.string(), z.string())
+				.transform((record) =>
+					Object.fromEntries(Object.entries(record).map(([key, value]) => [key, scrubTokens(value)])),
+				),
+		)
+		.safeParse(event.request?.query_string);
 
-	if (event.request && query.success) event.request.query_string = scrubTokens(query.data);
+	if (event.request && query.success) event.request.query_string = query.data;
 
 	if (event.transaction) event.transaction = scrubTokens(event.transaction);
 

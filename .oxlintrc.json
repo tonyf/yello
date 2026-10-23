@@ -219,6 +219,9 @@
 				"packages/web/src/components/auth/error-toaster.tsx",
 				"packages/web/src/components/auth/forgot-password.tsx",
 				"packages/web/src/components/auth/last-login-method/last-used-badge.tsx",
+				"packages/web/src/components/auth/magic-link-button.tsx",
+				"packages/web/src/components/auth/magic-link-sent.tsx",
+				"packages/web/src/components/auth/magic-link.tsx",
 				"packages/web/src/components/auth/open-email-button.tsx",
 				"packages/web/src/components/auth/password-strength-meter.tsx",
 				"packages/web/src/components/auth/provider-button.tsx",
@@ -450,6 +453,7 @@
 		{
 			"files": [
 				"packages/web/src/components/auth/auth-result.tsx",
+				"packages/web/src/components/auth/magic-link-sent.tsx",
 				"packages/web/src/components/auth/reset-link-sent.tsx",
 				"packages/web/src/components/auth/theme/appearance.tsx",
 				"packages/web/src/components/auth/verify-email.tsx",

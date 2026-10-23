@@ -8,6 +8,7 @@ import {
 	DeleteAccountVerificationEmail,
 	EmailVerificationEmail,
 	ExistingAccountEmail,
+	MagicLinkEmail,
 	MessageEmail,
 	OrganizationInvitationEmail,
 	PasswordChangedEmail,
@@ -87,6 +88,10 @@ async function sendReactEmail(
 
 export const sendVerificationEmail = async (email: string, url: string) => {
 	await sendReactEmail(email, "Verify your email address", <EmailVerificationEmail email={email} url={url} />);
+};
+
+export const sendMagicLinkEmail = async (email: string, url: string) => {
+	await sendReactEmail(email, "Your Yello sign-in link", <MagicLinkEmail email={email} url={url} />);
 };
 
 export const sendResetPasswordEmail = async (email: string, resetUrl: string) => {

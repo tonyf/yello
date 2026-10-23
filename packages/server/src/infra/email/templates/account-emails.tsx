@@ -21,6 +21,23 @@ export function EmailVerificationEmail({ email, url }: AccountEmailProps) {
 	);
 }
 
+export function MagicLinkEmail({ email, url }: AccountEmailProps) {
+	return (
+		<YelloEmail
+			title="Sign in to Yello"
+			preview="Your sign-in link for Yello."
+			action={{ label: "Sign in", url }}
+			notice="If you didn't ask to sign in, you can ignore this email."
+		>
+			<EmailText>
+				Use this link to sign in to Yello as <strong>{email}</strong>. If you don't have an account yet, it creates
+				one.
+			</EmailText>
+			<EmailDetail>This link expires in 10 minutes and works once.</EmailDetail>
+		</YelloEmail>
+	);
+}
+
 export function ResetPasswordEmail({ email, url }: AccountEmailProps) {
 	return (
 		<YelloEmail

@@ -16,7 +16,7 @@ export function scrubTokens(value: string) {
 export function scrubSentryEvent<T extends Event>(event: T) {
 	if (event.request?.url) event.request.url = scrubTokens(event.request.url);
 
-	// The Bun request integration records the raw query string; parsed query forms are not scrubbed.
+	// Only the string form of query_string is scrubbed; Sentry also allows parsed objects.
 	const query = z.string().safeParse(event.request?.query_string);
 
 	if (event.request && query.success) event.request.query_string = scrubTokens(query.data);

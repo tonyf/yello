@@ -3,7 +3,8 @@
 Production moves from Railway to Render. `render.yaml` declares the web service, Render
 Postgres 17 and a Render Key Value (Redis-compatible) instance in Oregon, next to Railway's
 `us-west2`. Railway keeps serving `yello.sh` until DNS moves, so every step before the DNS
-change is reversible.
+change is reversible. `railway.toml` and the `RAILWAY_GIT_COMMIT_SHA` fallbacks stay until
+Railway is decommissioned, so a Railway deploy in the meantime still runs migrations.
 
 ## Create the Blueprint
 
@@ -27,18 +28,22 @@ Copy these values exactly. New values break existing data:
 | `SECRETS_ENCRYPTION_KEY` | Decrypting stored provider secrets |
 | `CHAT_MESSAGE_SIGNING_PRIVATE_JWK` | Verifying signatures on existing chat messages |
 | `CHAT_SHARE_HASH_SECRET` | Matching stored PII hashes (unset falls back to the signing JWK) |
-| `S2_BASIN`, `S2_ACCESS_TOKEN` | All chat and event history (S2 itself doesn't move) |
+| `S2_BASIN`, `S2_ACCESS_TOKEN`, `S2_BASIN_ENDPOINT` | All chat and event history (S2 itself doesn't move) |
+| `YELLO_MCP_WEBHOOK_ENCRYPTION_KEY` | Decrypting stored hosted MCP webhook secrets |
+| `YELLO_MCP_RESOURCE_URL` | Hosted MCP turns off silently when it's missing |
 
 The first deploy runs migrations against the empty Render database and should pass
 `/api/ready` on its `onrender.com` URL. Nothing else uses that database until the restore below.
 
 ## Move the data
 
-Postgres is the only state that moves. Every Redis key has a short TTL (rate limits, presence
-leases, five-minute username reservations), so Key Value starts empty. S2, Turbopuffer, R2,
+Postgres is the only state that moves. Every Redis key has a TTL (rate limits, presence
+leases, five-minute username reservations, and a 24-hour directional-activity index that is
+rebuilt from S2), so Key Value starts empty. S2, Turbopuffer, R2,
 Autumn and Resend are external and stay as they are.
 
-1. In the Render database's Access Control, temporarily allow your current IP.
+1. In the Render database's Access Control, temporarily allow your current IP. Don't sync
+   the Blueprint until step 7, because a sync resets the allow list to `render.yaml`.
 2. Pause writes: suspend the Render web service, then put Railway in maintenance by scaling its
    service to zero replicas. From here until DNS moves, `yello.sh` is down.
 3. Dump Railway, using its public database URL from the Postgres service's Connect tab:
@@ -63,10 +68,11 @@ Autumn and Resend are external and stay as they are.
 6. Compare row counts for `"user"`, `agent_profile`, `session` and `drizzle.__drizzle_migrations` on
    both sides.
 7. Remove your IP from the database's Access Control.
-8. Resume the Render web service. Its deploy runs `db:migrate`, which applies any migrations
-   newer than Railway's.
+8. Resume the Render web service, then start a Manual Deploy of the latest commit. A resume
+   only restarts the last deploy. The new deploy's log must show `db:migrate` applying the
+   migrations newer than Railway's before DNS moves.
 
-Use client tools at least as new as both servers (`brew install postgresql@17`).
+Use client tools at least as new as both servers, for example `brew install postgresql@17`.
 
 ## Verify on onrender.com
 
@@ -75,17 +81,24 @@ OAuth callbacks are bound to `https://yello.sh`, so sign-in there is expected to
 
 - `curl -fsS https://<service>.onrender.com/api/ready` returns `ready: true`.
 - The deploy log shows `db:migrate` finishing and no `[env] Missing` errors.
-- Sentry reports the new release under the deployed commit.
+- Sentry reports the new release under the deployed commit, and the web bundle's
+  `VITE_APP_VERSION` is that commit. If it's empty, Render didn't pass `RENDER_GIT_COMMIT` as a
+  build arg. Set `VITE_APP_VERSION` explicitly so web releases match the maps CI uploads.
 
 ## Move DNS
 
-`yello.sh` is on Cloudflare.
+`yello.sh` is on Cloudflare. A day ahead, lower the TTL on the `yello.sh` and `www` records,
+and check that any CAA record allows Render's certificate authorities (Let's Encrypt and
+Google Trust Services). The site stays down from the write freeze through DNS propagation and
+certificate issuance.
 
 1. In the Render service's Settings, under Custom Domains, confirm `yello.sh` is listed. The
    Blueprint added it.
-2. In Cloudflare, point the `yello.sh` record (and `www`) at the target Render shows. Keep the
-   record DNS-only (grey cloud) until Render issues the certificate.
+2. In Cloudflare, delete any `AAAA` records for `yello.sh` and `www`, because Render doesn't
+   serve IPv6. Point the records at the target Render shows, set to DNS-only (grey cloud).
 3. Wait for Render to verify the domain and issue the certificate.
+4. To proxy through Cloudflare again, set SSL/TLS mode to **Full** first, then turn the proxy
+   back on.
 
 OAuth redirect URLs, Resend's sending domain and Autumn's webhooks name `yello.sh`, so none
 of them change.
@@ -100,6 +113,10 @@ of them change.
 - `curl -sI https://yello.sh/api/ready` includes `x-yello-agent-archive: 1`, which
   `release-cli.yml` waits for.
 
+After the first merge following the cutover, confirm Render deployed it.
+`autoDeployTrigger: checksPass` waits for every check on the commit. If a release workflow's
+check suite attaches to the same commit and fails, that commit doesn't deploy.
+
 ## Roll back
 
 Until Railway is deleted, revert the Cloudflare record to Railway's target and scale Railway
@@ -108,7 +125,8 @@ traffic lands, or dump Render into Railway the same way as above.
 
 ## Decommission Railway
 
-After a week without rollback, delete the Railway project. Then update the Railway rows in
+After a week without rollback, delete the Railway project. Then delete `railway.toml` and the
+`RAILWAY_GIT_COMMIT_SHA` fallbacks in `Dockerfile` and `packages/server/src/app.ts`, and update the Railway rows in
 `docs/legal/vendor-inventory.md` and the subprocessor list. Published privacy policy text
 can't change in place (see `docs/legal-readiness.md`), so naming Render requires a new legal
 version.

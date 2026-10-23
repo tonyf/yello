@@ -66,6 +66,14 @@ services:
         sync: false
       - key: S2_ACCESS_TOKEN
         sync: false
+      - key: S2_BASIN_ENDPOINT
+        sync: false
+      - key: YELLO_MCP_RESOURCE_URL
+        sync: false
+      - key: YELLO_MCP_WEBHOOK_ENCRYPTION_KEY
+        sync: false
+      - key: YELLO_MCP_LOCAL_GATEWAY_KEY
+        sync: false
       - key: AUTUMN_SECRET_KEY
         sync: false
       - key: RESEND_API_KEY

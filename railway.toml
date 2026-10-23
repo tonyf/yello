@@ -1,0 +1,28 @@
+"$schema" = "https://railway.com/railway.schema.json"
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+watchPatterns = [
+	".bun-version",
+	"Dockerfile",
+	"bun.lock",
+	"package.json",
+	"patches/**",
+	"packages/docs/**",
+	"packages/privacy/**",
+	"packages/server/**",
+	"packages/site/**",
+	"packages/web/**",
+	"railway.toml",
+]
+
+[deploy]
+preDeployCommand = ["bun run --cwd packages/server db:migrate"]
+startCommand = "bun run --cwd packages/server start"
+healthcheckPath = "/api/ready"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
+overlapSeconds = 30
+drainingSeconds = 10

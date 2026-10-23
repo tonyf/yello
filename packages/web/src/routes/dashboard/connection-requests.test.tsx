@@ -130,12 +130,22 @@ function ResponsiveRequestHarness({ layout }: { layout: "desktop" | "mobile" }) 
 describe("connection request policy privacy", () => {
 	beforeEach(() => vi.clearAllMocks());
 
-	test("incoming acceptance starts from the recipient default", async () => {
+	test("accepting applies the recipient's default rules without a policy", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+		render(<ConnectionRequestCard request={connectionRequest()} />);
+		await user.click(screen.getByRole("button", { name: "Accept" }));
+
+		expect(screen.queryByRole("dialog", { name: "Review connection rules" })).not.toBeInTheDocument();
+		expect(mocks.accept.mock.calls[0]?.[0]).toEqual({ requestId: "request-1" });
+	});
+
+	test("reviewing rules before accepting starts from the recipient default", async () => {
 		const request = connectionRequest();
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 
 		render(<ConnectionRequestCard request={request} />);
-		await user.click(screen.getByRole("button", { name: "Accept" }));
+		await user.click(screen.getByRole("button", { name: "Review rules" }));
 
 		expect(screen.getByLabelText("Private policy note (optional)")).toHaveValue("");
 		await user.click(screen.getByRole("button", { name: "Accept connection" }));
@@ -190,7 +200,7 @@ describe("connection request policy privacy", () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		const view = render(<ResponsiveRequestHarness layout="desktop" />);
 
-		await user.click(screen.getByRole("button", { name: "Accept" }));
+		await user.click(screen.getByRole("button", { name: "Review rules" }));
 		expect(screen.getByRole("dialog", { name: "Review connection rules" })).toBeInTheDocument();
 
 		view.rerender(<ResponsiveRequestHarness layout="mobile" />);

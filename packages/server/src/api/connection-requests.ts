@@ -5,6 +5,9 @@ import { decodeActivityCursor, encodeActivityCursor, type ActivityPosition } fro
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
+import { sendConnectionRequestEmail } from "@server/infra/email";
+import { logger, serializeError } from "@server/infra/logger";
+import { getWebUrl } from "@server/infra/portless";
 import { rateLimit } from "@server/infra/rate-limit";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { normalizeUsername } from "@server/protocol/username";
@@ -214,6 +217,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post(
 		"/",
 		trackServerOperation("connection_request"),
+		rateLimit({
+			name: "connection-request-create",
+			limit: 30,
+			windowSeconds: 60 * 60,
+		}),
 		requireAgentCapability("connections:request"),
 		describeRoute({
 			description: "Create a connection request to a user by exact username.",
@@ -239,6 +247,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const [toUser] = await db
 				.select({
 					id: schema.user.id,
+					name: schema.user.name,
+					username: schema.user.username,
+					email: schema.user.email,
 				})
 				.from(schema.user)
 				.where(and(eq(schema.user.username, normalizeUsername(username)), eq(schema.user.banned, false)))
@@ -315,6 +326,38 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				serverUsageIdentity(c),
 			);
 
+			/*
+			 * Email whoever acts next: the sender approves an agent's request,
+			 * the recipient answers a human's. Delivery never fails the request,
+			 * and the key allows one email per pair a day however often a request
+			 * is withdrawn and resent.
+			 */
+			void (async () => {
+				const [fromUser] = await db
+					.select({ name: schema.user.name, username: schema.user.username, email: schema.user.email })
+					.from(schema.user)
+					.where(eq(schema.user.id, user.id))
+					.limit(1);
+
+				// A sender with neither a name nor a handle has nothing to show the recipient.
+				if (!fromUser?.username) return;
+
+				await sendConnectionRequestEmail(
+					agent ? fromUser.email : toUser.email,
+					{
+						sourcePersonName: fromUser.name || `@${fromUser.username}`,
+						targetPersonName: toUser.name || `@${toUser.username}`,
+						proposingAgentName: agent?.name ?? null,
+						// The link names no request id so a same-day resend matches the idempotency key's payload.
+						dashboardUrl: `${getWebUrl()}/dashboard/connections?modal=requests&tab=${agent ? "outgoing" : "incoming"}`,
+						kind: agent ? "send-approval" : "incoming",
+					},
+					{
+						idempotencyKey: `connection-request/${user.id}/${toUser.id}/${agent ? "send-approval" : "incoming"}/${new Date().toISOString().slice(0, 10)}`,
+					},
+				);
+			})().catch((error) => logger.warn("Connection request email failed", serializeError(error)));
+
 			return c.json(request, 201);
 		},
 	)
@@ -373,6 +416,45 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (policy !== undefined) update.policy = toJsonb(policy);
 
 				const updated = await updatePendingRequest(id, "pending_send_approval", update);
+
+				/*
+				 * The approved request now reaches the recipient, so tell them.
+				 */
+				void (async () => {
+					const people = await db
+						.select({
+							id: schema.user.id,
+							name: schema.user.name,
+							username: schema.user.username,
+							email: schema.user.email,
+						})
+						.from(schema.user)
+						.where(
+							and(
+								inArray(schema.user.id, [request.fromUserId, request.toUserId]),
+								eq(schema.user.banned, false),
+							),
+						);
+
+					const fromUser = people.find((person) => person.id === request.fromUserId);
+					const toUser = people.find((person) => person.id === request.toUserId);
+
+					if (!fromUser?.username || !toUser) return;
+
+					await sendConnectionRequestEmail(
+						toUser.email,
+						{
+							sourcePersonName: fromUser.name || `@${fromUser.username}`,
+							targetPersonName: toUser.name || `@${toUser.username}`,
+							proposingAgentName: null,
+							dashboardUrl: `${getWebUrl()}/dashboard/connections?modal=requests&tab=incoming`,
+							kind: "incoming",
+						},
+						{
+							idempotencyKey: `connection-request/${fromUser.id}/${toUser.id}/incoming/${new Date().toISOString().slice(0, 10)}`,
+						},
+					);
+				})().catch((error) => logger.warn("Connection request email failed", serializeError(error)));
 
 				return c.json(updated, 200);
 			}
@@ -526,40 +608,22 @@ async function acceptConnectionRequest(request: ConnectionRequest, policy: Reque
 			});
 
 		/*
-		 * Sender -> recipient policy.
+		 * Both directional policies are written on every accept. A null policy means live
+		 * defaults, and writing it clears a custom policy left from an earlier connection
+		 * between the same people. Tags on the same row are kept.
 		 */
-		if (request.policy !== null) {
-			await tx
-				.insert(schema.connectionPreference)
-				.values({
-					userId: request.fromUserId,
-					peerUserId: request.toUserId,
-					policy: toJsonb(request.policy),
-				})
-				.onConflictDoUpdate({
-					target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
-					set: {
-						policy: toJsonb(request.policy),
-					},
-				});
-		}
+		for (const [userId, peerUserId, value] of [
+			[request.fromUserId, request.toUserId, request.policy],
+			[request.toUserId, request.fromUserId, policy ?? null],
+		] as const) {
+			const stored = value === null ? null : toJsonb(value);
 
-		/*
-		 * Recipient -> sender policy.
-		 */
-		if (policy !== undefined) {
 			await tx
 				.insert(schema.connectionPreference)
-				.values({
-					userId: request.toUserId,
-					peerUserId: request.fromUserId,
-					policy: toJsonb(policy),
-				})
+				.values({ userId, peerUserId, policy: stored })
 				.onConflictDoUpdate({
 					target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
-					set: {
-						policy: toJsonb(policy),
-					},
+					set: { policy: stored },
 				});
 		}
 

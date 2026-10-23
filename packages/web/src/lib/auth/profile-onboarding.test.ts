@@ -21,7 +21,7 @@ describe("profile onboarding", () => {
 		"https://evil.test",
 		"javascript:alert(1)",
 	])("uses a safe fallback for %s", (target) => {
-		expect(profileDestination(target, "https://yello.test")).toBe("/dashboard/agents");
+		expect(profileDestination(target, "https://yello.test")).toBe("/dashboard");
 	});
 });
 

@@ -1,11 +1,11 @@
-import { getAuthLinkURL, getSafeRedirectTo } from "@better-auth-ui/core";
+import { getSafeRedirectTo } from "@better-auth-ui/core";
 
-/** Verification establishes email ownership; sign-in establishes the session. */
-export function verificationSignInURL(callbackURL: string | undefined, origin: string) {
+/** Verifying signs the person in, so they continue where sign-up started. */
+export function verificationDestination(callbackURL: string | undefined, origin: string) {
 	const target = getSafeRedirectTo(callbackURL, origin);
 	const url = new URL(target, origin);
 
-	if (url.pathname === "/" || url.pathname === "/verify-email") return "/auth/sign-in";
+	if (url.pathname === "/" || url.pathname === "/verify-email") return "/dashboard";
 
 	if (url.pathname === "/auth/sign-in" || url.pathname === "/sign-in") {
 		const destination = getSafeRedirectTo(
@@ -13,8 +13,8 @@ export function verificationSignInURL(callbackURL: string | undefined, origin: s
 			origin,
 		);
 
-		return destination === "/" ? "/auth/sign-in" : getAuthLinkURL("/auth/sign-in", destination);
+		return destination === "/" ? "/dashboard" : destination;
 	}
 
-	return getAuthLinkURL("/auth/sign-in", target);
+	return target;
 }

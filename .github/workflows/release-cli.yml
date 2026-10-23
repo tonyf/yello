@@ -176,7 +176,8 @@ jobs:
     name: Publish CLI release
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Includes up to 30 minutes waiting for the production deploy.
+    timeout-minutes: 60
     environment: cli-releases
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.YELLO_RELEASES_ACCESS_KEY_ID }}
@@ -232,29 +233,35 @@ jobs:
           bun run --cwd packages/cli build:npm
           bun .github/scripts/upload-sentry-artifacts.ts cli
 
-      - name: Wait for archive-capable production server
+      # The release commit only bumps versions; its parent is the tested source commit.
+      - name: Wait for production to serve the release source
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REF: ${{ inputs.release_ref || github.ref_name }}
         run: |
           set -euo pipefail
-          ready_headers="$RUNNER_TEMP/agent-archive-ready-headers"
-          for attempt in {1..60}; do
+          source_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_REF" --jq '.parents[0].sha')"
+          ready_headers="$RUNNER_TEMP/production-ready-headers"
+          for attempt in {1..120}; do
+            live_sha=""
             if curl --fail --silent --show-error --max-time 10 \
               --dump-header "$ready_headers" --output /dev/null \
-              'https://yello.sh/api/ready' 2>/dev/null &&
-              grep -qi '^x-yello-agent-archive: 1' "$ready_headers"; then
-              # Render can serve the previous instance while a zero-downtime deploy swaps over.
-              sleep 45
-              curl --fail --silent --show-error --max-time 10 \
-                --dump-header "$ready_headers" --output /dev/null \
-                'https://yello.sh/api/ready'
-              grep -qi '^x-yello-agent-archive: 1' "$ready_headers"
-              break
+              'https://yello.sh/api/ready' 2>/dev/null; then
+              live_sha="$(awk 'tolower($1) == "x-yello-commit:" { print $2 }' "$ready_headers" | tr -d '\r')"
             fi
-            if [ "$attempt" -eq 60 ]; then
-              echo 'The production server has not enabled atomic agent archive.' >&2
+            if [ -n "$live_sha" ]; then
+              status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$source_sha...$live_sha" --jq .status 2>/dev/null || true)"
+              if [ "$status" = identical ] || [ "$status" = ahead ]; then
+                echo "Production serves $live_sha, which contains $source_sha."
+                break
+              fi
+            fi
+            if [ "$attempt" -eq 120 ]; then
+              echo "Production never served a commit containing $source_sha (last seen: ${live_sha:-none})." >&2
               exit 1
             fi
-            sleep 10
+            sleep 15
           done
 
       - name: Publish immutable release files

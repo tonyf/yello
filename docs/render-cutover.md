@@ -46,10 +46,16 @@ Autumn and Resend are external and stay as they are.
    the Blueprint until step 7, because a sync resets the allow list to `render.yaml`.
 2. Pause writes: suspend the Render web service, then put Railway in maintenance by scaling its
    service to zero replicas. From here until DNS moves, `yello.sh` is down.
-3. Dump Railway, using its public database URL from the Postgres service's Connect tab:
+3. Dump Railway into a private temporary directory, using its public database URL from the
+   Postgres service's Connect tab. The dump holds live session and OAuth tokens and user data
+   unencrypted:
 
    ```bash
-   pg_dump --format=custom --no-owner --no-acl --dbname "$RAILWAY_DATABASE_PUBLIC_URL" --file yello.dump
+   dump_dir="$(mktemp -d)" && chmod 700 "$dump_dir"
+   ```
+
+   ```bash
+   pg_dump --format=custom --no-owner --no-acl --dbname "$RAILWAY_DATABASE_PUBLIC_URL" --file "$dump_dir/yello.dump"
    ```
 
 4. Empty the Render database. The first deploy may have applied migrations newer than
@@ -62,11 +68,12 @@ Autumn and Resend are external and stay as they are.
 5. Restore into Render, using the database's External Database URL:
 
    ```bash
-   pg_restore --no-owner --no-acl --exit-on-error --dbname "$RENDER_DATABASE_EXTERNAL_URL" yello.dump
+   pg_restore --no-owner --no-acl --exit-on-error --dbname "$RENDER_DATABASE_EXTERNAL_URL" "$dump_dir/yello.dump"
    ```
 
 6. Compare row counts for `"user"`, `agent_profile`, `session` and `drizzle.__drizzle_migrations` on
-   both sides.
+   both sides, then delete the dump with `rm -rf "$dump_dir"`. Rollback uses Railway's own
+   database, so the dump isn't needed after this.
 7. Remove your IP from the database's Access Control.
 8. Resume the Render web service, then start a Manual Deploy of the latest commit. A resume
    only restarts the last deploy. The new deploy's log must show `db:migrate` applying the
@@ -110,12 +117,9 @@ of them change.
   the session data moved.
 - Open an existing chat. Its history (S2) and signatures (`CHAT_MESSAGE_SIGNING_PRIVATE_JWK`)
   must verify.
-- `curl -sI https://yello.sh/api/ready` includes `x-yello-agent-archive: 1`, which
-  `release-cli.yml` waits for.
-
-After the first merge following the cutover, confirm Render deployed it.
-`autoDeployTrigger: checksPass` waits for every check on the commit. If a release workflow's
-check suite attaches to the same commit and fails, that commit doesn't deploy.
+- `curl -sI https://yello.sh/api/ready` includes `x-yello-commit` with the deployed commit.
+  `release-cli.yml` waits for it before publishing a CLI, so no CLI release publishes until
+  this cutover is done.
 
 ## Roll back
 

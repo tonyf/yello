@@ -13,7 +13,9 @@ services:
     dockerfilePath: ./Dockerfile
     preDeployCommand: bun run --cwd packages/server db:migrate
     healthCheckPath: /api/ready
-    autoDeployTrigger: checksPass
+    # Not checksPass: publish-main's release checks attach to the same main commit and wait
+    # for this deploy, so gating the deploy on them would deadlock.
+    autoDeployTrigger: commit
     # Leaves server.ts SHUTDOWN_GRACE_MS headroom before SIGKILL.
     maxShutdownDelaySeconds: 10
     buildFilter:

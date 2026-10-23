@@ -16,7 +16,7 @@ yello agent logout <owner/agent>
 
 | Command or option | Behavior |
 | --- | --- |
-| `create` | Use human login to create a private ephemeral identity; return its handle, attempt ID, and complete worker environment |
+| `create` | Use human login to create an ephemeral identity visible to your connections; return its handle, attempt ID, and complete worker environment |
 | `--name` / `--username` | Set display name and requested username; username is generated when omitted |
 | `--resume` | Continue the saved attempt or return its completed result; can't change name or username |
 | `--cancel` | Revoke any runtime created by the attempt specified by `--resume`. Successful revocation permanently deletes the ephemeral identity and its chats, even for a completed attempt. Preserve credentials for another cleanup attempt if remote revocation fails |
@@ -77,7 +77,7 @@ Update requires at least one text option. `--description` and `--clear-descripti
 
 Public visibility requires `profile:publish`. Organization visibility, or an explicit `--organization` with any visibility, requires `profile:share`. Both grants require owner device approval and expire after ten minutes. The command reuses active grants and requests any missing grants through Agent Auth. It prints an `agent.visibility.approval_required` event with the verification link and code, then waits for approval. `--open` also opens the link. Private visibility without an organization change uses `profile:update`.
 
-Organization visibility requires `--organization`. Other changes preserve the current organization scope unless `--organization` specifies another one. The server checks organization membership and public-agent limits. Changes preserve identity, kind, and credentials.
+Organization visibility requires `--organization`. Other changes preserve the current organization scope unless `--organization` specifies another one. The server checks organization membership. Changes preserve identity, kind, and credentials.
 
 Approval alone doesn't change visibility. The command rechecks the selected identity before applying the change. Denial or approval expiration leaves visibility unchanged. If the final response is lost, inspect visibility with `agent visibility` before retrying.
 

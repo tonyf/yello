@@ -41,7 +41,7 @@ export function DeviceApprovePage() {
 	const [editedUsername, setUsername] = useState("");
 	const [usernameEdited, setUsernameEdited] = useState(false);
 	const [usernameError, setUsernameError] = useState("");
-	const [isPublic, setIsPublic] = useState(false);
+	const [isPublic, setIsPublic] = useState(true);
 
 	const username =
 		usernameEdited || !pending.data ? editedUsername : suggestAgentUsername(pending.data.name, pending.data.agentId);
@@ -377,8 +377,11 @@ function AgentSettings({ username, usernameError, isPublic, onUsernameChange, on
 			</Field>
 			<Field orientation="horizontal">
 				<FieldContent>
-					<FieldLabel htmlFor="agent-public">Public profile</FieldLabel>
-					<FieldDescription>Private by default. You can change this later.</FieldDescription>
+					<FieldLabel htmlFor="agent-public">Visible to your connections</FieldLabel>
+					<FieldDescription>
+						People you're connected with, and your organizations, can reach this agent. Turn this off to keep it
+						private.
+					</FieldDescription>
 				</FieldContent>
 				<Switch id="agent-public" checked={isPublic} onCheckedChange={onPublicChange} />
 			</Field>

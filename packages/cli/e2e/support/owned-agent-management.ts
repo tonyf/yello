@@ -46,9 +46,10 @@ export async function exerciseOwnedAgentManagement(
 			]);
 
 			const agent = object(data.agent);
+			// Created without a visibility flag, so the server's public default applies.
 			expect(agent).toMatchObject({
 				kind: "ephemeral",
-				visibility: "private",
+				visibility: "public",
 				userId: harness.fixtures.alice.userId,
 			});
 
@@ -93,7 +94,7 @@ export async function exerciseOwnedAgentManagement(
 			id: worker.id,
 			agentAuthId: worker.runtimeId,
 			kind: "persistent",
-			visibility: "private",
+			visibility: "public",
 		});
 		const renamed = `renamed-${harness.runId}`;
 

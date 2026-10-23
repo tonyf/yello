@@ -40,12 +40,12 @@ export function NavUser({
 	const queryClient = useQueryClient();
 	const [signingOut, setSigningOut] = useState(false);
 
-	// Loaded ahead of the click so copying stays inside the user gesture browsers require.
+	// Loaded ahead of the click so copying stays inside the user gesture browsers require. It refetches
+	// on focus and whenever the menu opens, so a reset from another tab or device replaces it.
 	const connectLink = useQuery({
 		queryKey: ["connect-link", "me"],
 		queryFn: () => parseApiResponse(api["connect-links"].me.$get()),
 		enabled: Boolean(user.username),
-		staleTime: Number.POSITIVE_INFINITY,
 	});
 
 	const resetLink = useMutation({
@@ -94,7 +94,11 @@ export function NavUser({
 	return (
 		<SidebarMenu>
 			<SidebarMenuItem>
-				<DropdownMenu>
+				<DropdownMenu
+					onOpenChange={(open) => {
+						if (open && user.username) void connectLink.refetch();
+					}}
+				>
 					<DropdownMenuTrigger asChild>
 						<SidebarMenuButton size="lg">
 							<UserView user={{ name: user.name, email: user.email, image: user.avatar }} />

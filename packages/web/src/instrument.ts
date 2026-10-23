@@ -4,17 +4,25 @@ const apiBaseUrl = new URL(`${(import.meta.env.VITE_SERVER_URL ?? "").replace(/\
 
 const escapedApiBaseUrl = apiBaseUrl.href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Magic-link and connect-link pages carry live tokens in their URLs; keep them out of Sentry.
-const tokenBearingPath = /^\/(?:sign-in-link|c\/)/;
+// Magic-link pages carry a live token in their fragment.
+const magicLinkPath = /^\/sign-in-link/;
+
+// Connect-link tokens appear in /c/ pages, in auth redirectTo values that return to them, and in
+// the preview and accept API paths. Tokens are 43 base64url characters.
+const connectLinkToken = /(\/c\/|%2Fc%2F|\/connect-links\/|\/connect-link-previews\/)[\w-]{43}/gi;
+
+function carriesToken(url: URL) {
+	return magicLinkPath.test(url.pathname) || url.href.search(connectLinkToken) !== -1;
+}
 
 function scrubTokenUrl(url: string | undefined) {
 	if (!url) return url;
 
 	const parsed = new URL(url, window.location.origin);
 
-	return tokenBearingPath.test(parsed.pathname)
-		? `${parsed.origin}${parsed.pathname.replace(/^\/c\/.*/, "/c/[token]")}`
-		: url;
+	if (magicLinkPath.test(parsed.pathname)) return `${parsed.origin}${parsed.pathname}`;
+
+	return parsed.href.replace(connectLinkToken, "$1[token]");
 }
 
 Sentry.init({
@@ -22,7 +30,7 @@ Sentry.init({
 	environment: import.meta.env.MODE,
 	release: import.meta.env.VITE_APP_VERSION,
 	dataCollection: {},
-	tracesSampler: () => (tokenBearingPath.test(window.location.pathname) ? 0 : 1),
+	tracesSampler: () => (carriesToken(new URL(window.location.href)) ? 0 : 1),
 	beforeSend: (event) => {
 		if (event.request?.url) event.request.url = scrubTokenUrl(event.request.url);
 

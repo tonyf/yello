@@ -3,7 +3,7 @@ import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAuth, requireHuman } from "@server/features/auth";
-import { usersShareOrganization } from "@server/features/connections/access";
+import { lockConnectionPair, usersShareOrganization } from "@server/features/connections/access";
 import { connectLinkToken, resolveConnectLinkToken } from "@server/features/connections/connect-link";
 import { serverUsageIdentity } from "@server/http/server-usage";
 import { sendLinkConnectionEmail } from "@server/infra/email";
@@ -124,7 +124,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 * One transaction creates the connection and settles both directions' rules.
 			 *
 			 * The link is checked again under a lock on its row, so a reset that returned before this
-			 * commits really did stop the link. A pending request between the pair is accepted rather
+			 * commits really did stop the link. The pair lock then orders this against requests being
+			 * filed or accepted between the same people. A pending request between the pair is accepted rather
 			 * than discarded, even when the pair is already connected, and its sender keeps the policy
 			 * they chose. When this creates the connection, people who share an organization keep any
 			 * rules they already set for each other; otherwise each direction starts on live defaults,
@@ -132,6 +133,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 */
 			const outcome = await db.transaction(async (tx) => {
 				if (!(await resolveConnectLinkToken(token, tx))) return "reset" as const;
+
+				await lockConnectionPair(tx, user.id, owner.id);
 
 				const [created] = await tx
 					.insert(schema.connection)

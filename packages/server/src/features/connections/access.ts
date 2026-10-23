@@ -1,7 +1,18 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+
+/**
+ * Serializes writes that decide whether a pair is connected: filing a request, accepting one, and
+ * accepting a connect link. Each takes this lock first in its transaction, so none of them acts on a
+ * connection or pending request another is about to create, and their row locks can't deadlock.
+ */
+export async function lockConnectionPair(tx: Pick<typeof db, "execute">, userId: string, peerUserId: string) {
+	const [userAId, userBId] = userId < peerUserId ? [userId, peerUserId] : [peerUserId, userId];
+
+	await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`connection-pair:${userAId}:${userBId}`}, 0))`);
+}
 
 /**
  * Returns whether two users have accepted an explicit connection.

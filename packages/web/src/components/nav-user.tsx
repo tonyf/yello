@@ -1,6 +1,13 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
-import { AtSignIcon, CircleUserRoundIcon, EllipsisVerticalIcon, LinkIcon, LogOutIcon } from "lucide-react";
+import {
+	AtSignIcon,
+	CircleUserRoundIcon,
+	EllipsisVerticalIcon,
+	LinkIcon,
+	LogOutIcon,
+	RotateCcwIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { UserView } from "@/components/auth/user/user-view";
@@ -14,6 +21,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
+import { api, parseApiResponse } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 
 export function NavUser({
@@ -31,6 +39,28 @@ export function NavUser({
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const [signingOut, setSigningOut] = useState(false);
+
+	// Loaded ahead of the click so copying stays inside the user gesture browsers require. It refetches
+	// on focus and whenever the menu opens, so a reset from another tab or device replaces it.
+	const connectLink = useQuery({
+		queryKey: ["connect-link", "me"],
+		queryFn: () => parseApiResponse(api["connect-links"].me.$get()),
+		enabled: Boolean(user.username),
+	});
+
+	const resetLink = useMutation({
+		mutationFn: () => parseApiResponse(api["connect-links"].me.reset.$post()),
+		onSuccess: async (link) => {
+			// A menu-open refetch still in flight read the old link and would overwrite this one.
+			await queryClient.cancelQueries({ queryKey: ["connect-link", "me"] });
+			queryClient.setQueryData(["connect-link", "me"], link);
+			// The reset outlives the click's user activation, so copying waits for a fresh click.
+			toast.success("Link reset. Your old link no longer works.", {
+				action: { label: "Copy new link", onClick: () => void copy(link.url, "New link copied") },
+			});
+		},
+		onError: () => toast.error("Couldn't reset your connect link. Try again."),
+	});
 
 	async function copy(text: string, copied: string) {
 		try {
@@ -66,7 +96,11 @@ export function NavUser({
 	return (
 		<SidebarMenu>
 			<SidebarMenuItem>
-				<DropdownMenu>
+				<DropdownMenu
+					onOpenChange={(open) => {
+						if (open && user.username) void connectLink.refetch();
+					}}
+				>
 					<DropdownMenuTrigger asChild>
 						<SidebarMenuButton size="lg">
 							<UserView user={{ name: user.name, email: user.email, image: user.avatar }} />
@@ -93,15 +127,32 @@ export function NavUser({
 										Copy handle
 									</DropdownMenuItem>
 									<DropdownMenuItem
-										onSelect={() =>
-											void copy(
-												`${window.location.origin}/dashboard/connections?add=@${user.username}`,
-												"Link copied. Anyone who opens it can send you a connection request.",
-											)
-										}
+										// Opening the menu refetches; copying waits so a reset elsewhere isn't missed.
+										disabled={!connectLink.data || connectLink.isFetching}
+										onSelect={() => {
+											if (connectLink.data)
+												void copy(
+													connectLink.data.url,
+													"Link copied. Anyone who opens it can connect with you.",
+												);
+										}}
 									>
 										<LinkIcon />
 										Copy connect link
+									</DropdownMenuItem>
+									<DropdownMenuItem
+										disabled={resetLink.isPending}
+										onSelect={() => {
+											if (
+												window.confirm(
+													"Reset your connect link? Links you already shared will stop working.",
+												)
+											)
+												resetLink.mutate();
+										}}
+									>
+										<RotateCcwIcon />
+										Reset connect link
 									</DropdownMenuItem>
 								</DropdownMenuGroup>
 								<DropdownMenuSeparator />

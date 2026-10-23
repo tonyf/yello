@@ -38,3 +38,7 @@ test.each([
 ])("continues an existing CLI flow: %s", (destination) => {
 	expect(profileNextURL(destination, "https://yello.test")).toBe(destination);
 });
+
+test("connects through a shared link before asking about CLI setup", () => {
+	expect(profileNextURL("/c/abc123", "https://yello.test")).toBe("/c/abc123");
+});

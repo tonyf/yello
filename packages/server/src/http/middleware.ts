@@ -1,4 +1,5 @@
 import { logger, serializeError } from "@server/infra/logger";
+import { scrubTokens } from "@server/infra/sentry-scrub";
 import { API_BODY_LIMIT_BYTES } from "@server/protocol/limits";
 import type { ErrorHandler, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -86,7 +87,8 @@ export const appErrorHandler: ErrorHandler<AppEnv> = (error, c) => {
 
 	logger.error("unhandled route error", {
 		method: c.req.method,
-		path: c.req.path,
+		// Connect-link paths carry a live token.
+		path: scrubTokens(c.req.path),
 		requestId: c.get("requestId"),
 		...serializeError(error),
 	});

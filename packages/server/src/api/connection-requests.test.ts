@@ -13,8 +13,8 @@ const mocks = vi.hoisted(() => ({
 	userId: "00000000-0000-4000-8000-000000000001",
 }));
 
-vi.mock("@server/db", () => ({
-	db: {
+vi.mock("@server/db", () => {
+	const db = {
 		query: {
 			connectionRequest: { findMany: mocks.findMany, findFirst: mocks.findFirstRequest },
 			connection: { findFirst: mocks.findFirstConnection },
@@ -22,8 +22,12 @@ vi.mock("@server/db", () => ({
 		insert: mocks.insert,
 		select: mocks.select,
 		update: mocks.update,
-	},
-}));
+		execute: async () => undefined,
+		transaction: async (run: (tx: unknown) => unknown) => run(db),
+	};
+
+	return { db };
+});
 
 vi.mock("@server/features/auth", () => ({
 	requireAuth: async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {

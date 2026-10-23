@@ -45,6 +45,7 @@ beforeEach(() => {
 	mocks.preferenceWrites = [];
 	mocks.transaction.mockImplementation(async (run: (tx: unknown) => unknown) =>
 		run({
+			execute: async () => undefined,
 			update: () => ({
 				set: () => ({ where: () => ({ returning: async () => [{ id: requestId, status: "accepted" }] }) }),
 			}),

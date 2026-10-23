@@ -4,6 +4,7 @@ import * as schema from "@server/db/schema";
 import { decodeActivityCursor, encodeActivityCursor, type ActivityPosition } from "@server/features/activity/cursor";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { lockConnectionPair } from "@server/features/connections/access";
 import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { sendConnectionRequestEmail } from "@server/infra/email";
 import { logger, serializeError } from "@server/infra/logger";
@@ -268,21 +269,43 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 */
 			const [userAId, userBId] = user.id < toUser.id ? [user.id, toUser.id] : [toUser.id, user.id];
 
-			const existingConnection = await db.query.connection.findFirst({
-				where: {
-					userAId: {
-						eq: userAId,
-					},
-					userBId: {
-						eq: userBId,
-					},
-				},
-				columns: {
-					id: true,
-				},
+			/*
+			 * The pair lock keeps a connect-link accept from connecting the pair between this check and
+			 * the insert, which would leave connected people with an actionable request.
+			 */
+			const created = await db.transaction(async (tx) => {
+				await lockConnectionPair(tx, user.id, toUser.id);
+
+				const existingConnection = await tx.query.connection.findFirst({
+					where: { userAId: { eq: userAId }, userBId: { eq: userBId } },
+					columns: { id: true },
+				});
+
+				if (existingConnection) return { outcome: "already_connected" } as const;
+
+				/*
+				 * Human-created requests are immediately approved for sending.
+				 *
+				 * Agent-created requests remain pending_send_approval until the
+				 * user approves them.
+				 */
+				const [inserted] = await tx
+					.insert(schema.connectionRequest)
+					.values({
+						fromUserId: user.id,
+						toUserId: toUser.id,
+						proposedByAgentId: agent?.id ?? null,
+						reason: reason ?? null,
+						policy: agent || policy === undefined ? null : toJsonb(policy),
+						sendApprovedAt: agent ? null : new Date(),
+					})
+					.onConflictDoNothing()
+					.returning();
+
+				return inserted ? ({ outcome: "created", request: inserted } as const) : ({ outcome: "pending" } as const);
 			});
 
-			if (existingConnection) {
+			if (created.outcome === "already_connected") {
 				return c.json(
 					{
 						error: "Connection already exists",
@@ -292,26 +315,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				);
 			}
 
-			/*
-			 * Human-created requests are immediately approved for sending.
-			 *
-			 * Agent-created requests remain pending_send_approval until the
-			 * user approves them.
-			 */
-			const [request] = await db
-				.insert(schema.connectionRequest)
-				.values({
-					fromUserId: user.id,
-					toUserId: toUser.id,
-					proposedByAgentId: agent?.id ?? null,
-					reason: reason ?? null,
-					policy: agent || policy === undefined ? null : toJsonb(policy),
-					sendApprovedAt: agent ? null : new Date(),
-				})
-				.onConflictDoNothing()
-				.returning();
-
-			if (!request) {
+			if (created.outcome === "pending") {
 				return c.json(
 					{
 						error: "A connection request is already pending",
@@ -320,6 +324,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					409,
 				);
 			}
+
+			const { request } = created;
 
 			captureServerUsage(
 				{ event: "connection_request_created", initiator: agent ? "agent" : "human" },
@@ -582,6 +588,8 @@ async function acceptConnectionRequest(request: ConnectionRequest, policy: Reque
 			: [request.toUserId, request.fromUserId];
 
 	const updated = await db.transaction(async (tx) => {
+		await lockConnectionPair(tx, request.fromUserId, request.toUserId);
+
 		const [accepted] = await tx
 			.update(schema.connectionRequest)
 			.set({

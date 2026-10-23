@@ -5,6 +5,7 @@ import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { lockConnectionPair } from "@server/features/connections/access";
 import {
 	ConnectionEligibilityBody,
 	ConnectionEligibilityResponse,
@@ -483,12 +484,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			const [userAId, userBId] = user.id < peerUserId ? [user.id, peerUserId] : [peerUserId, user.id];
 
-			const [deletedConnection] = await db
-				.delete(schema.connection)
-				.where(and(eq(schema.connection.userAId, userAId), eq(schema.connection.userBId, userBId)))
-				.returning({
-					id: schema.connection.id,
-				});
+			// The pair lock orders removal against a connect-link accept reporting the edge as present.
+			const [deletedConnection] = await db.transaction(async (tx) => {
+				await lockConnectionPair(tx, user.id, peerUserId);
+
+				return tx
+					.delete(schema.connection)
+					.where(and(eq(schema.connection.userAId, userAId), eq(schema.connection.userBId, userBId)))
+					.returning({
+						id: schema.connection.id,
+					});
+			});
 
 			if (!deletedConnection) {
 				return c.json({ error: "Connection not found" }, 404);

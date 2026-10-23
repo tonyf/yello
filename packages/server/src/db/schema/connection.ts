@@ -1,6 +1,6 @@
 import type { ConnectionPolicy } from "@server/schemas/connection-requests";
 import { type SQL, sql } from "drizzle-orm";
-import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { agentProfile, user } from "./auth";
 
 export const connection = pgTable(
@@ -103,3 +103,16 @@ export const connectionRequest = pgTable(
 		check("connectionRequest_not_self_check", sql`${table.fromUserId} <> ${table.toUserId}`),
 	],
 );
+
+/**
+ * The current generation of each person's connect link. The link itself is derived from the
+ * user id and this version, so resetting it is a version bump and no token is ever stored.
+ * A missing row means version 0.
+ */
+export const connectLink = pgTable("connect_link", {
+	userId: uuid()
+		.primaryKey()
+		.references(() => user.id, { onDelete: "cascade" }),
+	version: integer().notNull().default(0),
+	rotatedAt: timestamp().defaultNow().notNull(),
+});

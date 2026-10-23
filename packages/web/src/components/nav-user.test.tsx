@@ -10,9 +10,16 @@ const mocks = vi.hoisted(() => ({
 	signOut: vi.fn(),
 	toastError: vi.fn(),
 	toastSuccess: vi.fn(),
+	reset: vi.fn(),
 }));
 
-vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ clear: mocks.clear }) }));
+vi.mock("@tanstack/react-query", () => ({
+	useQueryClient: () => ({ clear: mocks.clear, setQueryData: vi.fn() }),
+	useQuery: () => ({ data: { url: "https://yello.test/c/token" } }),
+	useMutation: () => ({ mutate: mocks.reset, isPending: false }),
+}));
+
+vi.mock("@/lib/api-client", () => ({ api: {}, parseApiResponse: vi.fn() }));
 
 vi.mock("@tanstack/react-router", () => ({
 	Link: ({ children, onClick }: React.PropsWithChildren<{ onClick?: () => void }>) => (
@@ -102,15 +109,28 @@ describe("NavUser", () => {
 });
 
 describe("NavUser sharing", () => {
-	test("copies a connect link that opens the add dialog with your handle", async () => {
+	test("copies the connect link", async () => {
 		const user = userEvent.setup();
 		const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
 
 		render(<NavUser user={{ name: "Tony", email: "tony@example.test", avatar: "", username: "tony" }} />);
 		await user.click(screen.getByRole("button", { name: "Copy connect link" }));
 
-		expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/dashboard/connections?add=@tony`);
+		expect(writeText).toHaveBeenCalledWith("https://yello.test/c/token");
 		expect(mocks.toastSuccess).toHaveBeenCalled();
+	});
+
+	test("resets the connect link only after confirmation", async () => {
+		const user = userEvent.setup();
+		const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+		render(<NavUser user={{ name: "Tony", email: "tony@example.test", avatar: "", username: "tony" }} />);
+		await user.click(screen.getByRole("button", { name: "Reset connect link" }));
+		expect(mocks.reset).not.toHaveBeenCalled();
+
+		await user.click(screen.getByRole("button", { name: "Reset connect link" }));
+		expect(mocks.reset).toHaveBeenCalledOnce();
+		confirm.mockRestore();
 	});
 
 	test("hides sharing until a handle exists", () => {
